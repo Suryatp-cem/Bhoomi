@@ -1,0 +1,159 @@
+"use client";
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Eye, EyeOff } from "lucide-react";
+import { Brand } from "@/components/Brand";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useI18n } from "@/lib/i18n";
+import { isMobile, required } from "@/lib/validation";
+import type { Lang } from "@/types";
+
+export default function RegisterPage() {
+  const { t, lang } = useI18n();
+  const router = useRouter();
+  const [f, setF] = useState({ name: "", mobile: "", password: "", village: "", district: "", state: "", preferredLanguage: lang as Lang });
+  const [show, setShow] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    const err: Record<string, string> = {};
+    (["name", "mobile", "password", "village", "district", "state"] as const).forEach((k) => {
+      if (!required(f[k])) err[k] = t.common.required;
+    });
+    if (f.mobile && !isMobile(f.mobile)) err.mobile = t.common.invalidMobile;
+    if (f.password && f.password.length < 4) err.password = t.common.required;
+    setErrors(err);
+    if (Object.keys(err).length) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(f),
+      });
+      let data: any = {};
+      try { data = await res.json(); } catch {}
+      if (!res.ok || !data.ok) {
+        if (data.error === "exists") {
+          setErrors({ mobile: (t.register as any).exists || "This mobile number is already registered." });
+        } else if (data.error === "mobile") {
+          setErrors({ mobile: t.common.invalidMobile });
+        } else if (data.error === "password") {
+          setErrors({ password: t.common.required });
+        } else {
+          setFormError(data.error || "Could not save. Please try again.");
+        }
+        return;
+      }
+      sessionStorage.setItem(
+        "bhoomi_reg_farmer",
+        JSON.stringify({ farmerId: data.farmerId, name: data.name, mobile: f.mobile })
+      );
+      router.push("/farm-registration");
+    } catch {
+      setFormError("Network/server error. Make sure the BHOOMI app server is running (npm run dev) and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[var(--cream)] px-4 py-8">
+      <div className="mx-auto max-w-2xl">
+        <div className="mb-6 flex items-center justify-between">
+          <Brand href="/" />
+          <LanguageSwitcher onDark={false} />
+        </div>
+        <div className="card p-6 sm:p-8">
+          <p className="text-sm font-bold text-[var(--leaf)]">1 / 3</p>
+          <h1 className="mt-1 text-2xl font-black text-[var(--forest)]">{t.register.title}</h1>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">{t.register.intro}</p>
+          <p className="mt-2 rounded-xl bg-[var(--leaf-light)] p-3 text-xs font-semibold text-[var(--forest)]">
+            {(t.register as any).dbNote || "Your details are saved in the BHOOMI database. Password is stored securely (hashed), not as plain text."}
+          </p>
+          {formError && (
+            <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>
+          )}
+          <form onSubmit={submit} className="mt-6 grid gap-4 sm:grid-cols-2">
+            {/* Name */}
+            <div className="sm:col-span-2">
+              <label className="label">{t.register.name}</label>
+              <input className="field" value={f.name} onChange={(e) => set("name", e.target.value)} />
+              {errors.name && <p className="err">{errors.name}</p>}
+            </div>
+            {/* Mobile */}
+            <div>
+              <label className="label">{t.register.mobile}</label>
+              <input className="field" inputMode="numeric" value={f.mobile} onChange={(e) => set("mobile", e.target.value)} />
+              {errors.mobile && <p className="err">{errors.mobile}</p>}
+            </div>
+            {/* Password with show/hide */}
+            <div>
+              <label className="label">{t.login.password}</label>
+              <div className="relative">
+                <input
+                  className="field pr-24"
+                  type={show ? "text" : "password"}
+                  value={f.password}
+                  onChange={(e) => set("password", e.target.value)}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShow((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)]"
+                >
+                  {show ? (
+                    <><EyeOff size={16} />{t.login.hide}</>
+                  ) : (
+                    <><Eye size={16} />{t.login.show}</>
+                  )}
+                </button>
+              </div>
+              {errors.password && <p className="err">{errors.password}</p>}
+            </div>
+            {/* Village */}
+            <div>
+              <label className="label">{t.register.village}</label>
+              <input className="field" value={f.village} onChange={(e) => set("village", e.target.value)} />
+              {errors.village && <p className="err">{errors.village}</p>}
+            </div>
+            {/* District */}
+            <div>
+              <label className="label">{t.register.district}</label>
+              <input className="field" value={f.district} onChange={(e) => set("district", e.target.value)} />
+              {errors.district && <p className="err">{errors.district}</p>}
+            </div>
+            {/* State */}
+            <div>
+              <label className="label">{t.register.state}</label>
+              <input className="field" value={f.state} onChange={(e) => set("state", e.target.value)} />
+              {errors.state && <p className="err">{errors.state}</p>}
+            </div>
+            {/* Preferred Language */}
+            <div>
+              <label className="label">{t.register.lang}</label>
+              <select className="field" value={f.preferredLanguage} onChange={(e) => set("preferredLanguage", e.target.value)}>
+                <option value="ml">മലയാളം</option>
+                <option value="en">English</option>
+                <option value="hi">हिन्दी</option>
+              </select>
+            </div>
+            {/* Actions */}
+            <div className="sm:col-span-2 mt-2 flex flex-wrap gap-3">
+              <Link href="/" className="btn-outline">{t.common.back}</Link>
+              <button type="submit" disabled={busy} className="btn-primary flex-1 disabled:opacity-60">
+                {busy ? "..." : t.common.continue}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

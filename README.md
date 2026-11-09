@@ -1,36 +1,33 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# BHOOMI (Frontend Demo)
 
-## Getting Started
+AI-Powered Smart Irrigation System for Predictive Water Management and Crop Optimization — **frontend demonstration** (Infosys internship). No real backend auth, no live sensor connectivity, no AI predictions.
 
-First, run the development server:
+## Stack
+- Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, `lucide-react`
+- Demo data: browser `localStorage` (no passwords stored)
 
+## Routes
+- `/` public homepage (auto agricultural image carousel, sections)
+- `/login` farmer login (demo)
+- `/register` → `/farm-registration` → `/sensor-registration` (auto demo session) → `/dashboard`
+- `/dashboard` requires demo session (redirects to `/login`)
+
+## Languages
+Malayalam (default), English, Hindi — switcher on all pages; selection remembered. Structure ready for Kannada (`src/translations`, `Lang` type).
+
+## Run
 ```bash
+cd /Users/suryatp/Desktop/BHOOMI
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# open http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Build check
+```bash
+npm run build
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Notes
+- Hero/about images are real royalty-free photos downloaded to `public/images/` (Unsplash).
+- “Forgot password”, sensor connectivity, weather, MQTT/REST, FastAPI/PostgreSQL, Random Forest/LSTM, Sarvam AI are **not implemented** — UI explains demo/future integration.

@@ -1,0 +1,17 @@
+export type AuthUser = { farmerId: number; name: string; mobile: string };
+const KEY = "bhoomi_auth";
+
+export function setAuthUser(u: AuthUser) {
+  if (typeof window !== "undefined") localStorage.setItem(KEY, JSON.stringify(u));
+}
+export function getAuthUser(): AuthUser | null {
+  if (typeof window === "undefined") return null;
+  try { const v = localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch { return null; }
+}
+export function clearAuth() { if (typeof window !== "undefined") localStorage.removeItem(KEY); }
+export function isDemoLoggedIn() { return !!getAuthUser()?.farmerId; }
+
+export async function apiLogin(mobile: string, password: string) {
+  const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mobile, password }) });
+  return res.json();
+}
