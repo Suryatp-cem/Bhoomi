@@ -54,7 +54,7 @@ const en = {
       { title: "Understand Your Farm", text: "View available soil and weather information." },
       { title: "Smart Irrigation", text: "Receive irrigation recommendations when the AI module is integrated." },
     ],
-    disclaimer: "Real AI predictions and live sensor monitoring are not available yet in this demo.",
+    disclaimer: "",
   },
   benefits: {
     heading: "Benefits",

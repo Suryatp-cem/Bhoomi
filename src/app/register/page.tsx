@@ -23,11 +23,11 @@ export default function RegisterPage() {
     e.preventDefault();
     setFormError("");
     const err: Record<string, string> = {};
-    (["name", "mobile", "password", "village", "district", "state"] as const).forEach((k) => {
+    (["name", "mobile", "password", "village", "district", "state", "preferredLanguage"] as const).forEach((k) => {
       if (!required(f[k])) err[k] = t.common.required;
     });
-    if (f.mobile && !isMobile(f.mobile)) err.mobile = t.common.invalidMobile;
-    if (f.password && f.password.length < 4) err.password = t.common.required;
+    if (!isMobile(f.mobile)) err.mobile = t.common.invalidMobile;
+    if (f.password.length < 4) err.password = t.common.required;
     setErrors(err);
     if (Object.keys(err).length) return;
     setBusy(true);
