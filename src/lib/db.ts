@@ -49,6 +49,17 @@ CREATE TABLE IF NOT EXISTS sensors (
   status TEXT NOT NULL,
   FOREIGN KEY(farmer_id) REFERENCES farmers(id)
 );
+CREATE TABLE IF NOT EXISTS sensor_readings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  farmer_id INTEGER NOT NULL,
+  sensor_id TEXT NOT NULL,
+  sensor_type TEXT NOT NULL,
+  value REAL NOT NULL,
+  unit TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'valid',
+  recorded_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY(farmer_id) REFERENCES farmers(id)
+);
 `);
 
 export function hashPassword(password: string, salt?: string) {
