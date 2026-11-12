@@ -7,6 +7,7 @@ import { Brand } from "@/components/Brand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n";
 import { required } from "@/lib/validation";
+import { validateAndNormalizeReading } from "@/lib/sensorValidation";
 import { getAuthUser, setAuthUser } from "@/lib/demoAuth";
 
 type S = {
@@ -18,12 +19,13 @@ type S = {
   sensorLocation: string;
   installationDate: string;
   status: "active" | "inactive";
+  readingValue: string;
 };
 
 let seq = 0;
 function newId() { seq += 1; return `s-${Date.now()}-${seq}`; }
 function blank(associatedFarm: string): S {
-  return { id: newId(), sensorName: "", sensorId: "", sensorType: "soil", associatedFarm, sensorLocation: "", installationDate: "", status: "active" };
+  return { id: newId(), sensorName: "", sensorId: "", sensorType: "soil", associatedFarm, sensorLocation: "", installationDate: "", status: "active", readingValue: "" };
 }
 
 function getCtx() {
@@ -42,6 +44,7 @@ export default function SensorRegistrationPage() {
   const [sensors, setSensors] = useState<S[]>([]);
   const [errors, setErrors] = useState<Record<string, Record<string, string>>>({});
   const [formError, setFormError] = useState("");
+  const [readingErrors, setReadingErrors] = useState<Record<string, { status: string; value: number | null; unit: string; error?: string }>>({});
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -72,6 +75,7 @@ export default function SensorRegistrationPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
+    setReadingErrors({});
     const er: Record<string, Record<string, string>> = {};
     sensors.forEach((s) => {
       const se: Record<string, string> = {};
@@ -86,6 +90,31 @@ export default function SensorRegistrationPage() {
     const farmerId = ctx?.farmerId;
     if (!farmerId) {
       setFormError("Session expired. Please register again.");
+      return;
+    }
+
+    // Validate readings before saving
+    const readings = sensors.map((s) => ({ sensorId: s.sensorId, sensorType: s.sensorType, value: s.readingValue }));
+    const validationRes = await fetch("/api/sensor-data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ farmerId, readings }),
+    });
+    const validationData = await validationRes.json();
+    if (!validationRes.ok || !validationData.ok) {
+      setFormError("Sensor reading validation failed. Please check your values.");
+      return;
+    }
+
+    const rev: Record<string, { status: string; value: number | null; unit: string; error?: string }> = {};
+    validationData.readings.forEach((r: any) => {
+      rev[r.sensorId] = { status: r.status, value: r.value, unit: r.unit, error: r.error };
+    });
+    setReadingErrors(rev);
+
+    const invalidCount = validationData.readings.filter((r: any) => r.status !== "valid").length;
+    if (invalidCount > 0) {
+      setFormError(`${invalidCount} sensor reading(s) failed validation. Fix them before registering.`);
       return;
     }
 
@@ -113,7 +142,7 @@ export default function SensorRegistrationPage() {
   if (loading) {
     return (
       <div className="min-h-screen grid place-items-center bg-[var(--cream)] text-[var(--forest)] font-semibold">
-        ...
+        Loading…
       </div>
     );
   }
@@ -157,6 +186,9 @@ export default function SensorRegistrationPage() {
                 <div key={s.id} className="rounded-xl border border-[var(--leaf)]/15 p-4">
                   <div className="font-bold text-[var(--forest)]">{t.sensor.card} {i + 1}: {s.sensorName}</div>
                   <div className="text-sm">{s.sensorId} · {s.status === "active" ? t.sensor.active : t.sensor.inactive}</div>
+                  {s.readingValue && (
+                    <div className="text-sm mt-1">{s.sensorType} reading: {s.readingValue}</div>
+                  )}
                 </div>
               ))}
             </div>
@@ -189,6 +221,7 @@ export default function SensorRegistrationPage() {
           <div className="mt-6 space-y-5">
             {sensors.map((s, i) => {
               const se = errors[s.id] || {};
+              const re = readingErrors[s.id];
               return (
                 <div key={s.id} className="rounded-2xl border border-[var(--leaf)]/15 bg-white p-4 sm:p-5">
                   <div className="mb-3 flex items-center justify-between">
@@ -223,6 +256,22 @@ export default function SensorRegistrationPage() {
                         <option value="active">{t.sensor.active}</option>
                         <option value="inactive">{t.sensor.inactive}</option>
                       </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="label">Current Reading Value</label>
+                      <input
+                        className="field"
+                        type="text"
+                        value={s.readingValue}
+                        onChange={(e) => update(s.id, "readingValue", e.target.value)}
+                        placeholder="e.g. 45 for soil moisture %"
+                      />
+                      {re && re.status !== "valid" && (
+                        <p className="err mt-1">{re.error || `Invalid ${s.sensorType} reading`}</p>
+                      )}
+                      {re && re.status === "valid" && (
+                        <p className="err mt-1" style={{ color: "#3d8b40" }}>{`Valid: ${re.value}${re.unit}`}</p>
+                      )}
                     </div>
                   </div>
                 </div>
