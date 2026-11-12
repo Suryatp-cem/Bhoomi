@@ -138,10 +138,10 @@ export default function RegisterPage() {
             {/* Preferred Language */}
             <div>
               <label className="label">{t.register.lang}</label>
-              <select className="field" value={f.preferredLanguage} onChange={(e) => set("preferredLanguage", e.target.value)}>
-                <option value="ml">മലയാളം</option>
+              <select className="field" value={f.preferredLanguage} onChange={(e) => set("preferredLanguage", e.target.value as Lang)}>
                 <option value="en">English</option>
                 <option value="hi">हिन्दी</option>
+                <option value="kn">ಕನ್ನಡ</option>
               </select>
             </div>
             {/* Actions */}

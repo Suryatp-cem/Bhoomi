@@ -3,11 +3,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type { Lang } from "@/types";
 import { storage } from "./storage";
 import en from "@/translations/en";
-import ml from "@/translations/ml";
 import hi from "@/translations/hi";
+import kn from "@/translations/kn";
 
 export type Dict = typeof en;
-const dicts: Record<Lang, Dict> = { en, ml, hi };
+const dicts: Record<Lang, Dict> = { en, hi, kn };
 
 type Ctx = {
   lang: Lang;
@@ -18,11 +18,11 @@ type Ctx = {
 const LanguageContext = createContext<Ctx | null>(null);
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Lang>("ml");
+  const [lang, setLangState] = useState<Lang>("en");
 
   useEffect(() => {
     const saved = storage.getLang();
-    if (saved === "en" || saved === "ml" || saved === "hi") setLangState(saved as Lang);
+    if (saved === "en" || saved === "hi" || saved === "kn") setLangState(saved as Lang);
   }, []);
 
   useEffect(() => {

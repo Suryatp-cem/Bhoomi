@@ -1,8 +1,17 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
-import db from "@/lib/db";
+import { execute, query } from "@/lib/db";
 import { validateAndNormalizeReading, type ValidatedReading } from "@/lib/sensorValidation";
+
+function valueColumns(sensorType: string, value: number | null) {
+  const t = sensorType.toLowerCase();
+  return {
+    moisture: t === "soil" ? value : null,
+    temperature: t === "temp" ? value : null,
+    humidity: t === "humidity" ? value : null,
+  };
+}
 
 export async function POST(req: Request) {
   try {
@@ -13,37 +22,38 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "farmerId and readings array are required" }, { status: 400 });
     }
 
-    const validInsert = db.prepare(
-      `INSERT INTO sensor_readings (farmer_id, sensor_id, sensor_type, value, unit, status, recorded_at)
-       VALUES (?, ?, ?, ?, ?, 'valid', ?)`,
-    );
-    const invalidInsert = db.prepare(
-      `INSERT INTO sensor_readings (farmer_id, sensor_id, sensor_type, value, unit, status, recorded_at)
-       VALUES (?, ?, ?, ?, ?, 'invalid', ?)`,
-    );
-
     const now = new Date().toISOString();
-    const tx = db.transaction(() => {
-      for (const r of readings) {
-        const reading: ValidatedReading = validateAndNormalizeReading(r.sensorType, r.value);
-        const insert = reading.status === "valid" ? validInsert : invalidInsert;
-        const valueToStore = reading.value ?? 0;
-        insert.run(farmerId, r.sensorId, reading.sensorType, valueToStore, reading.unit, now);
-      }
-    });
-    tx();
+    const summary: Array<{ sensorId: string; status: string; value: number | null; unit: string; error?: string }> = [];
 
-    const summary = readings.map((r) => {
-      const reading = validateAndNormalizeReading(r.sensorType, r.value);
-      return { sensorId: r.sensorId, status: reading.status, value: reading.value, unit: reading.unit, error: reading.error };
-    });
+    for (const r of readings) {
+      const reading: ValidatedReading = validateAndNormalizeReading(r.sensorType, r.value);
+      const cols = valueColumns(reading.sensorType, reading.value);
+      await execute(
+        `INSERT INTO sensor_readings (farm_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status, recorded_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [
+          farmerId,
+          r.sensorId,
+          reading.sensorType,
+          cols.moisture,
+          cols.temperature,
+          cols.humidity,
+          reading.value,
+          reading.unit,
+          reading.status,
+          now,
+        ]
+      );
+      summary.push({ sensorId: r.sensorId, status: reading.status, value: reading.value, unit: reading.unit, error: reading.error });
+    }
 
     const validCount = summary.filter((s) => s.status === "valid").length;
     const invalidCount = summary.filter((s) => s.status !== "valid").length;
 
     return NextResponse.json({
       ok: true,
-      saved: validCount,
+      saved: readings.length,
+      valid: validCount,
       rejected: invalidCount,
       readings: summary,
     });
@@ -61,20 +71,23 @@ export async function GET(req: Request) {
 
   if (!farmerId) return NextResponse.json({ ok: false, error: "farmerId is required" }, { status: 400 });
 
-  let query = `SELECT * FROM sensor_readings WHERE farmer_id=?`;
+  const conditions = ["farm_id=$1"];
   const params: Array<string | number> = [farmerId];
+  let idx = 2;
 
   if (sensorId) {
-    query += ` AND sensor_id=?`;
+    conditions.push(`sensor_id=$${idx++}`);
     params.push(sensorId);
   }
   if (sensorType) {
-    query += ` AND sensor_type=?`;
+    conditions.push(`sensor_type=$${idx++}`);
     params.push(sensorType);
   }
-  query += ` ORDER BY recorded_at DESC LIMIT ?`;
   params.push(limit);
 
-  const rows = db.prepare(query).all(...params);
+  const rows = await query(
+    `SELECT * FROM sensor_readings WHERE ${conditions.join(" AND ")} ORDER BY recorded_at DESC LIMIT $${idx}`,
+    params
+  );
   return NextResponse.json({ ok: true, readings: rows, count: rows.length });
 }

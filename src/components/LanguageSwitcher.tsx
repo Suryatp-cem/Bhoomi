@@ -13,9 +13,9 @@ export function LanguageSwitcher({ className = "", onDark = true }: { className?
         className={`rounded-lg border px-2.5 py-2 text-sm min-h-11 cursor-pointer ${onDark ? "border-white/30 bg-white text-[var(--forest)]" : "border-[var(--forest)]/20 bg-white text-[var(--forest)]"}`}
         aria-label={t.common.language}
       >
-        <option value="ml">മലയാളം</option>
         <option value="en">English</option>
         <option value="hi">हिन्दी</option>
+        <option value="kn">ಕನ್ನಡ</option>
       </select>
     </label>
   );

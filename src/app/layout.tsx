@@ -5,7 +5,7 @@ import { Providers } from "@/components/Providers";
 export const metadata: Metadata = {
   title: "BHOOMI – Smart Irrigation & Crop Support",
   description:
-    "BHOOMI helps farmers register farms and sensors and view farm information in Malayalam, English, and Hindi. Frontend demo for Infosys internship.",
+    "BHOOMI helps farmers register farms and sensors and view farm information in English, Hindi, and Kannada.",
 };
 
 export const viewport: Viewport = {
@@ -15,7 +15,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ml">
+    <html lang="en">
       <body>
         <Providers>{children}</Providers>
       </body>

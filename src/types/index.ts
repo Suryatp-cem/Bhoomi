@@ -1,4 +1,4 @@
-export type Lang = "ml" | "en" | "hi";
+export type Lang = "en" | "hi" | "kn";
 
 export interface Farmer {
   name: string;

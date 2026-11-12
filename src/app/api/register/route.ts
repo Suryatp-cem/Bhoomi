@@ -1,7 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
-import db, { hashPassword } from "@/lib/db";
+import { hashPassword, queryOne } from "@/lib/db";
 
 export async function POST(req: Request) {
   try {
@@ -16,13 +16,19 @@ export async function POST(req: Request) {
     if (String(password).length < 4) {
       return NextResponse.json({ ok: false, error: "password" }, { status: 400 });
     }
-    const existing = db.prepare("SELECT id FROM farmers WHERE mobile=?").get(mobile);
+    const existing = await queryOne<{ id: number }>("SELECT id FROM farms WHERE mobile=$1", [mobile]);
     if (existing) return NextResponse.json({ ok: false, error: "exists" }, { status: 409 });
     const { hash, salt } = hashPassword(String(password));
-    const info = db.prepare(
-      "INSERT INTO farmers (name,mobile,password_hash,salt,village,district,state,preferred_language,created_at) VALUES (?,?,?,?,?,?,?,?,?)"
-    ).run(name, mobile, hash, salt, village, district, state, preferredLanguage || "ml", new Date().toISOString());
-    return NextResponse.json({ ok: true, farmerId: Number(info.lastInsertRowid), name });
+    const row = await queryOne<{ id: number }>(
+      `INSERT INTO farms (
+        farmer_name, mobile, password_hash, salt, farm_name, farm_location,
+        village, district, state, farm_area, area_unit, soil_type, crop_name,
+        planting_date, growth_stage, preferred_language
+      ) VALUES ($1,$2,$3,$4,'','',$5,$6,$7,'','acres','','','', '', $8)
+      RETURNING id`,
+      [name, mobile, hash, salt, village, district, state, preferredLanguage || "en"]
+    );
+    return NextResponse.json({ ok: true, farmerId: row?.id, name });
   } catch {
     return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
   }
