@@ -43,3 +43,4 @@ data/
 *.db
 backup_*.sql
 .env*
+!.env.example
