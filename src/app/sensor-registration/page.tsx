@@ -52,7 +52,7 @@ export default function SensorRegistrationPage() {
     const c = getCtx();
     setCtx(c);
     if (c?.farmerId) {
-      fetch(`/api/farm?farmerId=${c.farmerId}`)
+      fetch(`/api/farm`)
         .then((r) => r.json())
         .then((d) => {
           setFarm(d.farm);
@@ -98,7 +98,7 @@ export default function SensorRegistrationPage() {
     const validationRes = await fetch("/api/sensor-data", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ farmerId, readings }),
+      body: JSON.stringify({ readings }),
     });
     const validationData = await validationRes.json();
     if (!validationRes.ok || !validationData.ok) {
@@ -123,7 +123,7 @@ export default function SensorRegistrationPage() {
       const res = await fetch("/api/sensors", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ farmerId, sensors }),
+        body: JSON.stringify({ sensors }),
       });
       if (!res.ok) {
         setFormError("Could not save sensors. Make sure the server is running.");

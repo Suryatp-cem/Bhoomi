@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { execute, query } from "@/lib/db";
 import { validateAndNormalizeReading, type ValidatedReading } from "@/lib/sensorValidation";
+import { getSessionFarmer } from "@/lib/auth";
 
 function valueColumns(sensorType: string, value: number | null) {
   const t = sensorType.toLowerCase();
@@ -15,11 +16,14 @@ function valueColumns(sensorType: string, value: number | null) {
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { farmerId, readings } = body;
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
 
-    if (!farmerId || !Array.isArray(readings) || readings.length === 0) {
-      return NextResponse.json({ ok: false, error: "farmerId and readings array are required" }, { status: 400 });
+    const body = await req.json();
+    const { readings } = body;
+
+    if (!Array.isArray(readings) || readings.length === 0) {
+      return NextResponse.json({ ok: false, error: "readings array are required" }, { status: 400 });
     }
 
     const now = new Date().toISOString();
@@ -32,7 +36,7 @@ export async function POST(req: Request) {
         `INSERT INTO sensor_readings (farm_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status, recorded_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
         [
-          farmerId,
+          farmer.farmerId,
           r.sensorId,
           reading.sensorType,
           cols.moisture,
@@ -63,31 +67,35 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const farmerId = searchParams.get("farmerId");
-  const sensorId = searchParams.get("sensorId");
-  const sensorType = searchParams.get("sensorType");
-  const limit = Number(searchParams.get("limit") ?? "50");
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
 
-  if (!farmerId) return NextResponse.json({ ok: false, error: "farmerId is required" }, { status: 400 });
+    const { searchParams } = new URL(req.url);
+    const sensorId = searchParams.get("sensorId");
+    const sensorType = searchParams.get("sensorType");
+    const limit = Number(searchParams.get("limit") ?? "50");
 
-  const conditions = ["farm_id=$1"];
-  const params: Array<string | number> = [farmerId];
-  let idx = 2;
+    const conditions = ["farm_id=$1"];
+    const params: Array<string | number> = [farmer.farmerId];
+    let idx = 2;
 
-  if (sensorId) {
-    conditions.push(`sensor_id=$${idx++}`);
-    params.push(sensorId);
+    if (sensorId) {
+      conditions.push(`sensor_id=$${idx++}`);
+      params.push(sensorId);
+    }
+    if (sensorType) {
+      conditions.push(`sensor_type=$${idx++}`);
+      params.push(sensorType);
+    }
+    params.push(limit);
+
+    const rows = await query(
+      `SELECT * FROM sensor_readings WHERE ${conditions.join(" AND ")} ORDER BY recorded_at DESC LIMIT $${idx}`,
+      params
+    );
+    return NextResponse.json({ ok: true, readings: rows, count: rows.length });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
   }
-  if (sensorType) {
-    conditions.push(`sensor_type=$${idx++}`);
-    params.push(sensorType);
-  }
-  params.push(limit);
-
-  const rows = await query(
-    `SELECT * FROM sensor_readings WHERE ${conditions.join(" AND ")} ORDER BY recorded_at DESC LIMIT $${idx}`,
-    params
-  );
-  return NextResponse.json({ ok: true, readings: rows, count: rows.length });
 }

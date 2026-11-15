@@ -1,0 +1,34 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bhoomi
+      POSTGRES_PASSWORD: bhoomi
+      POSTGRES_DB: bhoomi
+    ports:
+      - "5432:5432"
+    volumes:
+      - bhoomi_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bhoomi -d bhoomi"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://bhoomi:bhoomi@postgres:5432/bhoomi
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+      TOMORROW_API_KEY: ${TOMORROW_API_KEY}
+      AUTH_SECRET: ${AUTH_SECRET}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  bhoomi_pg_data:

@@ -58,7 +58,7 @@ export default function FarmRegistrationPage() {
       const res = await fetch("/api/farm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ farmerId, ...f }),
+        body: JSON.stringify({ ...f }),
       });
       let data: any = {};
       try { data = await res.json(); } catch {}

@@ -27,7 +27,7 @@ export default function RegisterPage() {
       if (!required(f[k])) err[k] = t.common.required;
     });
     if (!isMobile(f.mobile)) err.mobile = t.common.invalidMobile;
-    if (f.password.length < 4) err.password = t.common.required;
+    if (f.password.length < 8) err.password = t.common.required;
     setErrors(err);
     if (Object.keys(err).length) return;
     setBusy(true);

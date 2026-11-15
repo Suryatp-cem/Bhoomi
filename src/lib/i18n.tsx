@@ -1,5 +1,5 @@
 "use client";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from "react";
 import type { Lang } from "@/types";
 import { storage } from "./storage";
 import en from "@/translations/en";
@@ -20,12 +20,14 @@ const LanguageContext = createContext<Ctx | null>(null);
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [lang, setLangState] = useState<Lang>("en");
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const saved = storage.getLang();
-    if (saved === "en" || saved === "hi" || saved === "kn") setLangState(saved as Lang);
+    if ((saved === "en" || saved === "hi" || saved === "kn") && saved !== "en") {
+      setLangState(saved as Lang);
+    }
   }, []);
 
-  useEffect(() => {
+  React.useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
 

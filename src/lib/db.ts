@@ -50,8 +50,13 @@ export async function initDb(): Promise<void> {
         planting_date TEXT NOT NULL DEFAULT '',
         growth_stage TEXT NOT NULL DEFAULT '',
         preferred_language TEXT NOT NULL DEFAULT 'en',
+        latitude DOUBLE PRECISION,
+        longitude DOUBLE PRECISION,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE farms ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+      ALTER TABLE farms ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
 
       CREATE TABLE IF NOT EXISTS sensors (
         id SERIAL PRIMARY KEY,
@@ -79,10 +84,30 @@ export async function initDb(): Promise<void> {
         recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS weather_records (
+        id SERIAL PRIMARY KEY,
+        farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+        latitude DOUBLE PRECISION NOT NULL,
+        longitude DOUBLE PRECISION NOT NULL,
+        city TEXT,
+        country TEXT,
+        temperature REAL,
+        feels_like REAL,
+        humidity REAL,
+        pressure REAL,
+        wind_speed REAL,
+        description TEXT,
+        icon TEXT,
+        payload JSONB,
+        recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE INDEX IF NOT EXISTS idx_sensor_readings_farm_id ON sensor_readings(farm_id);
       CREATE INDEX IF NOT EXISTS idx_sensor_readings_sensor_id ON sensor_readings(sensor_id);
       CREATE INDEX IF NOT EXISTS idx_sensor_readings_recorded_at ON sensor_readings(recorded_at);
       CREATE INDEX IF NOT EXISTS idx_sensors_farm_id ON sensors(farm_id);
+      CREATE INDEX IF NOT EXISTS idx_weather_records_farm_id ON weather_records(farm_id);
+      CREATE INDEX IF NOT EXISTS idx_weather_records_recorded_at ON weather_records(recorded_at);
     `);
     initialized = true;
   })();
