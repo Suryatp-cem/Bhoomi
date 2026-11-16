@@ -2,6 +2,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { hashPassword, queryOne } from "@/lib/db";
+import { createSession } from "@/lib/auth";
 
 export async function POST(req: Request) {
   try {
@@ -13,7 +14,7 @@ export async function POST(req: Request) {
     if (!/^[6-9]\d{9}$/.test(String(mobile))) {
       return NextResponse.json({ ok: false, error: "mobile" }, { status: 400 });
     }
-    if (String(password).length < 4) {
+    if (String(password).length < 8) {
       return NextResponse.json({ ok: false, error: "password" }, { status: 400 });
     }
     const existing = await queryOne<{ id: number }>("SELECT id FROM farms WHERE mobile=$1", [mobile]);
@@ -28,7 +29,9 @@ export async function POST(req: Request) {
       RETURNING id`,
       [name, mobile, hash, salt, village, district, state, preferredLanguage || "en"]
     );
-    return NextResponse.json({ ok: true, farmerId: row?.id, name });
+    const farmerId = row?.id as number;
+    await createSession({ farmerId, name, mobile });
+    return NextResponse.json({ ok: true, farmerId, name, mobile });
   } catch {
     return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
   }

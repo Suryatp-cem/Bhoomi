@@ -9,8 +9,12 @@ function valueColumns(sensorType: string, value: number | null) {
   const t = sensorType.toLowerCase();
   return {
     moisture: t === "soil" ? value : null,
-    temperature: t === "temp" ? value : null,
+    temperature: t === "temp" || t === "air_temp" ? value : null,
     humidity: t === "humidity" ? value : null,
+    soil_temperature: t === "soil_temp" ? value : null,
+    air_temperature: t === "temp" || t === "air_temp" ? value : null,
+    water_level: t === "water_level" ? value : null,
+    rainfall: t === "rainfall" ? value : null,
   };
 }
 
@@ -30,11 +34,13 @@ export async function POST(req: Request) {
     const summary: Array<{ sensorId: string; status: string; value: number | null; unit: string; error?: string }> = [];
 
     for (const r of readings) {
-      const reading: ValidatedReading = validateAndNormalizeReading(r.sensorType, r.value);
+      const reading: ValidatedReading = validateAndNormalizeReading(r.sensorType, r.value, r.unit);
       const cols = valueColumns(reading.sensorType, reading.value);
       await execute(
-        `INSERT INTO sensor_readings (farm_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status, recorded_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        `INSERT INTO sensor_readings
+          (farm_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status, recorded_at,
+           soil_temperature, air_temperature, water_level, rainfall, source, quality_flag, raw_payload)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'manual',$15,$16::jsonb)`,
         [
           farmer.farmerId,
           r.sensorId,
@@ -46,6 +52,12 @@ export async function POST(req: Request) {
           reading.unit,
           reading.status,
           now,
+          cols.soil_temperature,
+          cols.air_temperature,
+          cols.water_level,
+          cols.rainfall,
+          reading.status === "valid" ? "ok" : "invalid",
+          JSON.stringify({ sensorId: r.sensorId, sensorType: r.sensorType, value: r.value }),
         ]
       );
       summary.push({ sensorId: r.sensorId, status: reading.status, value: reading.value, unit: reading.unit, error: reading.error });

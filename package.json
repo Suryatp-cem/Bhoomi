@@ -6,7 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "migrate": "tsx scripts/migrate.ts",
+    "test": "vitest run",
+    "generate:sample": "tsx scripts/generate-sample-dataset.ts",
+    "import:dataset": "tsx scripts/import-dataset.ts",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "simulate": "tsx scripts/simulate-sensors.ts"
   },
   "dependencies": {
     "jose": "^6.2.17",
@@ -26,7 +32,9 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "tsx": "^4.19.0",
+    "typescript": "^5",
+    "vitest": "^3.2.0"
   },
-  "description": "BHOOMI – AI-Powered Smart Irrigation System (frontend demo)"
+  "description": "BHOOMI \u2013 AI-Powered Smart Irrigation System (frontend demo)"
 }

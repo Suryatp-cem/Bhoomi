@@ -150,6 +150,13 @@ const en = {
     noSensors: "No sensors registered yet. Register sensors to keep your farm information organized.",
     status: "Status",
   },
+  app: {
+    sections: { main: "MAIN", farm: "FARM MANAGEMENT", monitoring: "MONITORING", irrigation: "SMART IRRIGATION", account: "ACCOUNT" },
+    nav: { dashboard: "Dashboard", farms: "My Farms", crop: "Crop Information", field: "Field Monitoring", sensorMgmt: "Sensor Management", sensorHistory: "Sensor History", weather: "Weather Information", irrigation: "Irrigation & Schedule", water: "Water Requirement Analysis", recommendations: "Irrigation Recommendations", profile: "Farmer Profile", language: "Language Settings" },
+    titles: { dashboard: "Dashboard", farms: "My Farms", crop: "Crop Information", field: "Field Monitoring", sensorMgmt: "Sensor Management", sensorHistory: "Sensor History", weather: "Weather Information", irrigation: "Irrigation & Schedule", water: "Water Requirement Analysis", recommendations: "Irrigation Recommendations", profile: "Farmer Profile", language: "Language Settings", sensorData: "Sensor Data Input", farmReg: "Farm Registration" },
+    dash: { overview: "Overview of farms, sensors, weather, irrigation status, and data readiness.", totalFarms: "Total farms", totalSensors: "Total sensors", activeSensors: "Active sensors", avgMoisture: "Avg/Current soil moisture", currentTemp: "Current temperature", humidity: "Humidity", farmOverview: "Farm overview", weatherOverview: "Weather overview", sensorMonitoring: "Sensor monitoring", irrigationOverview: "Irrigation Overview", latestMoisture: "Latest soil moisture", latestTemp: "Latest temperature", latestHumidity: "Latest humidity", lastReading: "Last reading", soilMoisture: "Soil moisture", waterReq: "Water requirement", recommendation: "Recommendation", registeredSensors: "Registered sensors", loading: "Loading...", refresh: "Refresh", noFarmWeather: "Register a farm to see weather for your location.", weatherUnavailable: "Weather data is not available yet.", weatherHint: "Check that your farm location can be geocoded and OPENWEATHER_API_KEY is set in .env.local, then refresh.", loadingWeather: "Loading weather..." },
+    labels: { farm: "Farm", crop: "Crop", soilType: "Soil type", location: "Location", area: "Area", growthStage: "Growth stage", wind: "Wind", rain1h: "Rain (1h)", updated: "Updated", low: "Low", good: "Good", high: "High", needsAttention: "Needs attention", adequate: "Adequate", reduce: "Reduce irrigation", recLow: "Check soil moisture before irrigation.", recHigh: "Avoid irrigation and check drainage.", recOk: "Irrigation level is adequate." },
+  },
 };
 export default en;
 export type EnDict = typeof en;

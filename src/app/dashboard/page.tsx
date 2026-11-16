@@ -1,217 +1,192 @@
 "use client";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { Cloud, CloudRain, Droplets, LogOut, PlusCircle, Radio, RefreshCw, Thermometer, Tractor, Wind } from "lucide-react";
-import { Brand } from "@/components/Brand";
-import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { Cloud, CloudRain, Droplets, Radio, RefreshCw, Thermometer, Tractor, Wind, Activity } from "lucide-react";
+import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { DashboardExtras } from "@/components/DashboardExtras";
 import { useI18n } from "@/lib/i18n";
-import { clearAuth } from "@/lib/demoAuth";
+import { extraDicts, fmt } from "@/translations/dashboardExtras";
 
-type WeatherPayload = {
-  city: string;
-  country: string;
-  temperature: number;
-  feelsLike: number;
-  humidity: number;
-  pressure: number;
-  windSpeed: number;
-  description: string;
-  icon: string;
-  fetchedAt: string;
-};
-
-type ForecastItem = {
-  dt: number;
-  dtTxt: string;
-  temp: number;
-  humidity: number;
-  description: string;
-  pop: number;
-};
+type WeatherPayload = { city: string; country: string; temperature: number; feelsLike: number; humidity: number; pressure: number; windSpeed: number; description: string; fetchedAt: string; rainMm?: number; };
+type ForecastItem = { dt: number; dtTxt: string; temp: number; humidity: number; description: string; pop: number; };
+type Sensor = { id: number | string; sensor_name?: string; sensor_id?: string; sensor_type?: string; status?: string };
+type Farm = { id?: number; farm_name?: string; crop_name?: string; soil_type?: string; farm_location?: string; village?: string; district?: string; state?: string; farm_area?: string | number; area_unit?: string; growth_stage?: string };
+type MeData = { farmer?: { name?: string }; farm?: Farm | null; sensors?: Sensor[] } | null;
+type SummaryData = { latest?: { moisture?: { value?: number }; air_temperature?: { value?: number }; soil_temperature?: { value?: number }; humidity?: { value?: number } }; level?: string; counts?: { lastReadingAt?: string } } | null;
 
 export default function DashboardPage() { return <SessionGuard><Dash /></SessionGuard>; }
 
 function Dash() {
-  const { t } = useI18n();
-  const router = useRouter();
-  const [data, setData] = useState<any>(null);
+  const { t, lang } = useI18n();
+  const x = extraDicts[lang];
+  const [data, setData] = useState<MeData>(null);
   const [dataLoading, setDataLoading] = useState(true);
   const [weather, setWeather] = useState<WeatherPayload | null>(null);
   const [forecast, setForecast] = useState<ForecastItem[]>([]);
-  const [weatherError, setWeatherError] = useState<string | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [weatherSavedAt, setWeatherSavedAt] = useState<string | null>(null);
+  const [summary, setSummary] = useState<SummaryData>(null);
 
-  const fetchWeather = useCallback(async () => {
-    setWeatherLoading(true);
+  const fetchWeather = useCallback(async (force = false) => {
+    setWeatherLoading(true); setWeatherError(null);
+    const q = force ? "refresh=true" : "";
     try {
       const [wRes, fRes] = await Promise.all([
-        fetch("/api/weather", { cache: "no-store" }),
-        fetch("/api/weather?forecast=true", { cache: "no-store" }),
+        fetch(`/api/weather?${q}`, { cache: "no-store" }),
+        fetch(`/api/weather?forecast=true&${q}`, { cache: "no-store" }),
       ]);
       const wJson = await wRes.json().catch(() => ({}));
       const fJson = await fRes.json().catch(() => ({}));
       if (!wRes.ok || !wJson?.ok) {
-        setWeather(null);
-        setWeatherError(wJson?.error || "Unable to load weather right now.");
+        setWeather(null); setWeatherSavedAt(null);
+        setWeatherError(typeof wJson?.error === "string" ? wJson.error : "Could not load weather data.");
       } else {
         setWeather(wJson.weather as WeatherPayload);
-        setWeatherError(null);
+        setWeatherSavedAt(wJson.stale ? (wJson.savedAt as string) : (wJson.cached ? (wJson.savedAt as string) || null : null));
+        if (wJson.stale && typeof wJson.staleReason === "string") setWeatherError(wJson.staleReason);
       }
-      if (fRes.ok && fJson?.ok && Array.isArray(fJson.forecast?.list)) {
-        setForecast((fJson.forecast.list as ForecastItem[]).slice(0, 4));
-      } else {
-        setForecast([]);
-      }
+      if (fRes.ok && fJson?.ok && Array.isArray(fJson.forecast?.list)) setForecast((fJson.forecast.list as ForecastItem[]).slice(0, 4));
+      else setForecast([]);
     } catch {
-      setWeather(null);
-      setForecast([]);
-      setWeatherError("Weather service unavailable. Please check your connection and try again.");
-    } finally {
-      setWeatherLoading(false);
-    }
+      setWeather(null); setForecast([]); setWeatherSavedAt(null); setWeatherError("Network error while loading weather.");
+    } finally { setWeatherLoading(false); }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await fetch("/api/me", { cache: "no-store" });
-        const d = await r.json().catch(() => null);
-        if (cancelled) return;
-        setData(d);
-        if (d?.farm?.id) {
-          await fetchWeather();
-        }
-      } catch {
-        if (!cancelled) setData(null);
-      } finally {
-        if (!cancelled) setDataLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
+  const loadDashboard = useCallback(async (cancelledRef?: { current: boolean }, showLoading = false) => {
+    if (showLoading) setDataLoading(true);
+    try {
+      const [meRes, sumRes, sensRes] = await Promise.all([
+        fetch("/api/me", { cache: "no-store" }),
+        fetch("/api/sensors/summary?range=24h", { cache: "no-store" }),
+        fetch("/api/sensors", { cache: "no-store" }),
+      ]);
+      const d = await meRes.json().catch(() => null);
+      const s = await sumRes.json().catch(() => null);
+      const sr = await sensRes.json().catch(() => null);
+      if (cancelledRef?.current) return;
+      const sensors = Array.isArray(sr?.sensors) ? sr.sensors : (Array.isArray(d?.sensors) ? d.sensors : []);
+      setData({ ...(d || {}), sensors, farm: d?.farm ?? null });
+      setSummary(s?.ok ? s : null);
+      if (d?.farm?.id) await fetchWeather();
+    } catch { if (!cancelledRef?.current) setData(null); }
+    finally { if (!cancelledRef?.current) setDataLoading(false); }
   }, [fetchWeather]);
 
-  const logout = async () => {
-    await fetch("/api/logout", { method: "POST" });
-    clearAuth();
-    router.replace("/");
-  };
+  useEffect(() => {
+    const cancelledRef = { current: false };
+    const run = async () => { await loadDashboard(cancelledRef, false); };
+    void run();
+    const onFocus = () => { if (!document.hidden) void loadDashboard(undefined, true); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      cancelledRef.current = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [loadDashboard]);
+
   const farmer = data?.farmer;
   const farm = data?.farm;
   const sensors = data?.sensors || [];
+  const activeSensors = sensors.filter((s) => s.status === "active").length;
+  const latest = summary?.latest || {};
+  const moistureNow = latest?.moisture?.value;
+  const tempNow = latest?.air_temperature?.value ?? latest?.soil_temperature?.value;
+  const humidityNow = latest?.humidity?.value;
+  const a = t.app;
+
+  const rec = summary?.level === "low" ? a.labels.recLow : summary?.level === "high" ? a.labels.recHigh : summary?.level === "ok" ? a.labels.recOk : "–";
+  const moistureLevel = summary?.level === "low" ? a.labels.low : summary?.level === "ok" ? a.labels.good : summary?.level === "high" ? a.labels.high : "–";
+  const waterReq = summary?.level === "low" ? a.labels.needsAttention : summary?.level === "ok" ? a.labels.adequate : summary?.level === "high" ? a.labels.reduce : "–";
 
   return (
-    <div className="min-h-screen bg-[var(--cream)]">
-      <header className="bg-[var(--forest)] text-white"><div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
-        <Brand light href="/dashboard" />
-        <div className="flex items-center gap-2"><LanguageSwitcher /><button onClick={logout} className="inline-flex items-center gap-2 rounded-xl border border-white/25 px-4 py-2.5 text-sm font-bold hover:bg-white/10 min-h-11"><LogOut size={16}/>{t.common.logout}</button></div>
-      </div></header>
-      <main className="mx-auto max-w-7xl px-4 py-8">
+    <AppShell title={a.titles.dashboard}>
+      <div className="space-y-6">
         <div className="card p-6">
-          <h1 className="text-2xl font-black text-[var(--forest)] md:text-3xl">{t.dashboard.welcome}, {farmer?.name || "Farmer"}</h1>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">{t.common.noFakeData}</p>
-          <div className="mt-6 grid gap-4 sm:grid-cols-3">
-            <Stat label={t.dashboard.sensorCount} value={dataLoading ? "…" : String(sensors.length)} icon={<Radio className="h-6 w-6"/>} />
-            <Stat label={t.dashboard.farmDetails} value={dataLoading ? "…" : (farm ? "1" : "0")} icon={<Tractor className="h-6 w-6"/>} />
-            <div className="flex flex-col gap-2"><Link href="/farm-registration" className="btn-outline justify-center"><PlusCircle size={18}/>{t.dashboard.addFarm}</Link><Link href="/sensor-registration" className="btn-primary justify-center"><PlusCircle size={18}/>{t.dashboard.registerSensor}</Link></div>
+          <h2 className="text-2xl font-black text-[var(--forest)] md:text-3xl">{t.dashboard.welcome}, {farmer?.name || "Farmer"}</h2>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">{a.dash.overview}</p>
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <Stat label={a.dash.totalFarms} value={dataLoading ? "…" : farm ? "1" : "0"} icon={<Tractor className="h-5 w-5" />} />
+            <Stat label={a.dash.totalSensors} value={dataLoading ? "…" : String(sensors.length)} icon={<Radio className="h-5 w-5" />} />
+            <Stat label={a.dash.activeSensors} value={dataLoading ? "…" : String(activeSensors)} icon={<Activity className="h-5 w-5" />} />
+            <Stat label={a.dash.avgMoisture} value={dataLoading ? "…" : moistureNow == null ? "–" : `${moistureNow}%`} icon={<Droplets className="h-5 w-5" />} />
+            <Stat label={a.dash.currentTemp} value={dataLoading ? "…" : tempNow == null ? "–" : `${tempNow}°C`} icon={<Thermometer className="h-5 w-5" />} />
+            <Stat label={a.dash.humidity} value={dataLoading ? "…" : humidityNow == null ? "–" : `${humidityNow}%`} icon={<Cloud className="h-5 w-5" />} />
           </div>
         </div>
 
-        <section className="mt-6 grid gap-6 lg:grid-cols-2">
+        <section className="grid gap-6 lg:grid-cols-2">
+          <div className="card p-6">
+            <h3 className="text-lg font-black text-[var(--forest)]">{a.dash.farmOverview}</h3>
+            <div className="mt-3">
+              {dataLoading ? <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{a.dash.loading}</p> : farm ? (
+                <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                  {([[a.labels.farm, farm.farm_name],[a.labels.crop, farm.crop_name],[a.labels.soilType, farm.soil_type],[a.labels.location, [farm.farm_location, farm.village, farm.district, farm.state].filter(Boolean).join(", ")],[a.labels.area, `${farm.farm_area || "–"} ${farm.area_unit || ""}`.trim()],[a.labels.growthStage, farm.growth_stage || "–"]] as [string,string][]).map(([k, v]) => (
+                    <div key={k} className="rounded-lg bg-[var(--cream)] p-3"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="text-[var(--ink)]/85">{String(v || "–")}</dd></div>
+                  ))}
+                </dl>
+              ) : null}
+            </div>
+          </div>
+
           <div className="card p-6">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-xl font-black text-[var(--forest)] flex items-center gap-2"><Cloud className="h-5 w-5"/>Weather (Farm Location)</h2>
-              {farm?.id && (
-                <button onClick={() => fetchWeather()} disabled={weatherLoading} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--forest)]/20 px-3 py-2 text-sm font-semibold text-[var(--forest)] hover:bg-[var(--leaf-light)] min-h-10 disabled:opacity-60" aria-label="Refresh weather">
-                  <RefreshCw size={15} className={weatherLoading ? "animate-spin" : ""}/>Refresh
-                </button>
-              )}
+              <h3 className="text-lg font-black text-[var(--forest)] flex items-center gap-2"><Cloud className="h-5 w-5" />{a.dash.weatherOverview}</h3>
+              {farm?.id && <button onClick={() => fetchWeather(true)} disabled={weatherLoading} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--forest)]/20 px-3 py-2 text-sm font-semibold text-[var(--forest)] hover:bg-[var(--leaf-light)] min-h-10 disabled:opacity-60"><RefreshCw size={15} className={weatherLoading ? "animate-spin" : ""} />{a.dash.refresh}</button>}
             </div>
-            <div className="mt-3 min-h-[260px]">
-              {dataLoading ? (
-                <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p>
-              ) : !farm ? (
-                <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Register a farm to view weather for its location.</p>
-              ) : weatherLoading && !weather ? (
-                <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading weather for your farm location...</p>
-              ) : weatherError && !weather ? (
-                <div className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
-                  <p className="font-semibold">Weather unavailable</p>
-                  <p className="mt-1">{weatherError}</p>
-                  <p className="mt-2 text-xs text-red-700">Location used: {[farm.farm_location, farm.village, farm.district, farm.state].filter(Boolean).join(", ") || "Not set"}</p>
-                </div>
-              ) : weather ? (
-                <div>
-                  {weatherError && (
-                    <p className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-900">Could not refresh: {weatherError}</p>
-                  )}
+            <div className="mt-3 min-h-[220px]">
+              {dataLoading ? <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{a.dash.loading}</p>
+              : !farm ? <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{a.dash.noFarmWeather}</p>
+              : weatherLoading && !weather ? <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{a.dash.loadingWeather}</p>
+              : !weather ? <div className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900"><p>{weatherError || a.dash.weatherUnavailable}</p><p className="mt-1 text-xs font-medium text-amber-900/80">{a.dash.weatherHint}</p></div>
+              : <div>
+                  {weatherError && <p className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-900">{weatherError}</p>}
+                  {weatherSavedAt && <p className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-900">{fmt(x.weather.saved, { time: new Date(weatherSavedAt).toLocaleString() })}</p>}
                   <div className="rounded-2xl bg-[var(--leaf-light)] p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold text-[var(--forest)]/80">{weather.city}{weather.country ? `, ${weather.country}` : ""}</div>
-                        <div className="text-3xl font-black text-[var(--forest)] flex items-center gap-2"><Thermometer className="h-7 w-7"/>{Math.round(weather.temperature)}°C</div>
-                        <div className="text-sm capitalize text-[var(--ink)]/80">{weather.description} · feels like {Math.round(weather.feelsLike)}°C</div>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 text-sm">
-                        <MiniStat icon={<Droplets size={16}/>} label="Humidity" value={`${weather.humidity}%`} />
-                        <MiniStat icon={<Wind size={16}/>} label="Wind" value={`${weather.windSpeed} m/s`} />
-                        <MiniStat icon={<CloudRain size={16}/>} label="Pressure" value={`${weather.pressure} hPa`} />
-                      </div>
+                    <div className="text-sm font-semibold text-[var(--forest)]/80">{weather.city}{weather.country ? `, ${weather.country}` : ""}</div>
+                    <div className="mt-1 text-3xl font-black text-[var(--forest)] flex items-center gap-2"><Thermometer className="h-7 w-7" />{Math.round(weather.temperature)}°C</div>
+                    <div className="text-sm capitalize text-[var(--ink)]/80">{weather.description} · feels like {Math.round(weather.feelsLike)}°C</div>
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
+                      <MiniStat icon={<Droplets size={16} />} label={a.dash.humidity} value={`${weather.humidity}%`} />
+                      <MiniStat icon={<Wind size={16} />} label={a.labels.wind} value={`${weather.windSpeed} m/s`} />
+                      <MiniStat icon={<CloudRain size={16} />} label={a.labels.rain1h} value={typeof weather.rainMm === "number" ? `${weather.rainMm} mm` : "–"} />
                     </div>
-                    <div className="mt-2 text-xs text-[var(--ink)]/60">Updated: {new Date(weather.fetchedAt).toLocaleString()}</div>
+                    <div className="mt-2 text-xs text-[var(--ink)]/60">{a.labels.updated}: {new Date(weather.fetchedAt).toLocaleString()}</div>
                   </div>
-                  {forecast.length > 0 && (
-                    <div className="mt-4">
-                      <h3 className="text-sm font-bold text-[var(--forest)] mb-2">Upcoming forecast</h3>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {forecast.map((f) => (
-                          <div key={f.dt} className="rounded-xl border border-[var(--leaf)]/15 p-3 text-sm">
-                            <div className="font-semibold text-[var(--forest)]">{new Date(f.dtTxt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
-                            <div className="capitalize">{f.description}</div>
-                            <div className="text-[var(--ink)]/80">{Math.round(f.temp)}°C · Humidity {f.humidity}% · Rain {Math.round((f.pop || 0) * 100)}%</div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Weather data not available for this farm yet.</p>
-              )}
+                  {forecast.length > 0 && <div className="mt-3 grid gap-2 sm:grid-cols-2">{forecast.map((f) => (<div key={f.dt} className="rounded-xl border border-[var(--leaf)]/15 p-3 text-sm"><div className="font-semibold text-[var(--forest)]">{new Date(f.dtTxt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div><div className="capitalize text-[var(--ink)]/80">{f.description}</div><div>{Math.round(f.temp)}°C · {a.labels.rain1h} {Math.round((f.pop || 0) * 100)}%</div></div>))}</div>}
+                </div>}
             </div>
           </div>
 
-          <div className="card p-6"><h2 className="text-xl font-black text-[var(--forest)]">{t.dashboard.farmDetails}</h2>
-            <div className="mt-3 min-h-[180px]">
-              {dataLoading ? (
-                <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p>
-              ) : !farm ? (
-                <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{t.dashboard.noFarm}</p>
-              ) : (
-                <dl className="grid gap-2 text-sm sm:grid-cols-2">{[
-                  [t.farm.farmName,farm.farm_name],[t.farm.location,farm.farm_location],[t.farm.area,`${farm.farm_area} ${farm.area_unit}`],[t.farm.crop,farm.crop_name],[t.farm.soil,farm.soil_type],[t.farm.plantingDate,farm.planting_date],[t.farm.stage,farm.growth_stage],
-                ].map(([k,v])=><div key={String(k)} className="rounded-lg bg-[var(--cream)] p-3"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd>{String(v)}</dd></div>)}</dl>
-              )}
+          <div className="card p-6">
+            <h3 className="text-lg font-black text-[var(--forest)]">{a.dash.sensorMonitoring}</h3>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 text-sm">
+              <Info label={a.dash.latestMoisture} value={moistureNow == null ? "–" : `${moistureNow}%`} />
+              <Info label={a.dash.latestTemp} value={tempNow == null ? "–" : `${tempNow}°C`} />
+              <Info label={a.dash.latestHumidity} value={humidityNow == null ? "–" : `${humidityNow}%`} />
+              <Info label={a.dash.lastReading} value={summary?.counts?.lastReadingAt ? new Date(summary.counts.lastReadingAt).toLocaleString() : "–"} />
             </div>
+            {sensors.length > 0 && <div className="mt-4"><h4 className="text-sm font-bold text-[var(--forest)] mb-2">{a.dash.registeredSensors}</h4><div className="grid gap-2">{sensors.slice(0, 4).map((s) => (<div key={s.id} className="flex items-center justify-between rounded-xl border border-[var(--leaf)]/15 p-3 text-sm"><div><div className="font-semibold">{s.sensor_name}</div><div className="text-[var(--ink)]/70">{s.sensor_id} · {s.sensor_type}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.status === "active" ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-700"}`}>{s.status}</span></div>))}</div></div>}
           </div>
 
-          <div className="card p-6 lg:col-span-2"><h2 className="text-xl font-black text-[var(--forest)]">{t.dashboard.sensors}</h2>
-            <div className="mt-3 min-h-[100px]">
-              {dataLoading ? (
-                <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p>
-              ) : sensors.length===0 ? (
-                <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{t.dashboard.noSensors}</p>
-              ) : (
-                <div className="grid gap-3 md:grid-cols-2">{sensors.map((s:any)=>(<div key={s.id} className="rounded-xl border border-[var(--leaf)]/15 p-4"><div className="flex items-start justify-between gap-2"><div><div className="font-bold">{s.sensor_name}</div><div className="text-sm text-[var(--ink)]/70">{s.sensor_id} · {s.sensor_type}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.status==='active'?'bg-green-100 text-green-800':'bg-gray-100 text-gray-700'}`}>{s.status==='active'?t.sensor.active:t.sensor.inactive}</span></div><div className="mt-2 text-sm">{t.sensor.location}: {s.sensor_location} · {t.sensor.installDate}: {s.installation_date}</div></div>))}</div>
-              )}
+          <div className="card p-6">
+            <h3 className="text-lg font-black text-[var(--forest)]">{a.dash.irrigationOverview}</h3>
+            <div className="mt-3 grid gap-3 text-sm">
+              <Info label={a.dash.soilMoisture} value={moistureLevel} />
+              <Info label={a.dash.waterReq} value={waterReq} />
+              <div className="rounded-xl bg-[var(--leaf-light)] p-4"><div className="text-xs font-semibold text-[var(--forest)]/80">{a.dash.recommendation}</div><div className="mt-1 font-bold text-[var(--ink)]">{rec}</div></div>
             </div>
           </div>
         </section>
-      </main>
-    </div>
+
+        <DashboardExtras hasFarm={!dataLoading && !!farm} />
+      </div>
+    </AppShell>
   );
 }
-function Stat({ label, value, icon }: { label:string; value:string; icon: React.ReactNode }) { return <div className="rounded-2xl bg-[var(--leaf-light)] p-4 text-[var(--forest)]"><div className="flex items-center gap-2 font-bold"><span>{icon}</span><span className="text-sm">{label}</span></div><div className="mt-2 text-3xl font-black">{value}</div></div>; }
-function MiniStat({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) { return <div className="rounded-xl bg-white/70 p-2 text-center"><div className="flex items-center justify-center gap-1 text-[var(--forest)]">{icon}<span className="text-xs font-semibold">{label}</span></div><div className="font-bold text-[var(--forest)]">{value}</div></div>; }
+
+function Stat({ label, value, icon }: { label: string; value: string; icon: React.ReactNode }) { return <div className="rounded-2xl bg-[var(--leaf-light)] p-4 text-[var(--forest)]"><div className="flex items-center gap-2 font-bold"><span>{icon}</span><span className="text-xs sm:text-sm">{label}</span></div><div className="mt-2 text-2xl font-black">{value}</div></div>; }
+function MiniStat({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) { return <div className="rounded-xl bg-white/70 p-2 text-center"><div className="flex items-center justify-center gap-1 text-[var(--forest)]">{icon}<span className="text-xs font-semibold">{label}</span></div><div className="font-bold text-[var(--forest)] text-sm">{value}</div></div>; }
+function Info({ label, value }: { label: string; value: string }) { return <div className="rounded-xl bg-[var(--cream)] p-3"><div className="text-xs font-semibold text-[var(--forest)]/80">{label}</div><div className="mt-1 font-bold text-[var(--ink)]">{value}</div></div>; }

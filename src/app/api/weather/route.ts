@@ -67,12 +67,49 @@ async function resolveFarmCoordinates(farm: FarmRow): Promise<{ lat: number; lon
   );
 }
 
+/** A saved reading younger than this is served without calling OpenWeatherMap again. */
+const CACHE_MINUTES = 30;
+/** Even when the farmer presses Refresh, do not call the API more often than this. */
+const MIN_REFRESH_MINUTES = 2;
+
+type StoredWeather = { payload: WeatherData; recorded_at: string };
+
+async function latestStoredWeather(farmId: number): Promise<{ weather: WeatherData; savedAt: Date } | null> {
+  // city IS NOT NULL skips rows that other code wrote into this table (for example alert messages).
+  const row = await queryOne<StoredWeather>(
+    "SELECT payload, recorded_at FROM weather_records WHERE farm_id=$1 AND city IS NOT NULL AND payload IS NOT NULL ORDER BY recorded_at DESC LIMIT 1",
+    [farmId],
+  ).catch(() => null);
+  if (!row || !row.payload) return null;
+  return { weather: row.payload, savedAt: new Date(row.recorded_at) };
+}
+
+async function storedForecast(farmId: number): Promise<{ payload: unknown; savedAt: Date } | null> {
+  const row = await queryOne<{ payload: unknown; fetched_at: string }>(
+    "SELECT payload, fetched_at FROM weather_forecast_cache WHERE farm_id=$1",
+    [farmId],
+  ).catch(() => null);
+  return row ? { payload: row.payload, savedAt: new Date(row.fetched_at) } : null;
+}
+
+async function storeForecast(farmId: number, forecast: unknown) {
+  try {
+    await execute(
+      `INSERT INTO weather_forecast_cache (farm_id, fetched_at, payload) VALUES ($1, NOW(), $2::jsonb)
+       ON CONFLICT (farm_id) DO UPDATE SET fetched_at = NOW(), payload = EXCLUDED.payload`,
+      [farmId, JSON.stringify(forecast)],
+    );
+  } catch {
+    // The forecast is still returned even if saving it fails.
+  }
+}
+
 async function storeWeatherRecord(farmId: number, weather: WeatherData) {
   try {
     await execute(
       `INSERT INTO weather_records
-        (farm_id, latitude, longitude, city, country, temperature, feels_like, humidity, pressure, wind_speed, description, icon, payload, recorded_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,NOW())`,
+        (farm_id, latitude, longitude, city, country, temperature, feels_like, humidity, pressure, wind_speed, description, icon, payload, rainfall_mm, recorded_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,NOW())`,
       [
         farmId,
         weather.lat,
@@ -87,6 +124,7 @@ async function storeWeatherRecord(farmId: number, weather: WeatherData) {
         weather.description,
         weather.icon,
         JSON.stringify(weather),
+        weather.rainMm ?? null,
       ],
     );
   } catch {
@@ -95,6 +133,9 @@ async function storeWeatherRecord(farmId: number, weather: WeatherData) {
 }
 
 export async function GET(req: Request) {
+  // Used by the catch block to serve saved data when the weather service fails.
+  let fallbackFarmId: number | null = null;
+  let wantsForecast = false;
   try {
     const farmer = await getSessionFarmer();
     if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
@@ -104,8 +145,17 @@ export async function GET(req: Request) {
     const lonParam = searchParams.get("lon");
     const city = searchParams.get("city");
     const forecast = searchParams.get("forecast") === "true";
+    wantsForecast = forecast;
+    const forceRefresh = searchParams.get("refresh") === "true";
 
     if (!isWeatherConfigured()) {
+      // Without an API key we can still show the last saved weather.
+      if (!latParam && !forecast) {
+        const saved = await latestStoredWeather(farmer.farmerId);
+        if (saved) {
+          return NextResponse.json({ ok: true, weather: saved.weather, farmId: farmer.farmerId, cached: true, stale: true, savedAt: saved.savedAt.toISOString() });
+        }
+      }
       return NextResponse.json(
         { ok: false, error: "Weather API not configured. Set OPENWEATHER_API_KEY in .env.local (server-side) and restart the server.", code: "missing_api_key" },
         { status: 503 },
@@ -135,6 +185,7 @@ export async function GET(req: Request) {
       if (!farm) {
         return NextResponse.json({ ok: false, error: "Farm not found for the logged-in farmer.", code: "not_found" }, { status: 404 });
       }
+      fallbackFarmId = farm.id;
       const resolved = await resolveFarmCoordinates(farm);
       latitude = resolved.lat;
       longitude = resolved.lon;
@@ -148,15 +199,48 @@ export async function GET(req: Request) {
     }
 
     if (forecast) {
+      if (farmId) {
+        const cached = await storedForecast(farmId);
+        if (cached) {
+          const ageMin = (Date.now() - cached.savedAt.getTime()) / 60000;
+          if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
+            return NextResponse.json({ ok: true, forecast: cached.payload, farmId, cached: true, savedAt: cached.savedAt.toISOString() });
+          }
+        }
+      }
       const data = await getWeatherForecast(latitude, longitude);
+      if (farmId) await storeForecast(farmId, data);
       return NextResponse.json({ ok: true, forecast: data, farmId, locationSource, resolvedLocation });
     }
 
+    if (farmId) {
+      const saved = await latestStoredWeather(farmId);
+      if (saved) {
+        const ageMin = (Date.now() - saved.savedAt.getTime()) / 60000;
+        if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
+          return NextResponse.json({ ok: true, weather: saved.weather, farmId, cached: true, savedAt: saved.savedAt.toISOString() });
+        }
+      }
+    }
     const data = await getCurrentWeather(latitude, longitude);
     if (farmId) await storeWeatherRecord(farmId, data);
     return NextResponse.json({ ok: true, weather: data, farmId, locationSource, resolvedLocation });
   } catch (err: unknown) {
     if (err instanceof WeatherApiError) {
+      // The weather service failed (network, rate limit, bad key). Show the last saved data instead of an empty card.
+      if (fallbackFarmId !== null) {
+        if (wantsForecast) {
+          const cached = await storedForecast(fallbackFarmId);
+          if (cached) {
+            return NextResponse.json({ ok: true, forecast: cached.payload, farmId: fallbackFarmId, cached: true, stale: true, savedAt: cached.savedAt.toISOString(), staleReason: err.message });
+          }
+        } else {
+          const saved = await latestStoredWeather(fallbackFarmId);
+          if (saved) {
+            return NextResponse.json({ ok: true, weather: saved.weather, farmId: fallbackFarmId, cached: true, stale: true, savedAt: saved.savedAt.toISOString(), staleReason: err.message });
+          }
+        }
+      }
       return NextResponse.json({ ok: false, error: err.message, code: err.code }, { status: err.status });
     }
     return NextResponse.json(

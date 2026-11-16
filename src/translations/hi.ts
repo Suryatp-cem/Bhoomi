@@ -148,5 +148,12 @@ const hi: EnDict = {
     noSensors: "अभी कोई सेंसर रजिस्टर नहीं है। जानकारी व्यवस्थित रखने के लिए सेंसर रजिस्टर करें।",
     status: "स्थिति",
   },
+  app: {
+    sections: { main: "मुख्य", farm: "खेत प्रबंधन", monitoring: "निगरानी", irrigation: "स्मार्ट सिंचाई", account: "खाता" },
+    nav: { dashboard: "डैशबोर्ड", farms: "मेरे खेत", crop: "फसल जानकारी", field: "खेत निगरानी", sensorMgmt: "सेंसर प्रबंधन", sensorHistory: "सेंसर इतिहास", weather: "मौसम जानकारी", irrigation: "सिंचाई और कार्यक्रम", water: "जल आवश्यकता विश्लेषण", recommendations: "सिंचाई सुझाव", profile: "किसान प्रोफ़ाइल", language: "भाषा सेटिंग्स" },
+    titles: { dashboard: "डैशबोर्ड", farms: "मेरे खेत", crop: "फसल जानकारी", field: "खेत निगरानी", sensorMgmt: "सेंसर प्रबंधन", sensorHistory: "सेंसर इतिहास", weather: "मौसम जानकारी", irrigation: "सिंचाई और कार्यक्रम", water: "जल आवश्यकता विश्लेषण", recommendations: "सिंचाई सुझाव", profile: "किसान प्रोफ़ाइल", language: "भाषा सेटिंग्स", sensorData: "सेंसर डेटा इनपुट", farmReg: "खेत पंजीकरण" },
+    dash: { overview: "खेत, सेंसर, मौसम, सिंचाई स्थिति और डेटा तैयारी का अवलोकन।", totalFarms: "कुल खेत", totalSensors: "कुल सेंसर", activeSensors: "सक्रिय सेंसर", avgMoisture: "औसत/वर्तमान मिट्टी नमी", currentTemp: "वर्तमान तापमान", humidity: "आर्द्रता", farmOverview: "खेत अवलोकन", weatherOverview: "मौसम अवलोकन", sensorMonitoring: "सेंसर निगरानी", irrigationOverview: "सिंचाई अवलोकन", latestMoisture: "ताज़ा मिट्टी नमी", latestTemp: "ताज़ा तापमान", latestHumidity: "ताज़ा आर्द्रता", lastReading: "आखिरी रीडिंग", soilMoisture: "मिट्टी नमी", waterReq: "जल आवश्यकता", recommendation: "सुझाव", registeredSensors: "रजिस्टर्ड सेंसर", loading: "लोड हो रहा है...", refresh: "रिफ्रेश", noFarmWeather: "अपने स्थान का मौसम देखने के लिए खेत रजिस्टर करें।", weatherUnavailable: "मौसम डेटा अभी उपलब्ध नहीं है।", weatherHint: "जाँचें कि खेत का स्थान जियोकोड हो सकता है और .env.local में OPENWEATHER_API_KEY सेट है, फिर रिफ्रेश करें।", loadingWeather: "मौसम लोड हो रहा है..." },
+    labels: { farm: "खेत", crop: "फसल", soilType: "मिट्टी का प्रकार", location: "स्थान", area: "क्षेत्रफल", growthStage: "वृद्धि चरण", wind: "हवा", rain1h: "वर्षा (1घं)", updated: "अपडेट", low: "कम", good: "अच्छा", high: "अधिक", needsAttention: "ध्यान दें", adequate: "पर्याप्त", reduce: "सिंचाई कम करें", recLow: "सिंचाई से पहले मिट्टी की नमी जाँचें।", recHigh: "सिंचाई न करें और जल निकासी जाँचें।", recOk: "सिंचाई स्तर पर्याप्त है।" },
+  },
 };
 export default hi;

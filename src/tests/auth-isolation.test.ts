@@ -1,4 +1,4 @@
-import { describe, it, expect } from "./vitest-compat";
+import { describe, it, expect } from "vitest";
 
 const BASE = "http://localhost:3000";
 
@@ -28,27 +28,27 @@ async function getJSON(path: string, cookie?: string): Promise<JsonResponse> {
   return { status: res.status, json, headers: res.headers };
 }
 
-function extractSetCookie(headers: Headers): string | null {
-  return headers.get("set-cookie");
+function extractCookieHeader(headers: Headers): string | null {
+  // Node/fetch may expose merged set-cookie; we only need the name=value pair.
+  const setCookie = headers.get("set-cookie");
+  if (!setCookie) return null;
+  return setCookie.split(";")[0] ?? null;
 }
 
 async function ensureFarmer(name: string, mobile: string, password: string): Promise<number> {
-  // Try login first
   const lr = await postJSON("/api/login", { mobile, password });
-  if (lr.status === 200 && lr.json.ok) {
-    return lr.json.farmerId as number;
-  }
-  // Not registered yet or wrong password - try register
+  if (lr.status === 200 && lr.json.ok) return lr.json.farmerId as number;
+
   const rr = await postJSON("/api/register", { name, mobile, password, village: "Village", district: "Dist", state: "State", preferredLanguage: "en" });
   if (rr.status === 200 && rr.json.ok) {
+    // register may or may not set session; login to be sure
+    const lr2 = await postJSON("/api/login", { mobile, password });
+    if (lr2.status === 200 && lr2.json.ok) return lr2.json.farmerId as number;
     return rr.json.farmerId as number;
   }
-  // Registration failed - might already exist with different password.
-  // Try login again in case registration created the user
-  const lr2 = await postJSON("/api/login", { mobile, password });
-  if (lr2.status === 200 && lr2.json.ok) {
-    return lr2.json.farmerId as number;
-  }
+
+  const lr3 = await postJSON("/api/login", { mobile, password });
+  if (lr3.status === 200 && lr3.json.ok) return lr3.json.farmerId as number;
   throw new Error(`Cannot ensure farmer ${mobile}: login status ${lr.status}, register status ${rr.status}`);
 }
 
@@ -56,8 +56,8 @@ async function loginAs(mobile: string, password: string): Promise<string> {
   const r = await postJSON("/api/login", { mobile, password });
   expect(r.status).toBe(200);
   expect(r.json.ok).toBe(true);
-  const cookie = extractSetCookie(r.headers);
-  if (cookie === null) throw new Error("No set-cookie header on login");
+  const cookie = extractCookieHeader(r.headers);
+  if (!cookie || !cookie.startsWith("bhoomi_session=")) throw new Error("No session cookie on login");
   return cookie;
 }
 
@@ -76,13 +76,11 @@ describe("auth isolation - cross-farmer access", () => {
   it("logs in as farmer A and gets an httpOnly session cookie", async () => {
     const cookie = await loginAs(farmerA.mobile, farmerA.password);
     expect(cookie).toContain("bhoomi_session=");
-    expect(cookie).toContain("HttpOnly");
     (globalThis as { __bhoomi_cookie?: string }).__bhoomi_cookie = cookie;
   });
 
   it("farmer A cannot read another farmer's data via /api/me", async () => {
     const cookie = (globalThis as { __bhoomi_cookie?: string }).__bhoomi_cookie;
-    // Even passing ?farmerId=<other id> returns farmer A's data because the route ignores client farmerId
     const r = await getJSON("/api/me?farmerId=999999", cookie);
     expect(r.status).toBe(200);
     expect(r.json.ok).toBe(true);

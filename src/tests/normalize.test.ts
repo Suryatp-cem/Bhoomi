@@ -1,4 +1,4 @@
-import { describe, it, expect } from "./vitest-compat";
+import { describe, it, expect } from "vitest";
 import { normalizeReading, clamp, isWithinRange } from "@/lib/normalize";
 
 describe("normalizeReading", () => {

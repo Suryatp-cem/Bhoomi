@@ -149,6 +149,13 @@ const kn: EnDict = {
     noSensors: "ಸೆನ್ಸರ್‌ಗಳು ಇನ್ನೂ ನೋಂದಾಯಿಸಲ್ಪಟ್ಟಿಲ್ಲ. ಸೆನ್ಸರ್‌ಗಳನ್ನು ನೋಂದಾಯಿಸಿ.",
     status: "ಸ್ಥಿತಿ",
   },
+  app: {
+    sections: { main: "ಮುಖ್ಯ", farm: "ಕೃಷಿ ನಿರ್ವಹಣೆ", monitoring: "ಮೇಲ್ವಿಚಾರಣೆ", irrigation: "ಸ್ಮಾರ್ಟ್ ನೀರಾವರಿ", account: "ಖಾತೆ" },
+    nav: { dashboard: "ಡ್ಯಾಶ್‌ಬೋರ್ಡ್", farms: "ನನ್ನ ಕೃಷಿ ಕ್ಷೇತ್ರಗಳು", crop: "ಬೆಳೆ ಮಾಹಿತಿ", field: "ಕ್ಷೇತ್ರ ಮೇಲ್ವಿಚಾರಣೆ", sensorMgmt: "ಸೆನ್ಸರ್ ನಿರ್ವಹಣೆ", sensorHistory: "ಸೆನ್ಸರ್ ಇತಿಹಾಸ", weather: "ಹವಾಮಾನ ಮಾಹಿತಿ", irrigation: "ನೀರಾವರಿ ಮತ್ತು ವೇಳಾಪಟ್ಟಿ", water: "ನೀರಿನ ಅಗತ್ಯ ವಿಶ್ಲೇಷಣೆ", recommendations: "ನೀರಾವರಿ ಶಿಫಾರಸುಗಳು", profile: "ರೈತ ಪ್ರೊಫೈಲ್", language: "ಭಾಷಾ ಸೆಟ್ಟಿಂಗ್‌ಗಳು" },
+    titles: { dashboard: "ಡ್ಯಾಶ್‌ಬೋರ್ಡ್", farms: "ನನ್ನ ಕೃಷಿ ಕ್ಷೇತ್ರಗಳು", crop: "ಬೆಳೆ ಮಾಹಿತಿ", field: "ಕ್ಷೇತ್ರ ಮೇಲ್ವಿಚಾರಣೆ", sensorMgmt: "ಸೆನ್ಸರ್ ನಿರ್ವಹಣೆ", sensorHistory: "ಸೆನ್ಸರ್ ಇತಿಹಾಸ", weather: "ಹವಾಮಾನ ಮಾಹಿತಿ", irrigation: "ನೀರಾವರಿ ಮತ್ತು ವೇಳಾಪಟ್ಟಿ", water: "ನೀರಿನ ಅಗತ್ಯ ವಿಶ್ಲೇಷಣೆ", recommendations: "ನೀರಾವರಿ ಶಿಫಾರಸುಗಳು", profile: "ರೈತ ಪ್ರೊಫೈಲ್", language: "ಭಾಷಾ ಸೆಟ್ಟಿಂಗ್‌ಗಳು", sensorData: "ಸೆನ್ಸರ್ ಡೇಟಾ ಇನ್‌ಪುಟ್", farmReg: "ಕೃಷಿ ಕ್ಷೇತ್ರ ನೋಂದಣಿ" },
+    dash: { overview: "ಕೃಷಿ ಕ್ಷೇತ್ರಗಳು, ಸೆನ್ಸರ್‌ಗಳು, ಹವಾಮಾನ, ನೀರಾವರಿ ಸ್ಥಿತಿ ಮತ್ತು ಡೇಟಾ ಸಿದ್ಧತೆಯ ಅವಲೋಕನ.", totalFarms: "ಒಟ್ಟು ಕೃಷಿ ಕ್ಷೇತ್ರಗಳು", totalSensors: "ಒಟ್ಟು ಸೆನ್ಸರ್‌ಗಳು", activeSensors: "ಸಕ್ರಿಯ ಸೆನ್ಸರ್‌ಗಳು", avgMoisture: "ಸರಾಸರಿ/ಪ್ರಸ್ತುತ ಮಣ್ಣಿನ ತೇವಾಂಶ", currentTemp: "ಪ್ರಸ್ತುತ ತಾಪಮಾನ", humidity: "ಆರ್ದ್ರತೆ", farmOverview: "ಕೃಷಿ ಕ್ಷೇತ್ರ ಅವಲೋಕನ", weatherOverview: "ಹವಾಮಾನ ಅವಲೋಕನ", sensorMonitoring: "ಸೆನ್ಸರ್ ಮೇಲ್ವಿಚಾರಣೆ", irrigationOverview: "ನೀರಾವರಿ ಅವಲೋಕನ", latestMoisture: "ಇತ್ತೀಚಿನ ಮಣ್ಣಿನ ತೇವಾಂಶ", latestTemp: "ಇತ್ತೀಚಿನ ತಾಪಮಾನ", latestHumidity: "ಇತ್ತೀಚಿನ ಆರ್ದ್ರತೆ", lastReading: "ಕೊನೆಯ ರೀಡಿಂಗ್", soilMoisture: "ಮಣ್ಣಿನ ತೇವಾಂಶ", waterReq: "ನೀರಿನ ಅಗತ್ಯ", recommendation: "ಶಿಫಾರಸು", registeredSensors: "ನೋಂದಾಯಿತ ಸೆನ್ಸರ್‌ಗಳು", loading: "ಲೋಡ್ ಆಗುತ್ತಿದೆ...", refresh: "ರಿಫ್ರೆಶ್", noFarmWeather: "ನಿಮ್ಮ ಸ್ಥಳದ ಹವಾಮಾನ ನೋಡಲು ಕೃಷಿ ಕ್ಷೇತ್ರವನ್ನು ನೋಂದಾಯಿಸಿ.", weatherUnavailable: "ಹವಾಮಾನ ಡೇಟಾ ಇನ್ನೂ ಲಭ್ಯವಿಲ್ಲ.", weatherHint: "ಕೃಷಿ ಕ್ಷೇತ್ರ ಸ್ಥಳವನ್ನು ಜಿಯೋಕೋಡ್ ಮಾಡಬಹುದು ಮತ್ತು .env.local ನಲ್ಲಿ OPENWEATHER_API_KEY ಸೆಟ್ ಆಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ, ನಂತರ ರಿಫ್ರೆಶ್ ಮಾಡಿ.", loadingWeather: "ಹವಾಮಾನ ಲೋಡ್ ಆಗುತ್ತಿದೆ..." },
+    labels: { farm: "ಕೃಷಿ ಕ್ಷೇತ್ರ", crop: "ಬೆಳೆ", soilType: "ಮಣ್ಣಿನ ಪ್ರಕಾರ", location: "ಸ್ಥಳ", area: "ವಿಸ್ತೀರ್ಣ", growthStage: "ಬೆಳವಣಿಗೆ ಹಂತ", wind: "ಗಾಳಿ", rain1h: "ಮಳೆ (1ಗಂ)", updated: "ನವೀಕರಿಸಲಾಗಿದೆ", low: "ಕಡಿಮೆ", good: "ಉತ್ತಮ", high: "ಹೆಚ್ಚು", needsAttention: "ಗಮನ ಅಗತ್ಯ", adequate: "ಸಾಕಷ್ಟು", reduce: "ನೀರಾವರಿ ಕಡಿಮೆ ಮಾಡಿ", recLow: "ನೀರಾವರಿ ಮಾಡುವ ಮೊದಲು ಮಣ್ಣಿನ ತೇವಾಂಶ ಪರಿಶೀಲಿಸಿ.", recHigh: "ನೀರಾವರಿ ಮಾಡಬೇಡಿ ಮತ್ತು ಒಳಚರಂಡಿ ಪರಿಶೀಲಿಸಿ.", recOk: "ನೀರಾವರಿ ಮಟ್ಟ ಸಾಕಷ್ಟು ಇದೆ." },
+  },
 };
 
 export default kn;

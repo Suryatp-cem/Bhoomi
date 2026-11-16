@@ -44,3 +44,4 @@ data/
 backup_*.sql
 .env*
 !.env.example
+*.zip

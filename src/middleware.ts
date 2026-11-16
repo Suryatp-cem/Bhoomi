@@ -1,7 +1,27 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-const PROTECTED_ROUTES = ["/dashboard", "/farm-registration", "/sensor-registration"];
+const PROTECTED_ROUTES = [
+  "/dashboard",
+  "/farm-registration",
+  "/sensor-registration",
+  "/farms",
+  "/crop-information",
+  "/field-monitoring",
+  "/sensor-management",
+  "/sensor-data-input",
+  "/sensor-history",
+  "/weather",
+  "/irrigation-prediction",
+  "/irrigation-schedule",
+  "/water-requirement",
+  "/irrigation-recommendations",
+  "/dataset-management",
+  "/ml-model",
+  "/prediction-history",
+  "/profile",
+  "/language-settings",
+];
 const AUTH_ROUTES = ["/login", "/register"];
 
 export async function middleware(req: NextRequest) {
@@ -23,5 +43,27 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard", "/farm-registration", "/sensor-registration", "/login", "/register"],
+  matcher: [
+    "/dashboard/:path*",
+    "/farm-registration/:path*",
+    "/sensor-registration/:path*",
+    "/farms/:path*",
+    "/crop-information/:path*",
+    "/field-monitoring/:path*",
+    "/sensor-management/:path*",
+    "/sensor-data-input/:path*",
+    "/sensor-history/:path*",
+    "/weather/:path*",
+    "/irrigation-prediction/:path*",
+    "/irrigation-schedule/:path*",
+    "/water-requirement/:path*",
+    "/irrigation-recommendations/:path*",
+    "/dataset-management/:path*",
+    "/ml-model/:path*",
+    "/prediction-history/:path*",
+    "/profile/:path*",
+    "/language-settings/:path*",
+    "/login",
+    "/register",
+  ],
 };

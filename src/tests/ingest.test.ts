@@ -1,4 +1,4 @@
-import { describe, it, expect } from "./vitest-compat";
+import { describe, it, expect } from "vitest";
 
 describe("ingest stub", () => {
   it("validates required fields", () => {

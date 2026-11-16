@@ -12,6 +12,8 @@ export interface WeatherData {
   icon: string;
   lat: number;
   lon: number;
+  /** Rain in the last hour, in mm (0 when dry). */
+  rainMm?: number;
   fetchedAt: string;
 }
 
@@ -29,6 +31,8 @@ export interface WeatherForecast {
     description: string;
     icon: string;
     pop: number;
+    /** Rain expected in this 3 hour slot, in mm. */
+    rainMm?: number;
   }>;
   fetchedAt: string;
 }
@@ -49,20 +53,26 @@ export class WeatherApiError extends Error {
   }
 }
 
+function isPlaceholderApiKey(key: string): boolean {
+  const k = key.trim().toLowerCase();
+  return !k || k === "your_openweathermap_api_key" || k === "your_api_key" || k === "changeme" || k.startsWith("your_") || k.includes("replace");
+}
+
 function getApiKey(): string {
-  return (process.env.OPENWEATHER_API_KEY ?? "").trim();
+  const raw = (process.env.OPENWEATHER_API_KEY ?? "").trim();
+  return isPlaceholderApiKey(raw) ? "" : raw;
 }
 
 function requireApiKey(): string {
-  const key = getApiKey();
-  if (!key) {
+  const raw = (process.env.OPENWEATHER_API_KEY ?? "").trim();
+  if (isPlaceholderApiKey(raw)) {
     throw new WeatherApiError(
-      "Weather API not configured. Set OPENWEATHER_API_KEY in .env.local (server-side).",
+      "Weather API key is not configured. Add a valid OpenWeatherMap API key to OPENWEATHER_API_KEY in .env.local and restart the server.",
       503,
       "missing_api_key",
     );
   }
-  return key;
+  return raw;
 }
 
 async function fetchOpenWeather<T>(endpoint: "weather" | "forecast", lat: number, lon: number): Promise<T> {
@@ -179,6 +189,7 @@ export async function getCurrentWeather(lat: number, lon: number): Promise<Weath
     sys?: { country?: string };
     main?: { temp?: number; feels_like?: number; humidity?: number; pressure?: number };
     wind?: { speed?: number };
+    rain?: { "1h"?: number; "3h"?: number };
     weather?: Array<{ description?: string; icon?: string }>;
     coord?: { lat?: number; lon?: number };
   }>("weather", lat, lon);
@@ -199,6 +210,7 @@ export async function getCurrentWeather(lat: number, lon: number): Promise<Weath
     icon: data.weather[0]?.icon ?? "01d",
     lat: Number(data.coord.lat),
     lon: Number(data.coord.lon),
+    rainMm: Number(data.rain?.["1h"] ?? data.rain?.["3h"] ?? 0),
     fetchedAt: new Date().toISOString(),
   };
 }
@@ -213,6 +225,7 @@ export async function getWeatherForecast(lat: number, lon: number): Promise<Weat
       wind?: { speed?: number };
       weather?: Array<{ description?: string; icon?: string }>;
       pop?: number;
+      rain?: { "3h"?: number };
     }>;
   }>("forecast", lat, lon);
 
@@ -234,6 +247,7 @@ export async function getWeatherForecast(lat: number, lon: number): Promise<Weat
       description: item.weather?.[0]?.description ?? "Unknown",
       icon: item.weather?.[0]?.icon ?? "01d",
       pop: Number(item.pop ?? 0),
+      rainMm: Number(item.rain?.["3h"] ?? 0),
     })),
     fetchedAt: new Date().toISOString(),
   };

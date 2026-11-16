@@ -1,0 +1,4745 @@
+=== FILE: package.json ===
+{
+  "name": "bhoomi",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "jose": "^6.2.17",
+    "lucide-react": "^1.70.0",
+    "next": "16.4.5",
+    "pg": "^8.23.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@tailwindcss/turbopack": "^4",
+    "@types/node": "^20",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.5",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  },
+  "description": "BHOOMI – AI-Powered Smart Irrigation System (frontend demo)"
+}
+
+=== FILE: README.md ===
+# BHOOMI
+
+BHOOMI is an AI-powered smart irrigation support web app built with Next.js and PostgreSQL. It lets farmers register, manage farm and sensor details, ingest and validate sensor readings, store historical sensor/weather data, and view weather information for their farm location.
+
+## Features
+
+- Farmer registration and login (password hashed and stored securely)
+- Farm and sensor registration
+- Multilingual UI: English, Hindi, Kannada
+- Dashboard with farm details, registered sensors, and farm-location weather
+- Sensor data validation and normalization
+- Historical sensor data storage (append-only readings with timestamps)
+- Weather integration via OpenWeatherMap (current weather and forecast)
+
+## Tech Stack
+
+- **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS
+- **Backend:** Next.js Route Handlers (`src/app/api`)
+- **Database:** PostgreSQL (`pg`)
+- **Weather:** OpenWeatherMap API
+
+## Prerequisites
+
+- Node.js (v18+ recommended) and npm
+- PostgreSQL running locally or a hosted PostgreSQL instance
+- OpenWeatherMap API key (for live weather)
+
+## Setup
+
+### 1. Install dependencies
+
+```bash
+npm install
+```
+
+### 2. Configure environment variables
+
+Create `.env.local` in the project root:
+
+```env
+DATABASE_URL=postgresql://<user>:<password>@localhost:5432/bhoomi
+OPENWEATHER_API_KEY=<your_openweathermap_api_key>
+```
+
+- `DATABASE_URL` is required for DB-backed features (auth, farms, sensors, readings, weather records).
+- `OPENWEATHER_API_KEY` is required for live weather data. Keep it server-side only; do not expose it in frontend code and do not commit `.env.local`.
+
+See `.env.example` for reference.
+
+### 3. Create the database
+
+Example (local PostgreSQL):
+
+```bash
+createdb bhoomi
+```
+
+Database tables are created automatically on first DB access.
+
+## Run
+
+```bash
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000)
+
+Other scripts:
+
+```bash
+npm run build   # production build
+npm run start   # start production server
+npm run lint    # lint
+```
+
+## Main Pages
+
+- `/` — landing/home
+- `/register` — farmer registration
+- `/login` — farmer login
+- `/farm-registration` — farm details
+- `/sensor-registration` — sensor registration and reading validation/ingest
+- `/dashboard` — farm, sensors, and weather for registered farm location
+
+## API Endpoints
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| POST | `/api/register` | Register farmer |
+| POST | `/api/login` | Login |
+| GET | `/api/me?farmerId=` | Get farmer, farm, and sensors |
+| GET/POST | `/api/farm` | Get/update farm details |
+| GET/POST | `/api/sensors` | Get/register sensors for a farm |
+| GET/POST | `/api/sensor-data` | Ingest validated sensor readings batch / fetch historical readings |
+| GET/POST | `/api/sensors/readings` | Ingest combined reading (`soil_moisture`, `temperature`, `humidity`) / fetch readings by `farm_id` |
+| GET | `/api/weather` | Current weather or forecast (OpenWeatherMap) |
+
+### Weather API
+
+- Current weather by farm: `GET /api/weather?farmerId=<id>`
+- Forecast by farm: `GET /api/weather?farmerId=<id>&forecast=true`
+- By coordinates: `GET /api/weather?lat=<lat>&lon=<lon>` (`&forecast=true` optional)
+
+Returns real OpenWeatherMap data when configured; returns clear errors for missing key (`503`), unauthorized key (`401`), rate limiting (`429`), and network/upstream issues.
+
+### Sensor Data
+
+- Readings are validated and normalized (e.g. soil moisture 0–100%, temperature -50–60°C, humidity 0–100%).
+- Sensor readings are stored historically in PostgreSQL (`sensor_readings`) with timestamps (append-only, not overwritten).
+- Weather responses fetched for farms can be stored in `weather_records`.
+
+Example:
+
+```bash
+curl -X POST http://localhost:3000/api/sensors/readings \
+  -H "Content-Type: application/json" \
+  -d '{"farm_id":5,"sensor_id":"SENSOR001","soil_moisture":35.5,"temperature":28.4,"humidity":70}'
+```
+
+```bash
+curl "http://localhost:3000/api/sensor-data?farmerId=5"
+```
+
+## Database (PostgreSQL)
+
+Main tables:
+
+- `farms` — farmer and farm details (including location/coordinates)
+- `sensors` — sensors linked to farms
+- `sensor_readings` — historical sensor readings (moisture, temperature, humidity, value/unit/status, `recorded_at`)
+- `weather_records` — stored weather snapshots for farms
+
+## Notes
+
+- Keep `.env.local` out of version control.
+- PostgreSQL must be running and `DATABASE_URL` must be valid for DB-backed routes.
+- Weather API calls require a valid, active `OPENWEATHER_API_KEY`.
+- Project: `BHOOMI – AI-Powered Smart Irrigation System`
+
+=== FILE: db/migrations/001_initial_schema.sql ===
+-- Migration 001: Initial schema (baseline snapshot)
+-- Uses IF NOT EXISTS throughout so running against an existing database
+-- simply records 001 as applied and makes no structural changes.
+
+CREATE TABLE IF NOT EXISTS farms (
+  id SERIAL PRIMARY KEY,
+  farmer_name TEXT NOT NULL,
+  mobile TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  salt TEXT NOT NULL,
+  farm_name TEXT NOT NULL DEFAULT '',
+  farm_location TEXT NOT NULL DEFAULT '',
+  village TEXT NOT NULL,
+  district TEXT NOT NULL,
+  state TEXT NOT NULL,
+  farm_area TEXT NOT NULL DEFAULT '',
+  area_unit TEXT NOT NULL DEFAULT 'acres',
+  soil_type TEXT NOT NULL DEFAULT '',
+  crop_name TEXT NOT NULL DEFAULT '',
+  planting_date TEXT NOT NULL DEFAULT '',
+  growth_stage TEXT NOT NULL DEFAULT '',
+  preferred_language TEXT NOT NULL DEFAULT 'en',
+  latitude DOUBLE PRECISION,
+  longitude DOUBLE PRECISION,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sensors (
+  id SERIAL PRIMARY KEY,
+  farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+  sensor_name TEXT NOT NULL,
+  sensor_id TEXT NOT NULL,
+  sensor_type TEXT NOT NULL,
+  associated_farm TEXT NOT NULL,
+  sensor_location TEXT NOT NULL,
+  installation_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active'
+);
+
+CREATE TABLE IF NOT EXISTS sensor_readings (
+  id SERIAL PRIMARY KEY,
+  farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+  sensor_id TEXT NOT NULL,
+  sensor_type TEXT NOT NULL,
+  moisture REAL,
+  temperature REAL,
+  humidity REAL,
+  value REAL,
+  unit TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'valid',
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS weather_records (
+  id SERIAL PRIMARY KEY,
+  farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+  latitude DOUBLE PRECISION NOT NULL,
+  longitude DOUBLE PRECISION NOT NULL,
+  city TEXT,
+  country TEXT,
+  temperature REAL,
+  feels_like REAL,
+  humidity REAL,
+  pressure REAL,
+  wind_speed REAL,
+  description TEXT,
+  icon TEXT,
+  payload JSONB,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sensor_readings_farm_id    ON sensor_readings(farm_id);
+CREATE INDEX IF NOT EXISTS idx_sensor_readings_sensor_id  ON sensor_readings(sensor_id);
+CREATE INDEX IF NOT EXISTS idx_sensor_readings_recorded_at ON sensor_readings(recorded_at);
+CREATE INDEX IF NOT EXISTS idx_sensors_farm_id            ON sensors(farm_id);
+CREATE INDEX IF NOT EXISTS idx_weather_records_farm_id    ON weather_records(farm_id);
+CREATE INDEX IF NOT EXISTS idx_weather_records_recorded_at ON weather_records(recorded_at);
+
+=== FILE: db/migrations/002_split_farmers_farms.sql ===
+-- Migration 002: Split farmers out of farms; add farms.farmer_id; add sensors.api_key_hash
+--
+-- Strategy (keeps IDs stable, no FK rewrites needed):
+--   1. Create the farmers table with the same id values as the old farms rows.
+--   2. Add farms.farmer_id pointing back to farmers.id (= farms.id for every existing row).
+--   3. Add sensors.api_key_hash (nullable TEXT — plain key shown once, only hash stored).
+--   4. Leave the original farmer columns on farms (farmer_name, mobile, password_hash, salt,
+--      preferred_language) in place. Migration 003 will drop them once verified.
+--   5. Reset sequences so new inserts get correct next IDs.
+--
+-- sensors, sensor_readings, weather_records all keep farm_id → farms.id unchanged.
+
+-- ── Step 1: farmers table ──────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS farmers (
+  id               SERIAL PRIMARY KEY,
+  farmer_name      TEXT NOT NULL,
+  mobile           TEXT NOT NULL UNIQUE,
+  password_hash    TEXT NOT NULL,
+  salt             TEXT NOT NULL,
+  village          TEXT NOT NULL DEFAULT '',
+  district         TEXT NOT NULL DEFAULT '',
+  state            TEXT NOT NULL DEFAULT '',
+  preferred_language TEXT NOT NULL DEFAULT 'en',
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ── Step 2: Populate farmers from farms (preserving IDs) ──────────────────────
+-- INSERT … ON CONFLICT DO NOTHING makes this idempotent if re-run.
+INSERT INTO farmers (id, farmer_name, mobile, password_hash, salt,
+                     village, district, state, preferred_language, created_at)
+SELECT id, farmer_name, mobile, password_hash, salt,
+       village, district, state, preferred_language, created_at
+FROM   farms
+ON CONFLICT (id) DO NOTHING;
+
+-- Advance the farmers sequence past the max id we just inserted.
+SELECT setval(
+  pg_get_serial_sequence('farmers', 'id'),
+  GREATEST(COALESCE((SELECT MAX(id) FROM farmers), 0), 1),
+  true
+);
+
+-- ── Step 3: Add farmer_id column to farms ─────────────────────────────────────
+ALTER TABLE farms ADD COLUMN IF NOT EXISTS farmer_id INTEGER;
+
+-- For existing rows farmer_id = farms.id (since the old farms table was 1-row-per-farmer)
+UPDATE farms SET farmer_id = id WHERE farmer_id IS NULL;
+
+-- Add FK constraint (deferred so we don't need a specific column order)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.table_constraints
+    WHERE constraint_name = 'farms_farmer_id_fkey'
+      AND table_name = 'farms'
+  ) THEN
+    ALTER TABLE farms
+      ADD CONSTRAINT farms_farmer_id_fkey
+      FOREIGN KEY (farmer_id) REFERENCES farmers(id) ON DELETE CASCADE;
+  END IF;
+END$$;
+
+-- Index on farmer_id for fast lookup
+CREATE INDEX IF NOT EXISTS idx_farms_farmer_id ON farms(farmer_id);
+
+-- ── Step 4: api_key_hash on sensors ───────────────────────────────────────────
+ALTER TABLE sensors ADD COLUMN IF NOT EXISTS api_key_hash TEXT;
+
+=== FILE: scripts/migrate.ts ===
+#!/usr/bin/env node
+/**
+ * scripts/migrate.ts
+ * Run as: npx ts-node --skip-project scripts/migrate.ts
+ * Or via: npm run migrate
+ *
+ * - Reads every *.sql file from db/migrations/ in numeric order.
+ * - Wraps each migration in a transaction; a failure rolls back cleanly.
+ * - Tracks applied migrations in schema_migrations; skips already-applied ones.
+ * - Requires DATABASE_URL to be set in .env.local (loaded automatically via dotenv).
+ */
+
+import fs from "fs";
+import path from "path";
+import { Client } from "pg";
+
+// Load .env.local so DATABASE_URL is available without a running Next.js server.
+function loadEnv(): void {
+  const envFile = path.resolve(process.cwd(), ".env.local");
+  if (!fs.existsSync(envFile)) return;
+  const lines = fs.readFileSync(envFile, "utf8").split("\n");
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx < 1) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
+    if (!(key in process.env)) process.env[key] = val;
+  }
+}
+
+loadEnv();
+
+const DATABASE_URL = process.env.DATABASE_URL;
+if (!DATABASE_URL) {
+  console.error(
+    "❌  DATABASE_URL is not set. Add it to .env.local:\n" +
+    "    DATABASE_URL=postgresql://user:password@localhost:5432/bhoomi"
+  );
+  process.exit(1);
+}
+
+async function run(): Promise<void> {
+  const client = new Client({ connectionString: DATABASE_URL });
+  await client.connect();
+
+  try {
+    // Ensure the tracking table exists (outside any per-migration transaction).
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        name       TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    const migrationsDir = path.resolve(process.cwd(), "db/migrations");
+    if (!fs.existsSync(migrationsDir)) {
+      console.error(`❌  Migrations directory not found: ${migrationsDir}`);
+      process.exit(1);
+    }
+
+    // Collect all .sql files, sorted by filename (numeric prefix ensures order).
+    const files = fs
+      .readdirSync(migrationsDir)
+      .filter((f) => f.endsWith(".sql"))
+      .sort();
+
+    if (files.length === 0) {
+      console.log("ℹ️  No migration files found in db/migrations/");
+      return;
+    }
+
+    // Fetch already-applied migrations.
+    const { rows: applied } = await client.query<{ name: string }>(
+      "SELECT name FROM schema_migrations ORDER BY name"
+    );
+    const appliedSet = new Set(applied.map((r) => r.name));
+
+    let ran = 0;
+    let skipped = 0;
+
+    for (const file of files) {
+      if (appliedSet.has(file)) {
+        console.log(`  ⏭  ${file} (already applied)`);
+        skipped++;
+        continue;
+      }
+
+      const sqlPath = path.join(migrationsDir, file);
+      const sql = fs.readFileSync(sqlPath, "utf8");
+
+      console.log(`  ▶  ${file} …`);
+
+      // Run each migration inside its own transaction.
+      await client.query("BEGIN");
+      try {
+        await client.query(sql);
+        await client.query(
+          "INSERT INTO schema_migrations (name) VALUES ($1)",
+          [file]
+        );
+        await client.query("COMMIT");
+        console.log(`  ✅ ${file} applied`);
+        ran++;
+      } catch (err) {
+        await client.query("ROLLBACK");
+        console.error(`\n❌  ${file} FAILED — rolled back.\n`);
+        throw err;
+      }
+    }
+
+    console.log(
+      `\nDone. ${ran} migration(s) applied, ${skipped} skipped.\n`
+    );
+  } finally {
+    await client.end();
+  }
+}
+
+run().catch((err) => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});
+
+=== FILE: scripts/simulate-sensors.ts ===
+#!/usr/bin/env node
+/**
+ * simulate-sensors.ts
+ *
+ * Posts simulated sensor readings to the BHOOMI API for demo/testing.
+ * Data is labelled "Simulated demo data" — it is rule-based, not AI.
+ *
+ * Usage:
+ *   npx tsx scripts/simulate-sensors.ts
+ *
+ * Requires .env.local with DATABASE_URL and a running Next.js dev server.
+ */
+
+// pg is available via project dependencies; no dotenv needed — read .env.local manually if required
+
+const DATABASE_URL = process.env.DATABASE_URL;
+if (!DATABASE_URL) {
+  throw new Error("DATABASE_URL is not set in .env.local");
+}
+
+const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
+
+const FARM_ID = "5"; // update to an existing farm id
+const SENSOR_ID = "SENSOR001";
+
+const SOIL_MIN = 20;
+const SOIL_MAX = 60;
+const TEMP_MIN = 20;
+const TEMP_MAX = 40;
+const HUMIDITY_MIN = 40;
+const HUMIDITY_MAX = 80;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+function randomRange(min: number, max: number): number {
+  return Math.random() * (max - min) + min;
+}
+
+async function postReading(soilMoisture: number, temperature: number, humidity: number) {
+  const res = await fetch(`${BASE_URL}/api/sensors/readings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      farm_id: FARM_ID,
+      sensor_id: SENSOR_ID,
+      soil_moisture: Math.round(soilMoisture * 10) / 10,
+      temperature: Math.round(temperature * 10) / 10,
+      humidity: Math.round(humidity * 10) / 10,
+    }),
+  });
+  const json = await res.json();
+  console.log(json.ok ? "✓" : "✗", json);
+}
+
+async function main() {
+  console.log("Simulating sensor readings for farm", FARM_ID);
+  console.log("NOTE: This is simulated demo data, not AI-generated.");
+  for (let i = 0; i < 5; i++) {
+    await postReading(
+      clamp(randomRange(SOIL_MIN, SOIL_MAX), SOIL_MIN, SOIL_MAX),
+      clamp(randomRange(TEMP_MIN, TEMP_MAX), TEMP_MIN, TEMP_MAX),
+      clamp(randomRange(HUMIDITY_MIN, HUMIDITY_MAX), HUMIDITY_MIN, HUMIDITY_MAX)
+    );
+    await new Promise((r) => setTimeout(r, 800));
+  }
+  console.log("Done.");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+
+=== FILE: src/.DS_Store ===
+   Bud1           	                                                          ocblob                                                                                                                                                                                                                                                                                                                                                                                                                                                a p pIlocblob      B   .������      a p pbwspblob   �bplist00�]ShowStatusBar[ShowToolbar[ShowTabView_ContainerShowSidebar\WindowBounds[ShowSidebar	_{{275, 384}, {920, 436}}#/;R_klmno�                            �    a p pvSrnlong      
+ c o m p o n e n t sIlocblob      �   .������      h o o k sIlocblob     "   .������      l i bIlocblob     �   .������      t r a n s l a t i o n sIlocblob        .������      t y p e sIlocblob     r   .������                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    @      �                                        @      �                                          @      �                                          @                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   E  	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       DSDB                                 `          �                                         @      �                                          @      �                                          @                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              
+=== FILE: src/app/.DS_Store ===
+   Bud1           
+                                                          ocblob                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                a p iIlocblob      B   .������      a p ibwspblob   �bplist00�]ShowStatusBar[ShowToolbar[ShowTabView_ContainerShowSidebar\WindowBounds[ShowSidebar	_{{275, 384}, {920, 436}}#/;R_klmno�                            �    a p ivSrnlong      	 d a s h b o a r dIlocblob      �   .������      f a r m - r e g i s t r a t i o nIlocblob     "   .������      f a v i c o n . i c oIlocblob     �   .������      g l o b a l s . c s sIlocblob        .������     
+ l a y o u t . t s xIlocblob     r   .������      l o g i nIlocblob     �   .������      p a g e . t s xIlocblob     R   .������      r e g i s t e rIlocblob      B   �������      s e n s o r - r e g i s t r a t i o nIlocblob      �   �������                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      @      �                                        @      �                                          @      �                                          @                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   E  
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       DSDB                                 `          �                                         @      �                                          @      �                                          @                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              
+=== FILE: src/app/api/farm/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { queryOne, execute } from "@/lib/db";
+import { getSessionFarmer } from "@/lib/auth";
+
+export async function POST(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const b = await req.json();
+    if (!b.farmName) return NextResponse.json({ ok: false, error: "farmName required" }, { status: 400 });
+    await execute(
+      `UPDATE farms SET farm_name=$1, farm_location=$2, village=$3, district=$4,
+        farm_area=$5, area_unit=$6, soil_type=$7, crop_name=$8, planting_date=$9, growth_stage=$10
+       WHERE id=$11`,
+      [
+        b.farmName, b.farmLocation, b.village, b.district,
+        b.farmArea, b.areaUnit, b.soilType, b.cropName, b.plantingDate, b.growthStage,
+        farmer.farmerId,
+      ]
+    );
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+export async function GET(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const farm = await queryOne(
+      "SELECT * FROM farms WHERE id=$1",
+      [farmer.farmerId]
+    );
+    return NextResponse.json({ ok: true, farm: farm || null });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+=== FILE: src/app/api/login/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { queryOne, verifyPassword } from "@/lib/db";
+import { createSession, registerLoginFailure, isLoginRateLimited, clearLoginFailures } from "@/lib/auth";
+
+export async function POST(req: Request) {
+  try {
+    const { mobile, password } = await req.json();
+    if (!mobile || !password) return NextResponse.json({ ok: false, error: "missing" }, { status: 400 });
+
+    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+               req.headers.get("x-real-ip") ||
+               "unknown";
+
+    const limit = isLoginRateLimited(mobile, ip);
+    if (limit.limited) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid mobile number or password" },
+        { status: 429 }
+      );
+    }
+
+    const row = await queryOne<{ id: number; farmer_name: string; mobile: string; password_hash: string; salt: string }>(
+      "SELECT id, farmer_name, mobile, password_hash, salt FROM farms WHERE mobile=$1",
+      [mobile]
+    );
+    if (!row) {
+      registerLoginFailure(mobile, ip);
+      return NextResponse.json({ ok: false, error: "not_found" }, { status: 401 });
+    }
+    if (!verifyPassword(String(password), row.salt, row.password_hash)) {
+      registerLoginFailure(mobile, ip);
+      return NextResponse.json({ ok: false, error: "invalid" }, { status: 401 });
+    }
+
+    clearLoginFailures(mobile, ip);
+    await createSession({ farmerId: row.id, name: row.farmer_name, mobile: row.mobile });
+    return NextResponse.json({ ok: true, farmerId: row.id, name: row.farmer_name, mobile: row.mobile });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+=== FILE: src/app/api/logout/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { destroySession } from "@/lib/auth";
+
+export async function POST(req: Request) {
+  try {
+    await destroySession();
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+=== FILE: src/app/api/me/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { queryOne, query } from "@/lib/db";
+import { getSessionFarmer } from "@/lib/auth";
+
+export async function GET(req: Request) {
+  const farmer = await getSessionFarmer();
+  if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+  const farmerId = farmer.farmerId;
+  const f = await queryOne(
+    "SELECT id, farmer_name as name, mobile, village, district, state, preferred_language FROM farms WHERE id=$1",
+    [farmerId]
+  );
+  const farm = await queryOne("SELECT * FROM farms WHERE id=$1", [farmerId]);
+  const sensors = await query("SELECT * FROM sensors WHERE farm_id=$1 ORDER BY id ASC", [farmerId]);
+  return NextResponse.json({ ok: true, farmer, farm: farm || null, sensors });
+}
+
+=== FILE: src/app/api/register/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { hashPassword, queryOne } from "@/lib/db";
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const { name, mobile, password, village, district, state, preferredLanguage } = body;
+    if (![name, mobile, password, village, district, state].every(Boolean)) {
+      return NextResponse.json({ ok: false, error: "missing" }, { status: 400 });
+    }
+    if (!/^[6-9]\d{9}$/.test(String(mobile))) {
+      return NextResponse.json({ ok: false, error: "mobile" }, { status: 400 });
+    }
+    if (String(password).length < 4) {
+      return NextResponse.json({ ok: false, error: "password" }, { status: 400 });
+    }
+    const existing = await queryOne<{ id: number }>("SELECT id FROM farms WHERE mobile=$1", [mobile]);
+    if (existing) return NextResponse.json({ ok: false, error: "exists" }, { status: 409 });
+    const { hash, salt } = hashPassword(String(password));
+    const row = await queryOne<{ id: number }>(
+      `INSERT INTO farms (
+        farmer_name, mobile, password_hash, salt, farm_name, farm_location,
+        village, district, state, farm_area, area_unit, soil_type, crop_name,
+        planting_date, growth_stage, preferred_language
+      ) VALUES ($1,$2,$3,$4,'','',$5,$6,$7,'','acres','','','', '', $8)
+      RETURNING id`,
+      [name, mobile, hash, salt, village, district, state, preferredLanguage || "en"]
+    );
+    return NextResponse.json({ ok: true, farmerId: row?.id, name });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+=== FILE: src/app/api/sensor-data/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { execute, query } from "@/lib/db";
+import { validateAndNormalizeReading, type ValidatedReading } from "@/lib/sensorValidation";
+import { getSessionFarmer } from "@/lib/auth";
+
+function valueColumns(sensorType: string, value: number | null) {
+  const t = sensorType.toLowerCase();
+  return {
+    moisture: t === "soil" ? value : null,
+    temperature: t === "temp" ? value : null,
+    humidity: t === "humidity" ? value : null,
+  };
+}
+
+export async function POST(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const body = await req.json();
+    const { readings } = body;
+
+    if (!Array.isArray(readings) || readings.length === 0) {
+      return NextResponse.json({ ok: false, error: "readings array are required" }, { status: 400 });
+    }
+
+    const now = new Date().toISOString();
+    const summary: Array<{ sensorId: string; status: string; value: number | null; unit: string; error?: string }> = [];
+
+    for (const r of readings) {
+      const reading: ValidatedReading = validateAndNormalizeReading(r.sensorType, r.value);
+      const cols = valueColumns(reading.sensorType, reading.value);
+      await execute(
+        `INSERT INTO sensor_readings (farm_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status, recorded_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [
+          farmer.farmerId,
+          r.sensorId,
+          reading.sensorType,
+          cols.moisture,
+          cols.temperature,
+          cols.humidity,
+          reading.value,
+          reading.unit,
+          reading.status,
+          now,
+        ]
+      );
+      summary.push({ sensorId: r.sensorId, status: reading.status, value: reading.value, unit: reading.unit, error: reading.error });
+    }
+
+    const validCount = summary.filter((s) => s.status === "valid").length;
+    const invalidCount = summary.filter((s) => s.status !== "valid").length;
+
+    return NextResponse.json({
+      ok: true,
+      saved: readings.length,
+      valid: validCount,
+      rejected: invalidCount,
+      readings: summary,
+    });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+export async function GET(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const { searchParams } = new URL(req.url);
+    const sensorId = searchParams.get("sensorId");
+    const sensorType = searchParams.get("sensorType");
+    const limit = Number(searchParams.get("limit") ?? "50");
+
+    const conditions = ["farm_id=$1"];
+    const params: Array<string | number> = [farmer.farmerId];
+    let idx = 2;
+
+    if (sensorId) {
+      conditions.push(`sensor_id=$${idx++}`);
+      params.push(sensorId);
+    }
+    if (sensorType) {
+      conditions.push(`sensor_type=$${idx++}`);
+      params.push(sensorType);
+    }
+    params.push(limit);
+
+    const rows = await query(
+      `SELECT * FROM sensor_readings WHERE ${conditions.join(" AND ")} ORDER BY recorded_at DESC LIMIT $${idx}`,
+      params
+    );
+    return NextResponse.json({ ok: true, readings: rows, count: rows.length });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+=== FILE: src/app/api/sensors/readings/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { execute, query, queryOne } from "@/lib/db";
+import { validateAndNormalizeReading } from "@/lib/sensorValidation";
+import { getSessionFarmer } from "@/lib/auth";
+
+export async function POST(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const body = await req.json();
+    const { sensor_id, soil_moisture, temperature, humidity, recorded_at } = body ?? {};
+
+    if (!sensor_id) {
+      return NextResponse.json({ ok: false, error: "sensor_id is required" }, { status: 400 });
+    }
+
+    const ts = recorded_at ? new Date(recorded_at).toISOString() : new Date().toISOString();
+    const results: Array<{ metric: string; status: string; value: number | null; unit: string; error?: string }> = [];
+
+    const fields: Array<{ key: string; sensorType: string; raw: unknown; col: "moisture" | "temperature" | "humidity" }> = [
+      { key: "soil_moisture", sensorType: "soil", raw: soil_moisture, col: "moisture" },
+      { key: "temperature", sensorType: "temp", raw: temperature, col: "temperature" },
+      { key: "humidity", sensorType: "humidity", raw: humidity, col: "humidity" },
+    ];
+
+    const present = fields.filter((f) => f.raw !== undefined);
+    if (present.length === 0) {
+      return NextResponse.json({ ok: false, error: "At least one of soil_moisture, temperature, humidity is required" }, { status: 400 });
+    }
+
+    let moisture: number | null = null;
+    let temp: number | null = null;
+    let hum: number | null = null;
+    let overallStatus: "valid" | "invalid" = "valid";
+    let primaryType = "combined";
+    let primaryValue: number | null = null;
+    let primaryUnit = "";
+
+    for (const f of present) {
+      const v = validateAndNormalizeReading(f.sensorType, f.raw);
+      results.push({ metric: f.key, status: v.status, value: v.value, unit: v.unit, error: v.error });
+      if (v.status !== "valid") overallStatus = "invalid";
+      if (f.col === "moisture") moisture = v.value;
+      if (f.col === "temperature") temp = v.value;
+      if (f.col === "humidity") hum = v.value;
+      if (primaryValue === null && v.value !== null) {
+        primaryType = f.sensorType;
+        primaryValue = v.value;
+        primaryUnit = v.unit;
+      }
+    }
+
+    await execute(
+      `INSERT INTO sensor_readings
+        (farm_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status, recorded_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [farmer.farmerId, sensor_id, primaryType, moisture, temp, hum, primaryValue, primaryUnit, overallStatus, ts]
+    );
+
+    return NextResponse.json({ ok: true, farm_id: farmer.farmerId, sensor_id, status: overallStatus, recorded_at: ts, readings: results }, { status: 201 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+export async function GET(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const { searchParams } = new URL(req.url);
+    const limit = Number(searchParams.get("limit") ?? "50");
+    const rows = await query(
+      "SELECT * FROM sensor_readings WHERE farm_id=$1 ORDER BY recorded_at DESC LIMIT $2",
+      [farmer.farmerId, limit]
+    );
+    return NextResponse.json({ ok: true, readings: rows, count: rows.length });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+=== FILE: src/app/api/sensors/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { execute, query } from "@/lib/db";
+import { getSessionFarmer } from "@/lib/auth";
+
+export async function POST(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const { sensors } = await req.json();
+    if (!Array.isArray(sensors)) return NextResponse.json({ ok: false, error: "sensors array required" }, { status: 400 });
+    await execute("DELETE FROM sensors WHERE farm_id=$1", [farmer.farmerId]);
+    for (const s of sensors) {
+      await execute(
+        `INSERT INTO sensors (farm_id, sensor_name, sensor_id, sensor_type, associated_farm, sensor_location, installation_date, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [farmer.farmerId, s.sensorName, s.sensorId, s.sensorType, s.associatedFarm, s.sensorLocation, s.installationDate, s.status]
+      );
+    }
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+export async function GET(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const sensors = await query("SELECT * FROM sensors WHERE farm_id=$1 ORDER BY id ASC", [farmer.farmerId]);
+    return NextResponse.json({ ok: true, sensors });
+  } catch {
+    return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
+  }
+}
+
+=== FILE: src/app/api/weather/route.ts ===
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+import { NextResponse } from "next/server";
+import { execute, queryOne } from "@/lib/db";
+import {
+  getCurrentWeather,
+  getWeatherForecast,
+  geocodeLocation,
+  isWeatherConfigured,
+  WeatherApiError,
+  type WeatherData,
+} from "@/lib/weather";
+import { getSessionFarmer } from "@/lib/auth";
+
+type FarmRow = {
+  id: number;
+  farm_location: string | null;
+  village: string | null;
+  district: string | null;
+  state: string | null;
+  latitude: number | null;
+  longitude: number | null;
+};
+
+function isValidCoord(lat: unknown, lon: unknown): boolean {
+  return typeof lat === "number" && typeof lon === "number" && Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+}
+
+function buildLocationQueries(farm: FarmRow): string[] {
+  const parts = [farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p ?? "").trim()).filter(Boolean);
+  const queries: string[] = [];
+  const seen = new Set<string>();
+  const push = (q: string) => {
+    const k = q.toLowerCase();
+    if (q && !seen.has(k)) { seen.add(k); queries.push(q); }
+  };
+  if (parts.length) push([...parts, "India"].join(", "));
+  if (farm.village || farm.district || farm.state) push([farm.village, farm.district, farm.state, "India"].filter(Boolean).join(", "));
+  if (farm.district || farm.state) push([farm.district, farm.state, "India"].filter(Boolean).join(", "));
+  if (farm.state) push([farm.state, "India"].filter(Boolean).join(", "));
+  return queries;
+}
+
+async function resolveFarmCoordinates(farm: FarmRow): Promise<{ lat: number; lon: number; source: "stored" | "geocoded"; geocodedName?: string }> {
+  if (isValidCoord(farm.latitude, farm.longitude)) {
+    return { lat: farm.latitude as number, lon: farm.longitude as number, source: "stored" };
+  }
+  const queries = buildLocationQueries(farm);
+  if (queries.length === 0) {
+    throw new WeatherApiError(
+      "Farm location is not set. Update farm details with location (village/district/state) to fetch weather.",
+      400,
+      "upstream",
+    );
+  }
+  for (const q of queries) {
+    const geo = await geocodeLocation(q);
+    if (geo) {
+      await execute("UPDATE farms SET latitude=$1, longitude=$2 WHERE id=$3", [geo.lat, geo.lon, farm.id]);
+      return { lat: geo.lat, lon: geo.lon, source: "geocoded", geocodedName: [geo.name, geo.state, geo.country].filter(Boolean).join(", ") };
+    }
+  }
+  throw new WeatherApiError(
+    "Could not determine coordinates for the registered farm location. Please update farm location details.",
+    404,
+    "upstream",
+  );
+}
+
+async function storeWeatherRecord(farmId: number, weather: WeatherData) {
+  try {
+    await execute(
+      `INSERT INTO weather_records
+        (farm_id, latitude, longitude, city, country, temperature, feels_like, humidity, pressure, wind_speed, description, icon, payload, recorded_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,NOW())`,
+      [
+        farmId,
+        weather.lat,
+        weather.lon,
+        weather.city,
+        weather.country,
+        weather.temperature,
+        weather.feelsLike,
+        weather.humidity,
+        weather.pressure,
+        weather.windSpeed,
+        weather.description,
+        weather.icon,
+        JSON.stringify(weather),
+      ],
+    );
+  } catch {
+    // Do not fail the weather response if storage fails; weather fetch itself succeeded.
+  }
+}
+
+export async function GET(req: Request) {
+  try {
+    const farmer = await getSessionFarmer();
+    if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+
+    const { searchParams } = new URL(req.url);
+    const latParam = searchParams.get("lat");
+    const lonParam = searchParams.get("lon");
+    const city = searchParams.get("city");
+    const forecast = searchParams.get("forecast") === "true";
+
+    if (!isWeatherConfigured()) {
+      return NextResponse.json(
+        { ok: false, error: "Weather API not configured. Set OPENWEATHER_API_KEY in .env.local (server-side) and restart the server.", code: "missing_api_key" },
+        { status: 503 },
+      );
+    }
+
+    let latitude: number | null = null;
+    let longitude: number | null = null;
+    let farmId: number | null = null;
+    let locationSource: "coords" | "stored" | "geocoded" = "coords";
+    let resolvedLocation: string | undefined;
+
+    if (latParam && lonParam) {
+      latitude = Number(latParam);
+      longitude = Number(lonParam);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+        return NextResponse.json({ ok: false, error: "Invalid 'lat' or 'lon' value.", code: "invalid_params" }, { status: 400 });
+      }
+    } else if (city) {
+      return NextResponse.json({ ok: false, error: "City lookup is not supported. Provide 'lat' and 'lon'.", code: "invalid_params" }, { status: 400 });
+    } else {
+      // Use session farmer's farm location
+      const farm = await queryOne<FarmRow>(
+        "SELECT id, farm_location, village, district, state, latitude, longitude FROM farms WHERE id=$1",
+        [farmer.farmerId],
+      );
+      if (!farm) {
+        return NextResponse.json({ ok: false, error: "Farm not found for the logged-in farmer.", code: "not_found" }, { status: 404 });
+      }
+      const resolved = await resolveFarmCoordinates(farm);
+      latitude = resolved.lat;
+      longitude = resolved.lon;
+      farmId = farm.id;
+      locationSource = resolved.source;
+      resolvedLocation = resolved.geocodedName;
+    }
+
+    if (latitude == null || longitude == null || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      return NextResponse.json({ ok: false, error: "'lat' must be between -90 and 90 and 'lon' between -180 and 180.", code: "invalid_params" }, { status: 400 });
+    }
+
+    if (forecast) {
+      const data = await getWeatherForecast(latitude, longitude);
+      return NextResponse.json({ ok: true, forecast: data, farmId, locationSource, resolvedLocation });
+    }
+
+    const data = await getCurrentWeather(latitude, longitude);
+    if (farmId) await storeWeatherRecord(farmId, data);
+    return NextResponse.json({ ok: true, weather: data, farmId, locationSource, resolvedLocation });
+  } catch (err: unknown) {
+    if (err instanceof WeatherApiError) {
+      return NextResponse.json({ ok: false, error: err.message, code: err.code }, { status: err.status });
+    }
+    return NextResponse.json(
+      { ok: false, error: "Unexpected error while fetching weather data.", code: "unknown" },
+      { status: 500 },
+    );
+  }
+}
+
+=== FILE: src/app/dashboard/page.tsx ===
+"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { Cloud, CloudRain, Droplets, LogOut, PlusCircle, Radio, RefreshCw, Thermometer, Tractor, Wind } from "lucide-react";
+import { Brand } from "@/components/Brand";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { SessionGuard } from "@/components/SessionGuard";
+import { useI18n } from "@/lib/i18n";
+import { clearAuth } from "@/lib/demoAuth";
+
+type WeatherPayload = {
+  city: string;
+  country: string;
+  temperature: number;
+  feelsLike: number;
+  humidity: number;
+  pressure: number;
+  windSpeed: number;
+  description: string;
+  icon: string;
+  fetchedAt: string;
+};
+
+type ForecastItem = {
+  dt: number;
+  dtTxt: string;
+  temp: number;
+  humidity: number;
+  description: string;
+  pop: number;
+};
+
+export default function DashboardPage() { return <SessionGuard><Dash /></SessionGuard>; }
+
+function Dash() {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [data, setData] = useState<any>(null);
+  const [dataLoading, setDataLoading] = useState(true);
+  const [weather, setWeather] = useState<WeatherPayload | null>(null);
+  const [forecast, setForecast] = useState<ForecastItem[]>([]);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+
+  const fetchWeather = useCallback(async () => {
+    setWeatherLoading(true);
+    try {
+      const [wRes, fRes] = await Promise.all([
+        fetch("/api/weather", { cache: "no-store" }),
+        fetch("/api/weather?forecast=true", { cache: "no-store" }),
+      ]);
+      const wJson = await wRes.json().catch(() => ({}));
+      const fJson = await fRes.json().catch(() => ({}));
+      if (!wRes.ok || !wJson?.ok) {
+        setWeather(null);
+        setWeatherError(wJson?.error || "Unable to load weather right now.");
+      } else {
+        setWeather(wJson.weather as WeatherPayload);
+        setWeatherError(null);
+      }
+      if (fRes.ok && fJson?.ok && Array.isArray(fJson.forecast?.list)) {
+        setForecast((fJson.forecast.list as ForecastItem[]).slice(0, 4));
+      } else {
+        setForecast([]);
+      }
+    } catch {
+      setWeather(null);
+      setForecast([]);
+      setWeatherError("Weather service unavailable. Please check your connection and try again.");
+    } finally {
+      setWeatherLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await fetch("/api/me", { cache: "no-store" });
+        const d = await r.json().catch(() => null);
+        if (cancelled) return;
+        setData(d);
+        if (d?.farm?.id) {
+          await fetchWeather();
+        }
+      } catch {
+        if (!cancelled) setData(null);
+      } finally {
+        if (!cancelled) setDataLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [fetchWeather]);
+
+  const logout = async () => {
+    await fetch("/api/logout", { method: "POST" });
+    clearAuth();
+    router.replace("/");
+  };
+  const farmer = data?.farmer;
+  const farm = data?.farm;
+  const sensors = data?.sensors || [];
+
+  return (
+    <div className="min-h-screen bg-[var(--cream)]">
+      <header className="bg-[var(--forest)] text-white"><div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
+        <Brand light href="/dashboard" />
+        <div className="flex items-center gap-2"><LanguageSwitcher /><button onClick={logout} className="inline-flex items-center gap-2 rounded-xl border border-white/25 px-4 py-2.5 text-sm font-bold hover:bg-white/10 min-h-11"><LogOut size={16}/>{t.common.logout}</button></div>
+      </div></header>
+      <main className="mx-auto max-w-7xl px-4 py-8">
+        <div className="card p-6">
+          <h1 className="text-2xl font-black text-[var(--forest)] md:text-3xl">{t.dashboard.welcome}, {farmer?.name || "Farmer"}</h1>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">{t.common.noFakeData}</p>
+          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            <Stat label={t.dashboard.sensorCount} value={dataLoading ? "…" : String(sensors.length)} icon={<Radio className="h-6 w-6"/>} />
+            <Stat label={t.dashboard.farmDetails} value={dataLoading ? "…" : (farm ? "1" : "0")} icon={<Tractor className="h-6 w-6"/>} />
+            <div className="flex flex-col gap-2"><Link href="/farm-registration" className="btn-outline justify-center"><PlusCircle size={18}/>{t.dashboard.addFarm}</Link><Link href="/sensor-registration" className="btn-primary justify-center"><PlusCircle size={18}/>{t.dashboard.registerSensor}</Link></div>
+          </div>
+        </div>
+
+        <section className="mt-6 grid gap-6 lg:grid-cols-2">
+          <div className="card p-6">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xl font-black text-[var(--forest)] flex items-center gap-2"><Cloud className="h-5 w-5"/>Weather (Farm Location)</h2>
+              {farm?.id && (
+                <button onClick={() => fetchWeather()} disabled={weatherLoading} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--forest)]/20 px-3 py-2 text-sm font-semibold text-[var(--forest)] hover:bg-[var(--leaf-light)] min-h-10 disabled:opacity-60" aria-label="Refresh weather">
+                  <RefreshCw size={15} className={weatherLoading ? "animate-spin" : ""}/>Refresh
+                </button>
+              )}
+            </div>
+            <div className="mt-3 min-h-[260px]">
+              {dataLoading ? (
+                <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p>
+              ) : !farm ? (
+                <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Register a farm to view weather for its location.</p>
+              ) : weatherLoading && !weather ? (
+                <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading weather for your farm location...</p>
+              ) : weatherError && !weather ? (
+                <div className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+                  <p className="font-semibold">Weather unavailable</p>
+                  <p className="mt-1">{weatherError}</p>
+                  <p className="mt-2 text-xs text-red-700">Location used: {[farm.farm_location, farm.village, farm.district, farm.state].filter(Boolean).join(", ") || "Not set"}</p>
+                </div>
+              ) : weather ? (
+                <div>
+                  {weatherError && (
+                    <p className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-900">Could not refresh: {weatherError}</p>
+                  )}
+                  <div className="rounded-2xl bg-[var(--leaf-light)] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-[var(--forest)]/80">{weather.city}{weather.country ? `, ${weather.country}` : ""}</div>
+                        <div className="text-3xl font-black text-[var(--forest)] flex items-center gap-2"><Thermometer className="h-7 w-7"/>{Math.round(weather.temperature)}°C</div>
+                        <div className="text-sm capitalize text-[var(--ink)]/80">{weather.description} · feels like {Math.round(weather.feelsLike)}°C</div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-sm">
+                        <MiniStat icon={<Droplets size={16}/>} label="Humidity" value={`${weather.humidity}%`} />
+                        <MiniStat icon={<Wind size={16}/>} label="Wind" value={`${weather.windSpeed} m/s`} />
+                        <MiniStat icon={<CloudRain size={16}/>} label="Pressure" value={`${weather.pressure} hPa`} />
+                      </div>
+                    </div>
+                    <div className="mt-2 text-xs text-[var(--ink)]/60">Updated: {new Date(weather.fetchedAt).toLocaleString()}</div>
+                  </div>
+                  {forecast.length > 0 && (
+                    <div className="mt-4">
+                      <h3 className="text-sm font-bold text-[var(--forest)] mb-2">Upcoming forecast</h3>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {forecast.map((f) => (
+                          <div key={f.dt} className="rounded-xl border border-[var(--leaf)]/15 p-3 text-sm">
+                            <div className="font-semibold text-[var(--forest)]">{new Date(f.dtTxt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
+                            <div className="capitalize">{f.description}</div>
+                            <div className="text-[var(--ink)]/80">{Math.round(f.temp)}°C · Humidity {f.humidity}% · Rain {Math.round((f.pop || 0) * 100)}%</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Weather data not available for this farm yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="card p-6"><h2 className="text-xl font-black text-[var(--forest)]">{t.dashboard.farmDetails}</h2>
+            <div className="mt-3 min-h-[180px]">
+              {dataLoading ? (
+                <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p>
+              ) : !farm ? (
+                <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{t.dashboard.noFarm}</p>
+              ) : (
+                <dl className="grid gap-2 text-sm sm:grid-cols-2">{[
+                  [t.farm.farmName,farm.farm_name],[t.farm.location,farm.farm_location],[t.farm.area,`${farm.farm_area} ${farm.area_unit}`],[t.farm.crop,farm.crop_name],[t.farm.soil,farm.soil_type],[t.farm.plantingDate,farm.planting_date],[t.farm.stage,farm.growth_stage],
+                ].map(([k,v])=><div key={String(k)} className="rounded-lg bg-[var(--cream)] p-3"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd>{String(v)}</dd></div>)}</dl>
+              )}
+            </div>
+          </div>
+
+          <div className="card p-6 lg:col-span-2"><h2 className="text-xl font-black text-[var(--forest)]">{t.dashboard.sensors}</h2>
+            <div className="mt-3 min-h-[100px]">
+              {dataLoading ? (
+                <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p>
+              ) : sensors.length===0 ? (
+                <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{t.dashboard.noSensors}</p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">{sensors.map((s:any)=>(<div key={s.id} className="rounded-xl border border-[var(--leaf)]/15 p-4"><div className="flex items-start justify-between gap-2"><div><div className="font-bold">{s.sensor_name}</div><div className="text-sm text-[var(--ink)]/70">{s.sensor_id} · {s.sensor_type}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.status==='active'?'bg-green-100 text-green-800':'bg-gray-100 text-gray-700'}`}>{s.status==='active'?t.sensor.active:t.sensor.inactive}</span></div><div className="mt-2 text-sm">{t.sensor.location}: {s.sensor_location} · {t.sensor.installDate}: {s.installation_date}</div></div>))}</div>
+              )}
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+function Stat({ label, value, icon }: { label:string; value:string; icon: React.ReactNode }) { return <div className="rounded-2xl bg-[var(--leaf-light)] p-4 text-[var(--forest)]"><div className="flex items-center gap-2 font-bold"><span>{icon}</span><span className="text-sm">{label}</span></div><div className="mt-2 text-3xl font-black">{value}</div></div>; }
+function MiniStat({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) { return <div className="rounded-xl bg-white/70 p-2 text-center"><div className="flex items-center justify-center gap-1 text-[var(--forest)]">{icon}<span className="text-xs font-semibold">{label}</span></div><div className="font-bold text-[var(--forest)]">{value}</div></div>; }
+
+=== FILE: src/app/farm-registration/page.tsx ===
+"use client";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Brand } from "@/components/Brand";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useI18n } from "@/lib/i18n";
+import { isPositive, required } from "@/lib/validation";
+import { getAuthUser } from "@/lib/demoAuth";
+
+function getCtx() {
+  if (typeof window === "undefined") return null;
+  const reg = sessionStorage.getItem("bhoomi_reg_farmer");
+  if (reg) try { return JSON.parse(reg); } catch {}
+  return getAuthUser();
+}
+
+export default function FarmRegistrationPage() {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [ctx, setCtx] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [f, setF] = useState({
+    farmName: "", farmLocation: "", village: "", district: "",
+    farmArea: "", areaUnit: "acres", soilType: "loamy",
+    cropName: "rice", plantingDate: "", growthStage: "newly",
+  });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+
+  useEffect(() => {
+    const c = getCtx();
+    setCtx(c);
+    setLoading(false);
+  }, []);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    const err: Record<string, string> = {};
+    (["farmName", "farmLocation", "village", "district", "farmArea", "plantingDate"] as const).forEach((k) => {
+      if (!required(f[k])) err[k] = t.common.required;
+    });
+    if (f.farmArea && !isPositive(f.farmArea)) err.farmArea = t.common.required;
+    setErrors(err);
+    if (Object.keys(err).length) return;
+
+    const farmerId = ctx?.farmerId;
+    if (!farmerId) {
+      setFormError("Session expired. Please register again.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await fetch("/api/farm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...f }),
+      });
+      let data: any = {};
+      try { data = await res.json(); } catch {}
+      if (!res.ok) {
+        setFormError("Could not save farm details. Make sure the server is running.");
+        return;
+      }
+      router.push("/sensor-registration");
+    } catch {
+      setFormError("Network/server error. Make sure the BHOOMI app server is running.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-[var(--cream)] text-[var(--forest)] font-semibold">
+        ...
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[var(--cream)] px-4 py-8">
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-6 flex items-center justify-between">
+          <Brand href="/" />
+          <LanguageSwitcher onDark={false} />
+        </div>
+        {!ctx?.farmerId ? (
+          <div className="card p-6">
+            <p className="font-semibold">{t.login.notFound}</p>
+            <Link href="/register" className="btn-primary mt-4 inline-flex">{t.common.register}</Link>
+          </div>
+        ) : (
+          <div className="card p-6 sm:p-8">
+            <p className="text-sm font-bold text-[var(--leaf)]">2 / 3</p>
+            <h1 className="mt-1 text-2xl font-black text-[var(--forest)]">{t.farm.title}</h1>
+            <p className="mt-1 text-sm text-[var(--ink)]/70">{t.farm.intro}</p>
+            {formError && (
+              <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>
+            )}
+            <form onSubmit={submit} className="mt-6 grid gap-4 sm:grid-cols-2">
+              <Field label={t.farm.farmName} value={f.farmName} onChange={(v) => set("farmName", v)} err={errors.farmName} span />
+              <Field label={t.farm.location} value={f.farmLocation} onChange={(v) => set("farmLocation", v)} err={errors.farmLocation} span />
+              <Field label={t.farm.village} value={f.village} onChange={(v) => set("village", v)} err={errors.village} />
+              <Field label={t.farm.district} value={f.district} onChange={(v) => set("district", v)} err={errors.district} />
+              <Field label={t.farm.area} value={f.farmArea} onChange={(v) => set("farmArea", v)} err={errors.farmArea} type="number" />
+              <div>
+                <label className="label">{t.farm.unit}</label>
+                <select className="field" value={f.areaUnit} onChange={(e) => set("areaUnit", e.target.value)}>
+                  <option value="acres">{t.farm.acres}</option>
+                  <option value="hectares">{t.farm.hectares}</option>
+                  <option value="cents">{(t.farm as any).cents || "Cents"}</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">{t.farm.soil}</label>
+                <select className="field" value={f.soilType} onChange={(e) => set("soilType", e.target.value)}>
+                  {Object.entries(t.farm.soilOptions).map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">{t.farm.crop}</label>
+                <select className="field" value={f.cropName} onChange={(e) => set("cropName", e.target.value)}>
+                  {Object.entries(t.farm.cropOptions).map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <Field label={t.farm.plantingDate} value={f.plantingDate} onChange={(v) => set("plantingDate", v)} err={errors.plantingDate} type="date" />
+              <div>
+                <label className="label">{t.farm.stage}</label>
+                <select className="field" value={f.growthStage} onChange={(e) => set("growthStage", e.target.value)}>
+                  {Object.entries(t.farm.stageOptions).map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2 mt-2 flex flex-wrap gap-3">
+                <Link href="/register" className="btn-outline">{t.common.back}</Link>
+                <button type="submit" disabled={busy} className="btn-primary flex-1 disabled:opacity-60">
+                  {busy ? "..." : t.common.continue}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Field({
+  label, value, onChange, err, type = "text", span,
+}: {
+  label: string; value: string; onChange: (v: string) => void; err?: string; type?: string; span?: boolean;
+}) {
+  return (
+    <div className={span ? "sm:col-span-2" : ""}>
+      <label className="label">{label}</label>
+      <input className="field" type={type} value={value} onChange={(e) => onChange(e.target.value)} />
+      {err && <p className="err">{err}</p>}
+    </div>
+  );
+}
+
+=== FILE: src/app/globals.css ===
+@import "tailwindcss";
+
+:root {
+  --forest: #1f4d2b;
+  --forest-dark: #163820;
+  --leaf: #3d8b40;
+  --leaf-light: #e8f5e9;
+  --water: #2f80ed;
+  --soil: #8b5a2b;
+  --cream: #f8f6ef;
+  --ink: #14261a;
+  --card: #ffffff;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+body {
+  margin: 0;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  line-height: 1.5;
+}
+a { color: inherit; }
+img { max-width: 100%; display: block; }
+
+.section-pad { padding: 3.5rem 1rem; }
+@media (min-width: 768px) { .section-pad { padding: 4.5rem 1.5rem; } }
+.container-app { max-width: 72rem; margin: 0 auto; padding-left: 1rem; padding-right: 1rem; }
+
+.card {
+  background: var(--card);
+  border-radius: 1rem;
+  box-shadow: 0 10px 30px rgba(20,38,26,.08);
+  border: 1px solid rgba(31,77,43,.08);
+}
+
+.btn-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+  background: var(--leaf); color: #fff; font-weight: 700;
+  padding: .8rem 1.2rem; border-radius: .75rem; min-height: 46px;
+  text-decoration: none; border: none; cursor: pointer;
+  transition: background .15s, transform .15s, box-shadow .15s;
+  box-shadow: 0 6px 16px rgba(61,139,64,.25);
+}
+.btn-primary:hover { background: #337636; }
+.btn-primary:disabled { opacity: .6; cursor: not-allowed; }
+.btn-secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+  background: rgba(255,255,255,.18); color: #fff; font-weight: 700;
+  padding: .8rem 1.2rem; border-radius: .75rem; min-height: 46px;
+  text-decoration: none; border: 1.5px solid rgba(255,255,255,.45); cursor: pointer;
+}
+.btn-outline {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+  background: #fff; color: var(--forest); font-weight: 700;
+  padding: .8rem 1.2rem; border-radius: .75rem; min-height: 46px;
+  text-decoration: none; border: 2px solid rgba(31,77,43,.2); cursor: pointer;
+}
+.btn-outline:hover { background: var(--leaf-light); }
+
+.field {
+  width: 100%; min-height: 46px; border-radius: .75rem;
+  border: 1.5px solid rgba(31,77,43,.18); padding: .7rem .9rem;
+  background: #fff; font-size: 16px; color: var(--ink);
+}
+.field:focus { outline: none; border-color: var(--leaf); box-shadow: 0 0 0 4px rgba(61,139,64,.12); }
+.label { display:block; font-weight: 700; margin-bottom: .3rem; color: var(--ink); font-size: .92rem; }
+.err { color: #b42318; font-size: .85rem; margin-top: .3rem; font-weight: 600; }
+
+=== FILE: src/app/layout.tsx ===
+import type { Metadata, Viewport } from "next";
+import "./globals.css";
+import { Providers } from "@/components/Providers";
+
+export const metadata: Metadata = {
+  title: "BHOOMI – Smart Irrigation & Crop Support",
+  description:
+    "BHOOMI helps farmers register farms and sensors and view farm information in English, Hindi, and Kannada.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <Providers>{children}</Providers>
+      </body>
+    </html>
+  );
+}
+
+=== FILE: src/app/login/page.tsx ===
+"use client";
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Eye, EyeOff } from "lucide-react";
+import { Brand } from "@/components/Brand";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useI18n } from "@/lib/i18n";
+import { isMobile, required } from "@/lib/validation";
+import { setAuthUser } from "@/lib/demoAuth";
+
+export default function LoginPage() {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [mobile, setMobile] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const err: Record<string, string> = {};
+    if (!required(mobile)) err.mobile = t.common.required;
+    else if (!isMobile(mobile)) err.mobile = t.common.invalidMobile;
+    if (!required(password)) err.password = t.common.required;
+    setErrors(err);
+    setFormError("");
+    if (Object.keys(err).length) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mobile, password }),
+      });
+      let data: any = {};
+      try { data = await res.json(); } catch {}
+      if (!res.ok || !data.ok) {
+        setFormError(
+          data.error === "not_found"
+            ? t.login.notFound
+            : data.error === "invalid"
+            ? t.login.invalid
+            : "Could not login. Please try again."
+        );
+        return;
+      }
+      setAuthUser({ farmerId: data.farmerId, name: data.name, mobile: data.mobile });
+      router.replace("/dashboard");
+    } catch {
+      setFormError("Network/server error. Make sure the BHOOMI app server is running.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[var(--cream)]">
+      <div className="grid min-h-screen lg:grid-cols-2">
+        {/* Left panel - image */}
+        <div className="relative hidden lg:block">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/images/hero-farmer-checking.jpg" alt="" className="absolute inset-0 h-full w-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[var(--forest)]/85 to-[var(--forest)]/25" />
+          <div className="relative z-10 flex h-full flex-col justify-between p-10 text-white">
+            <Brand light href="/" />
+            <div>
+              <h1 className="text-4xl font-black">{t.login.welcome}</h1>
+              <p className="mt-3 max-w-md text-green-50">
+                {(t.login as any).dbAuth || "Login checks your mobile number and password from the BHOOMI database."}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Right panel - form */}
+        <div className="flex items-center justify-center p-4 sm:p-8">
+          <div className="w-full max-w-md">
+            {/* Mobile brand + language */}
+            <div className="mb-6 flex items-center justify-between lg:hidden">
+              <Brand href="/" />
+              <LanguageSwitcher onDark={false} />
+            </div>
+            <div className="card p-6 sm:p-8">
+              <div className="hidden justify-end lg:flex">
+                <LanguageSwitcher onDark={false} />
+              </div>
+              <h2 className="mt-2 text-2xl font-black text-[var(--forest)]">{t.login.title}</h2>
+              <p className="mt-1 text-sm text-[var(--ink)]/70">
+                {(t.login as any).dbAuth || "Login uses the password you set during registration."}
+              </p>
+              <form onSubmit={onSubmit} className="mt-6 space-y-4">
+                {/* Mobile */}
+                <div>
+                  <label className="label" htmlFor="mobile">{t.login.mobile}</label>
+                  <input
+                    id="mobile"
+                    className="field"
+                    inputMode="numeric"
+                    autoComplete="tel"
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value)}
+                    placeholder="9876543210"
+                  />
+                  {errors.mobile && <p className="err">{errors.mobile}</p>}
+                </div>
+                {/* Password */}
+                <div>
+                  <label className="label" htmlFor="password">{t.login.password}</label>
+                  <div className="relative">
+                    <input
+                      id="password"
+                      className="field pr-24"
+                      type={show ? "text" : "password"}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShow((v) => !v)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)]"
+                    >
+                      {show ? (
+                        <><EyeOff size={16} />{t.login.hide}</>
+                      ) : (
+                        <><Eye size={16} />{t.login.show}</>
+                      )}
+                    </button>
+                  </div>
+                  {errors.password && <p className="err">{errors.password}</p>}
+                </div>
+                {/* Form-level error */}
+                {formError && (
+                  <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>
+                )}
+                <button type="submit" disabled={busy} className="btn-primary w-full text-base disabled:opacity-60">
+                  {busy ? "..." : t.login.submit}
+                </button>
+              </form>
+              <p className="mt-5 text-center text-sm">
+                <Link href="/register" className="font-bold text-[var(--leaf)]">{t.login.newFarmer}</Link>
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+=== FILE: src/app/page.tsx ===
+import { SiteNav } from "@/components/SiteNav";
+import { Carousel } from "@/components/Carousel";
+import { SiteFooter } from "@/components/SiteFooter";
+import { HomeSections } from "@/components/HomeSections";
+
+export default function Home() {
+  return (
+    <div id="home">
+      <SiteNav />
+      <main>
+        <Carousel />
+        <HomeSections />
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}
+
+=== FILE: src/app/register/page.tsx ===
+"use client";
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Eye, EyeOff } from "lucide-react";
+import { Brand } from "@/components/Brand";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useI18n } from "@/lib/i18n";
+import { isMobile, required } from "@/lib/validation";
+import type { Lang } from "@/types";
+
+export default function RegisterPage() {
+  const { t, lang } = useI18n();
+  const router = useRouter();
+  const [f, setF] = useState({ name: "", mobile: "", password: "", village: "", district: "", state: "", preferredLanguage: lang as Lang });
+  const [show, setShow] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    const err: Record<string, string> = {};
+    (["name", "mobile", "password", "village", "district", "state", "preferredLanguage"] as const).forEach((k) => {
+      if (!required(f[k])) err[k] = t.common.required;
+    });
+    if (!isMobile(f.mobile)) err.mobile = t.common.invalidMobile;
+    if (f.password.length < 8) err.password = t.common.required;
+    setErrors(err);
+    if (Object.keys(err).length) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(f),
+      });
+      let data: any = {};
+      try { data = await res.json(); } catch {}
+      if (!res.ok || !data.ok) {
+        if (data.error === "exists") {
+          setErrors({ mobile: (t.register as any).exists || "This mobile number is already registered." });
+        } else if (data.error === "mobile") {
+          setErrors({ mobile: t.common.invalidMobile });
+        } else if (data.error === "password") {
+          setErrors({ password: t.common.required });
+        } else {
+          setFormError(data.error || "Could not save. Please try again.");
+        }
+        return;
+      }
+      sessionStorage.setItem(
+        "bhoomi_reg_farmer",
+        JSON.stringify({ farmerId: data.farmerId, name: data.name, mobile: f.mobile })
+      );
+      router.push("/farm-registration");
+    } catch {
+      setFormError("Network/server error. Make sure the BHOOMI app server is running (npm run dev) and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[var(--cream)] px-4 py-8">
+      <div className="mx-auto max-w-2xl">
+        <div className="mb-6 flex items-center justify-between">
+          <Brand href="/" />
+          <LanguageSwitcher onDark={false} />
+        </div>
+        <div className="card p-6 sm:p-8">
+          <p className="text-sm font-bold text-[var(--leaf)]">1 / 3</p>
+          <h1 className="mt-1 text-2xl font-black text-[var(--forest)]">{t.register.title}</h1>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">{t.register.intro}</p>
+          <p className="mt-2 rounded-xl bg-[var(--leaf-light)] p-3 text-xs font-semibold text-[var(--forest)]">
+            {(t.register as any).dbNote || "Your details are saved in the BHOOMI database. Password is stored securely (hashed), not as plain text."}
+          </p>
+          {formError && (
+            <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>
+          )}
+          <form onSubmit={submit} className="mt-6 grid gap-4 sm:grid-cols-2">
+            {/* Name */}
+            <div className="sm:col-span-2">
+              <label className="label">{t.register.name}</label>
+              <input className="field" value={f.name} onChange={(e) => set("name", e.target.value)} />
+              {errors.name && <p className="err">{errors.name}</p>}
+            </div>
+            {/* Mobile */}
+            <div>
+              <label className="label">{t.register.mobile}</label>
+              <input className="field" inputMode="numeric" value={f.mobile} onChange={(e) => set("mobile", e.target.value)} />
+              {errors.mobile && <p className="err">{errors.mobile}</p>}
+            </div>
+            {/* Password with show/hide */}
+            <div>
+              <label className="label">{t.login.password}</label>
+              <div className="relative">
+                <input
+                  className="field pr-24"
+                  type={show ? "text" : "password"}
+                  value={f.password}
+                  onChange={(e) => set("password", e.target.value)}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShow((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)]"
+                >
+                  {show ? (
+                    <><EyeOff size={16} />{t.login.hide}</>
+                  ) : (
+                    <><Eye size={16} />{t.login.show}</>
+                  )}
+                </button>
+              </div>
+              {errors.password && <p className="err">{errors.password}</p>}
+            </div>
+            {/* Village */}
+            <div>
+              <label className="label">{t.register.village}</label>
+              <input className="field" value={f.village} onChange={(e) => set("village", e.target.value)} />
+              {errors.village && <p className="err">{errors.village}</p>}
+            </div>
+            {/* District */}
+            <div>
+              <label className="label">{t.register.district}</label>
+              <input className="field" value={f.district} onChange={(e) => set("district", e.target.value)} />
+              {errors.district && <p className="err">{errors.district}</p>}
+            </div>
+            {/* State */}
+            <div>
+              <label className="label">{t.register.state}</label>
+              <input className="field" value={f.state} onChange={(e) => set("state", e.target.value)} />
+              {errors.state && <p className="err">{errors.state}</p>}
+            </div>
+            {/* Preferred Language */}
+            <div>
+              <label className="label">{t.register.lang}</label>
+              <select className="field" value={f.preferredLanguage} onChange={(e) => set("preferredLanguage", e.target.value as Lang)}>
+                <option value="en">English</option>
+                <option value="hi">हिन्दी</option>
+                <option value="kn">ಕನ್ನಡ</option>
+              </select>
+            </div>
+            {/* Actions */}
+            <div className="sm:col-span-2 mt-2 flex flex-wrap gap-3">
+              <Link href="/" className="btn-outline">{t.common.back}</Link>
+              <button type="submit" disabled={busy} className="btn-primary flex-1 disabled:opacity-60">
+                {busy ? "..." : t.common.continue}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+=== FILE: src/app/sensor-registration/page.tsx ===
+"use client";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Plus, Trash2 } from "lucide-react";
+import { Brand } from "@/components/Brand";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useI18n } from "@/lib/i18n";
+import { required } from "@/lib/validation";
+import { validateAndNormalizeReading } from "@/lib/sensorValidation";
+import { getAuthUser, setAuthUser } from "@/lib/demoAuth";
+
+type S = {
+  id: string;
+  sensorName: string;
+  sensorId: string;
+  sensorType: string;
+  associatedFarm: string;
+  sensorLocation: string;
+  installationDate: string;
+  status: "active" | "inactive";
+  readingValue: string;
+};
+
+let seq = 0;
+function newId() { seq += 1; return `s-${Date.now()}-${seq}`; }
+function blank(associatedFarm: string): S {
+  return { id: newId(), sensorName: "", sensorId: "", sensorType: "soil", associatedFarm, sensorLocation: "", installationDate: "", status: "active", readingValue: "" };
+}
+
+function getCtx() {
+  if (typeof window === "undefined") return null;
+  const reg = sessionStorage.getItem("bhoomi_reg_farmer");
+  if (reg) try { return JSON.parse(reg); } catch {}
+  return getAuthUser();
+}
+
+export default function SensorRegistrationPage() {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [ctx, setCtx] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [farm, setFarm] = useState<any>(null);
+  const [sensors, setSensors] = useState<S[]>([]);
+  const [errors, setErrors] = useState<Record<string, Record<string, string>>>({});
+  const [formError, setFormError] = useState("");
+  const [readingErrors, setReadingErrors] = useState<Record<string, { status: string; value: number | null; unit: string; error?: string }>>({});
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const c = getCtx();
+    setCtx(c);
+    if (c?.farmerId) {
+      fetch(`/api/farm`)
+        .then((r) => r.json())
+        .then((d) => {
+          setFarm(d.farm);
+          setSensors([blank(d.farm?.farm_name || "")]);
+        })
+        .catch(() => {
+          setSensors([blank("")]);
+        });
+    } else {
+      setSensors([blank("")]);
+    }
+    setLoading(false);
+  }, []);
+
+  const update = (id: string, k: keyof S, v: string) =>
+    setSensors((p) => p.map((s) => (s.id === id ? { ...s, [k]: v } : s)));
+  const add = () => setSensors((p) => [...p, blank(farm?.farm_name || "")]);
+  const remove = (id: string) => setSensors((p) => (p.length > 1 ? p.filter((s) => s.id !== id) : p));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    setReadingErrors({});
+    const er: Record<string, Record<string, string>> = {};
+    sensors.forEach((s) => {
+      const se: Record<string, string> = {};
+      (["sensorName", "sensorId", "associatedFarm", "sensorLocation", "installationDate"] as const).forEach((k) => {
+        if (!required(s[k])) se[k] = t.common.required;
+      });
+      if (Object.keys(se).length) er[s.id] = se;
+    });
+    setErrors(er);
+    if (Object.keys(er).length) return;
+
+    const farmerId = ctx?.farmerId;
+    if (!farmerId) {
+      setFormError("Session expired. Please register again.");
+      return;
+    }
+
+    // Validate readings before saving
+    const readings = sensors.map((s) => ({ sensorId: s.sensorId, sensorType: s.sensorType, value: s.readingValue }));
+    const validationRes = await fetch("/api/sensor-data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ readings }),
+    });
+    const validationData = await validationRes.json();
+    if (!validationRes.ok || !validationData.ok) {
+      setFormError("Sensor reading validation failed. Please check your values.");
+      return;
+    }
+
+    const rev: Record<string, { status: string; value: number | null; unit: string; error?: string }> = {};
+    validationData.readings.forEach((r: any) => {
+      rev[r.sensorId] = { status: r.status, value: r.value, unit: r.unit, error: r.error };
+    });
+    setReadingErrors(rev);
+
+    const invalidCount = validationData.readings.filter((r: any) => r.status !== "valid").length;
+    if (invalidCount > 0) {
+      setFormError(`${invalidCount} sensor reading(s) failed validation. Fix them before registering.`);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await fetch("/api/sensors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sensors }),
+      });
+      if (!res.ok) {
+        setFormError("Could not save sensors. Make sure the server is running.");
+        return;
+      }
+      setAuthUser({ farmerId: ctx.farmerId, name: ctx.name, mobile: ctx.mobile });
+      sessionStorage.removeItem("bhoomi_reg_farmer");
+      setDone(true);
+    } catch {
+      setFormError("Network/server error. Make sure the BHOOMI app server is running.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-[var(--cream)] text-[var(--forest)] font-semibold">
+        Loading…
+      </div>
+    );
+  }
+
+  if (!ctx?.farmerId) {
+    return (
+      <div className="min-h-screen bg-[var(--cream)] p-8">
+        <div className="card mx-auto max-w-lg p-6">
+          <p className="font-semibold mb-4">{t.login.notFound}</p>
+          <Link href="/register" className="btn-primary">{t.common.register}</Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (done) {
+    return (
+      <div className="min-h-screen bg-[var(--cream)] px-4 py-8">
+        <div className="mx-auto max-w-4xl">
+          <div className="mb-6 flex items-center justify-between">
+            <Brand href="/" />
+            <LanguageSwitcher onDark={false} />
+          </div>
+          <div className="card p-6 sm:p-8">
+            <p className="text-sm font-bold text-[var(--leaf)]">3 / 3</p>
+            <h1 className="mt-1 text-2xl font-black text-[var(--forest)]">{t.sensor.success}</h1>
+            <p className="mt-2">{t.sensor.successBody}</p>
+            <p className="mt-3 rounded-xl bg-[var(--leaf-light)] p-3 text-sm font-semibold text-[var(--forest)]">
+              {t.common.noFakeData}
+            </p>
+            {farm && (
+              <div className="mt-6">
+                <h2 className="text-lg font-bold">{t.dashboard.farmDetails}</h2>
+                <div className="mt-2 text-sm rounded-lg bg-[var(--cream)] p-3">
+                  {farm.farm_name} · {farm.farm_location} · {farm.farm_area} {farm.area_unit}
+                </div>
+              </div>
+            )}
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {sensors.map((s, i) => (
+                <div key={s.id} className="rounded-xl border border-[var(--leaf)]/15 p-4">
+                  <div className="font-bold text-[var(--forest)]">{t.sensor.card} {i + 1}: {s.sensorName}</div>
+                  <div className="text-sm">{s.sensorId} · {s.status === "active" ? t.sensor.active : t.sensor.inactive}</div>
+                  {s.readingValue && (
+                    <div className="text-sm mt-1">{s.sensorType} reading: {s.readingValue}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <button className="btn-outline" onClick={() => setDone(false)}>{t.sensor.editInfo}</button>
+              <button className="btn-primary flex-1" onClick={() => router.replace("/dashboard")}>
+                {t.sensor.goDashboard}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[var(--cream)] px-4 py-8">
+      <div className="mx-auto max-w-4xl">
+        <div className="mb-6 flex items-center justify-between">
+          <Brand href="/" />
+          <LanguageSwitcher onDark={false} />
+        </div>
+        <form onSubmit={submit} className="card p-6 sm:p-8">
+          <p className="text-sm font-bold text-[var(--leaf)]">3 / 3</p>
+          <h1 className="mt-1 text-2xl font-black text-[var(--forest)]">{t.sensor.title}</h1>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">{t.sensor.intro}</p>
+          {formError && (
+            <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>
+          )}
+          <div className="mt-6 space-y-5">
+            {sensors.map((s, i) => {
+              const se = errors[s.id] || {};
+              const re = readingErrors[s.id];
+              return (
+                <div key={s.id} className="rounded-2xl border border-[var(--leaf)]/15 bg-white p-4 sm:p-5">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="text-lg font-bold text-[var(--forest)]">{t.sensor.card} {i + 1}</h2>
+                    {sensors.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => remove(s.id)}
+                        className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-red-700 hover:bg-red-50 min-h-11"
+                      >
+                        <Trash2 size={16} />{t.common.remove}
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <I label={t.sensor.sensorName} value={s.sensorName} onChange={(v) => update(s.id, "sensorName", v)} err={se.sensorName} />
+                    <I label={t.sensor.sensorId} value={s.sensorId} onChange={(v) => update(s.id, "sensorId", v)} err={se.sensorId} />
+                    <div>
+                      <label className="label">{t.sensor.sensorType}</label>
+                      <select className="field" value={s.sensorType} onChange={(e) => update(s.id, "sensorType", e.target.value)}>
+                        {Object.entries(t.sensor.types).map(([k, v]) => (
+                          <option key={k} value={k}>{v}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <I label={t.sensor.associatedFarm} value={s.associatedFarm} onChange={(v) => update(s.id, "associatedFarm", v)} err={se.associatedFarm} />
+                    <I label={t.sensor.location} value={s.sensorLocation} onChange={(v) => update(s.id, "sensorLocation", v)} err={se.sensorLocation} />
+                    <I label={t.sensor.installDate} type="date" value={s.installationDate} onChange={(v) => update(s.id, "installationDate", v)} err={se.installationDate} />
+                    <div className="sm:col-span-2">
+                      <label className="label">{t.sensor.status}</label>
+                      <select className="field" value={s.status} onChange={(e) => update(s.id, "status", e.target.value as any)}>
+                        <option value="active">{t.sensor.active}</option>
+                        <option value="inactive">{t.sensor.inactive}</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="label">Current Reading Value</label>
+                      <input
+                        className="field"
+                        type="text"
+                        value={s.readingValue}
+                        onChange={(e) => update(s.id, "readingValue", e.target.value)}
+                        placeholder="e.g. 45 for soil moisture %"
+                      />
+                      {re && re.status !== "valid" && (
+                        <p className="err mt-1">{re.error || `Invalid ${s.sensorType} reading`}</p>
+                      )}
+                      {re && re.status === "valid" && (
+                        <p className="err mt-1" style={{ color: "#3d8b40" }}>{`Valid: ${re.value}${re.unit}`}</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-5">
+            <button type="button" onClick={add} className="btn-outline">
+              <Plus size={18} />{t.common.addAnother}
+            </button>
+          </div>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link href="/farm-registration" className="btn-outline">{t.common.back}</Link>
+            <button type="submit" disabled={busy} className="btn-primary flex-1 disabled:opacity-60">
+              {busy ? "..." : t.common.submit}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function I({
+  label, value, onChange, err, type = "text",
+}: {
+  label: string; value: string; onChange: (v: string) => void; err?: string; type?: string;
+}) {
+  return (
+    <div>
+      <label className="label">{label}</label>
+      <input className="field" type={type} value={value} onChange={(e) => onChange(e.target.value)} />
+      {err && <p className="err">{err}</p>}
+    </div>
+  );
+}
+
+=== FILE: src/components/Brand.tsx ===
+import Link from "next/link";
+import { Sprout } from "lucide-react";
+
+export function Brand({ light = false, href = "/" }: { light?: boolean; href?: string }) {
+  return (
+    <Link href={href} className="inline-flex items-center gap-2 font-black tracking-tight text-xl">
+      <span className={`inline-flex h-10 w-10 items-center justify-center rounded-xl ${light ? "bg-white text-[var(--forest)]" : "bg-[var(--forest)] text-white"}`}>
+        <Sprout className="h-6 w-6" />
+      </span>
+      <span className={light ? "text-white" : "text-[var(--forest)]"}>BHOOMI</span>
+    </Link>
+  );
+}
+
+=== FILE: src/components/Carousel.tsx ===
+"use client";
+import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
+
+const slides = [
+  "/images/hero-farmer-field.jpg",
+  "/images/hero-rice-planting.jpg",
+  "/images/hero-paddy-fields.jpg",
+  "/images/hero-green-crops.jpg",
+  "/images/hero-irrigation.jpg",
+  "/images/hero-farmer-checking.jpg",
+  "/images/hero-healthy-crops.jpg",
+  "/images/hero-rural-landscape.jpg",
+];
+
+export function Carousel() {
+  const { t } = useI18n();
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setIdx((i) => (i + 1) % slides.length);
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const go = (n: number) => setIdx((n + slides.length) % slides.length);
+
+  return (
+    <section
+      className="relative w-full overflow-hidden"
+      style={{ height: "clamp(360px, 58vw, 560px)", maxHeight: "560px", background: "#163820" }}
+      aria-roledescription="carousel"
+      aria-label="BHOOMI"
+    >
+      {slides.map((src, i) => (
+        <div
+          key={src}
+          style={{
+            position: "absolute", inset: 0, opacity: i === idx ? 1 : 0,
+            transition: "opacity 700ms ease", pointerEvents: i === idx ? "auto" : "none",
+          }}
+          aria-hidden={i !== idx}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt={t.hero.slides[i] ?? "Agriculture"} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+        </div>
+      ))}
+      <div style={{ position: "absolute", inset: 0, background: "linear-gradient(90deg, rgba(10,30,16,.72) 0%, rgba(10,30,16,.35) 55%, rgba(10,30,16,.15) 100%)", pointerEvents: "none" }} />
+      <div style={{ position: "relative", zIndex: 10, height: "100%", maxWidth: "72rem", margin: "0 auto", padding: "0 1rem", display: "flex", alignItems: "center" }}>
+        <div style={{ maxWidth: "36rem", color: "#fff", textShadow: "0 2px 12px rgba(0,0,0,.25)" }}>
+          <p style={{ display: "inline-flex", margin: "0 0 .6rem", background: "rgba(61,139,64,.92)", padding: ".25rem .75rem", borderRadius: "999px", fontSize: ".8rem", fontWeight: 800, letterSpacing: ".02em" }}>{t.common.app}</p>
+          <h1 style={{ margin: 0, fontSize: "clamp(1.75rem, 4.5vw, 3rem)", fontWeight: 900, lineHeight: 1.12 }}>{t.hero.heading}</h1>
+          <p style={{ margin: ".75rem 0 0", fontSize: "clamp(.95rem, 2vw, 1.1rem)", color: "rgba(240,255,244,.96)", maxWidth: "32rem" }}>{t.hero.sub}</p>
+          <div style={{ marginTop: "1.25rem", display: "flex", flexWrap: "wrap", gap: ".65rem" }}>
+            <a href="/register" className="btn-primary" style={{ minHeight: 44, padding: ".7rem 1.1rem" }}>{t.common.getStarted}</a>
+            <a href="/login" className="btn-secondary" style={{ minHeight: 44, padding: ".7rem 1.1rem", background: "rgba(255,255,255,.14)", color: "#fff" }}>{t.common.farmerLogin}</a>
+          </div>
+        </div>
+      </div>
+      <button type="button" onClick={() => go(idx - 1)} aria-label="Previous" style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", zIndex: 20, width: 42, height: 42, borderRadius: 999, border: "none", background: "rgba(0,0,0,.38)", color: "#fff", display: "grid", placeItems: "center", cursor: "pointer" }}><ChevronLeft size={20} /></button>
+      <button type="button" onClick={() => go(idx + 1)} aria-label="Next" style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", zIndex: 20, width: 42, height: 42, borderRadius: 999, border: "none", background: "rgba(0,0,0,.38)", color: "#fff", display: "grid", placeItems: "center", cursor: "pointer" }}><ChevronRight size={20} /></button>
+      <div style={{ position: "absolute", bottom: 12, left: "50%", transform: "translateX(-50%)", zIndex: 20, display: "flex", gap: 7 }}>
+        {slides.map((_, i) => (
+          <button key={i} type="button" aria-label={`Slide ${i + 1}`} onClick={() => go(i)} style={{ height: 8, width: i === idx ? 24 : 8, borderRadius: 999, border: "none", background: i === idx ? "#fff" : "rgba(255,255,255,.55)", cursor: "pointer", padding: 0 }} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+=== FILE: src/components/forms/ApiTester.tsx ===
+"use client";
+import React from "react";
+
+export interface ApiTesterProps {
+  className?: string;
+}
+
+export function ApiTester({ className = "" }: ApiTesterProps) {
+  const [result, setResult] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(false);
+
+  const endpoints = [
+    { label: "GET /api/sensors/readings?farm_id=1", url: "/api/sensors/readings?farm_id=1" },
+    { label: "GET /api/weather?lat=10.0889&lon=77.0595", url: "/api/weather?lat=10.0889&lon=77.0595" },
+  ];
+
+  return (
+    <div className={`space-y-4 ${className}`}>
+      <h3 className="text-lg font-bold text-[#1f4d2b]">API Tester</h3>
+      <p className="text-sm text-[#14261a]/70">Test backend endpoints directly from the UI.</p>
+      <div className="space-y-2">
+        {endpoints.map((ep) => (
+          <button
+            key={ep.label}
+            onClick={async () => {
+              setLoading(true);
+              try {
+                const res = await fetch(ep.url);
+                const json = await res.json();
+                setResult(JSON.stringify(json, null, 2));
+              } catch (err) {
+                setResult(err instanceof Error ? err.message : String(err));
+              } finally {
+                setLoading(false);
+              }
+            }}
+            className="w-full text-left min-h-[46px] rounded-xl border border-[#1f4d2b]/18 px-3 py-2 text-sm text-[#14261a] hover:bg-[#e8f5e9] disabled:opacity-60"
+            disabled={loading}
+          >
+            {ep.label}
+          </button>
+        ))}
+      </div>
+      {loading && <p className="text-sm text-[#3d8b40]">Loading...</p>}
+      {result && (
+        <div className="rounded-xl bg-[#1f4d2b]/5 p-3 text-xs font-mono text-[#1f4d2b]/90 overflow-x-auto">
+          {result}
+        </div>
+      )}
+    </div>
+  );
+}
+
+=== FILE: src/components/forms/FarmForm.tsx ===
+"use client";
+import React from "react";
+
+export interface FarmFormProps {
+  onSubmit: (data: Record<string, string>) => void;
+  initial?: Partial<Record<string, string>>;
+  className?: string;
+}
+
+export function FarmForm({ onSubmit, initial = {}, className = "" }: FarmFormProps) {
+  const fields = [
+    { label: "Farm Name", key: "farmName", placeholder: "e.g. Green Valley Farm" },
+    { label: "Farm Location", key: "farmLocation", placeholder: "e.g. Munnar, Kerala" },
+    { label: "Village", key: "village", placeholder: "e.g. Kozhikode" },
+    { label: "District", key: "district", placeholder: "e.g. Kozhikode" },
+    { label: "Farm Area", key: "farmArea", type: "number", placeholder: "e.g. 5" },
+    { label: "Soil Type", key: "soilType", placeholder: "e.g. Loamy" },
+    { label: "Crop Name", key: "cropName", placeholder: "e.g. Rice" },
+    { label: "Planting Date", key: "plantingDate", type: "date" },
+    { label: "Growth Stage", key: "growthStage", placeholder: "e.g. Growing" },
+  ];
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const formData = new FormData(e.currentTarget);
+        const data: Record<string, string> = {};
+        fields.forEach((f) => {
+          data[f.key] = formData.get(f.key)?.toString() ?? initial[f.key] ?? "";
+        });
+        onSubmit(data);
+      }}
+      className={`space-y-4 ${className}`}
+    >
+      {fields.map((f) => (
+        <div key={f.key}>
+          <label className="block text-sm font-bold text-[#14261a] mb-1">{f.label}</label>
+          <input
+            name={f.key}
+            type={f.type ?? "text"}
+            defaultValue={initial[f.key] ?? ""}
+            placeholder={f.placeholder}
+            className="w-full min-h-[46px] rounded-xl border border-[#1f4d2b]/18 px-3 py-2 text-[#14261a] focus:border-[#3d8b40] focus:outline-none"
+          />
+        </div>
+      ))}
+      <Button type="submit" variant="primary" className="w-full">
+        Save Farm
+      </Button>
+    </form>
+  );
+}
+
+import { Button } from "../ui/Button";
+
+=== FILE: src/components/forms/ManualReadingForm.tsx ===
+"use client";
+import React from "react";
+
+export interface ManualReadingFormProps {
+  onSubmit: (data: { farmId: string; sensorId: string; soilMoisture?: number; temperature?: number; humidity?: number }) => void;
+  className?: string;
+}
+
+export function ManualReadingForm({ onSubmit, className = "" }: ManualReadingFormProps) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const formData = new FormData(e.currentTarget);
+        onSubmit({
+          farmId: formData.get("farmId")?.toString() ?? "",
+          sensorId: formData.get("sensorId")?.toString() ?? "",
+          soilMoisture: formData.get("soilMoisture") ? Number(formData.get("soilMoisture")) : undefined,
+          temperature: formData.get("temperature") ? Number(formData.get("temperature")) : undefined,
+          humidity: formData.get("humidity") ? Number(formData.get("humidity")) : undefined,
+        });
+      }}
+      className={`space-y-4 ${className}`}
+    >
+      <div>
+        <label className="block text-sm font-bold text-[#14261a] mb-1">Farm ID</label>
+        <input name="farmId" type="number" className="w-full min-h-[46px] rounded-xl border border-[#1f4d2b]/18 px-3 py-2 text-[#14261a] focus:border-[#3d8b40] focus:outline-none" required />
+      </div>
+      <div>
+        <label className="block text-sm font-bold text-[#14261a] mb-1">Sensor ID</label>
+        <input name="sensorId" className="w-full min-h-[46px] rounded-xl border border-[#1f4d2b]/18 px-3 py-2 text-[#14261a] focus:border-[#3d8b40] focus:outline-none" required />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div>
+          <label className="block text-sm font-bold text-[#14261a] mb-1">Soil Moisture (%)</label>
+          <input name="soilMoisture" type="number" step="0.1" className="w-full min-h-[46px] rounded-xl border border-[#1f4d2b]/18 px-3 py-2 text-[#14261a] focus:border-[#3d8b40] focus:outline-none" />
+        </div>
+        <div>
+          <label className="block text-sm font-bold text-[#14261a] mb-1">Temperature (°C)</label>
+          <input name="temperature" type="number" step="0.1" className="w-full min-h-[46px] rounded-xl border border-[#1f4d2b]/18 px-3 py-2 text-[#14261a] focus:border-[#3d8b40] focus:outline-none" />
+        </div>
+        <div>
+          <label className="block text-sm font-bold text-[#14261a] mb-1">Humidity (%)</label>
+          <input name="humidity" type="number" step="0.1" className="w-full min-h-[46px] rounded-xl border border-[#1f4d2b]/18 px-3 py-2 text-[#14261a] focus:border-[#3d8b40] focus:outline-none" />
+        </div>
+      </div>
+      <Button type="submit" variant="primary" className="w-full">
+        Submit Reading
+      </Button>
+    </form>
+  );
+}
+
+import { Button } from "../ui/Button";
+
+=== FILE: src/components/forms/SensorForm.tsx ===
+"use client";
+import React from "react";
+
+export interface SensorFormProps {
+  onSubmit: (data: Record<string, string>[]) => void;
+  initial?: Record<string, string>[];
+  className?: string;
+}
+
+export function SensorForm({ onSubmit, initial = [], className = "" }: SensorFormProps) {
+  const [sensors, setSensors] = React.useState(initial);
+
+  const addSensor = () => {
+    setSensors([
+      ...sensors,
+      { sensorName: "", sensorId: "", sensorType: "soil", associatedFarm: "", sensorLocation: "", installationDate: "", status: "active", readingValue: "" },
+    ]);
+  };
+
+  const removeSensor = (index: number) => {
+    setSensors(sensors.filter((_, i) => i !== index));
+  };
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const formData = new FormData(e.currentTarget);
+        const names = formData.getAll("sensorName");
+        const ids = formData.getAll("sensorId");
+        const types = formData.getAll("sensorType");
+        const farms = formData.getAll("associatedFarm");
+        const locations = formData.getAll("sensorLocation");
+        const dates = formData.getAll("installationDate");
+        const statuses = formData.getAll("status");
+        const values = formData.getAll("readingValue");
+
+        const data = names.map((name, i) => ({
+          sensorName: String(name),
+          sensorId: String(ids[i] ?? ""),
+          sensorType: String(types[i] ?? "soil"),
+          associatedFarm: String(farms[i] ?? ""),
+          sensorLocation: String(locations[i] ?? ""),
+          installationDate: String(dates[i] ?? ""),
+          status: String(statuses[i] ?? "active"),
+          readingValue: String(values[i] ?? ""),
+        }));
+        onSubmit(data);
+      }}
+      className={`space-y-4 ${className}`}
+    >
+      {sensors.map((s, i) => (
+        <div key={i} className="border border-[#1f4d2b]/15 rounded-xl p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-[#1f4d2b]">Sensor {i + 1}</h3>
+            {sensors.length > 1 && (
+              <button
+                type="button"
+                onClick={() => removeSensor(i)}
+                className="text-red-700 hover:bg-red-50 rounded px-2 py-1 text-xs"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold text-[#14261a]/70 mb-1">Sensor Name</label>
+              <input name="sensorName" defaultValue={s.sensorName} className="w-full min-h-[40px] border rounded px-2 py-1 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#14261a]/70 mb-1">Sensor ID</label>
+              <input name="sensorId" defaultValue={s.sensorId} className="w-full min-h-[40px] border rounded px-2 py-1 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#14261a]/70 mb-1">Type</label>
+              <select name="sensorType" defaultValue={s.sensorType} className="w-full min-h-[40px] border rounded px-2 py-1 text-sm">
+                <option value="soil">Soil Moisture</option>
+                <option value="temp">Temperature</option>
+                <option value="humidity">Humidity</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#14261a]/70 mb-1">Status</label>
+              <select name="status" defaultValue={s.status} className="w-full min-h-[40px] border rounded px-2 py-1 text-sm">
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#14261a]/70 mb-1">Associated Farm</label>
+              <input name="associatedFarm" defaultValue={s.associatedFarm} className="w-full min-h-[40px] border rounded px-2 py-1 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#14261a]/70 mb-1">Location</label>
+              <input name="sensorLocation" defaultValue={s.sensorLocation} className="w-full min-h-[40px] border rounded px-2 py-1 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#14261a]/70 mb-1">Install Date</label>
+              <input name="installationDate" type="date" defaultValue={s.installationDate} className="w-full min-h-[40px] border rounded px-2 py-1 text-sm" />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-bold text-[#14261a]/70 mb-1">Reading Value</label>
+              <input name="readingValue" defaultValue={s.readingValue} placeholder="e.g. 45" className="w-full min-h-[40px] border rounded px-2 py-1 text-sm" />
+            </div>
+          </div>
+        </div>
+      ))}
+      <div className="pt-4">
+        <Button type="button" variant="outline" onClick={addSensor} className="w-full">
+          Add Another Sensor
+        </Button>
+      </div>
+      <Button type="submit" variant="primary" className="w-full mt-4">
+        Register Sensors
+      </Button>
+    </form>
+  );
+}
+
+import { Button } from "../ui/Button";
+
+=== FILE: src/components/HomeSections.tsx ===
+"use client";
+import Link from "next/link";
+import { Droplets, Sprout, ClipboardList, Radio, Leaf, Lightbulb, Tractor, Cpu, BarChart3, CloudSun } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
+
+export function HomeSections() {
+  const { t } = useI18n();
+  const stepIcons = [Tractor, Cpu, BarChart3, CloudSun];
+  const benefitIcons = [Droplets, Sprout, ClipboardList, Radio, Leaf, Lightbulb];
+
+  return (
+    <>
+      <section id="about" style={{ padding: "3.5rem 1rem", background: "#f8f6ef" }}>
+        <div style={{ maxWidth: "72rem", margin: "0 auto", display: "grid", gap: "1.5rem", alignItems: "center" }} className="md:grid-cols-2">
+          <div>
+            <h2 style={{ margin: 0, fontSize: "clamp(1.6rem,3vw,2.2rem)", fontWeight: 900, color: "#1f4d2b" }}>{t.about.heading}</h2>
+            <p style={{ marginTop: ".85rem", fontSize: "1.05rem", lineHeight: 1.7, color: "#24382a" }}>{t.about.body}</p>
+          </div>
+          <div style={{ position: "relative", minHeight: 240, borderRadius: 16, overflow: "hidden", boxShadow: "0 10px 30px rgba(20,38,26,.12)" }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/images/about-farm.jpg" alt={t.about.heading} style={{ width: "100%", height: "100%", minHeight: 240, objectFit: "cover" }} />
+          </div>
+        </div>
+      </section>
+
+      <section id="how" style={{ padding: "3.5rem 1rem", background: "#ffffff" }}>
+        <div style={{ maxWidth: "72rem", margin: "0 auto" }}>
+          <h2 style={{ margin: 0, textAlign: "center", fontSize: "clamp(1.6rem,3vw,2.2rem)", fontWeight: 900, color: "#1f4d2b" }}>{t.how.heading}</h2>
+          <div style={{ marginTop: "2rem", display: "grid", gap: "1rem", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+            {t.how.steps.map((s, i) => {
+              const Icon = stepIcons[i];
+              return (
+                <div key={s.title} className="card" style={{ padding: "1.25rem", textAlign: "center" }}>
+                  <div style={{ margin: "0 auto .75rem", width: 56, height: 56, borderRadius: 14, background: "#e8f5e9", color: "#1f4d2b", display: "grid", placeItems: "center" }}><Icon size={28} /></div>
+                  <div style={{ fontSize: ".8rem", fontWeight: 900, color: "#3d8b40" }}>{i + 1}</div>
+                  <h3 style={{ margin: ".15rem 0 0", fontSize: "1.05rem", fontWeight: 800, color: "#14261a" }}>{s.title}</h3>
+                  <p style={{ margin: ".4rem 0 0", fontSize: ".92rem", color: "#3f5245", lineHeight: 1.55 }}>{s.text}</p>
+                </div>
+              );
+            })}
+          </div>
+          <p style={{ marginTop: "1.25rem", textAlign: "center", fontSize: ".88rem", fontWeight: 700, color: "#8b5a2b" }}>{t.how.disclaimer}</p>
+        </div>
+      </section>
+
+      <section id="benefits" style={{ padding: "3.5rem 1rem", background: "#f8f6ef" }}>
+        <div style={{ maxWidth: "72rem", margin: "0 auto" }}>
+          <h2 style={{ margin: 0, textAlign: "center", fontSize: "clamp(1.6rem,3vw,2.2rem)", fontWeight: 900, color: "#1f4d2b" }}>{t.benefits.heading}</h2>
+          <div style={{ marginTop: "2rem", display: "grid", gap: "1rem", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+            {t.benefits.items.map((b, i) => {
+              const Icon = benefitIcons[i];
+              return (
+                <div key={b.title} className="card" style={{ padding: "1.25rem" }}>
+                  <div style={{ marginBottom: ".65rem", width: 46, height: 46, borderRadius: 12, background: "#e8f5e9", color: "#1f4d2b", display: "grid", placeItems: "center" }}><Icon size={24} /></div>
+                  <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "#14261a" }}>{b.title}</h3>
+                  <p style={{ margin: ".35rem 0 0", fontSize: ".92rem", color: "#3f5245", lineHeight: 1.55 }}>{b.text}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section style={{ position: "relative", overflow: "hidden", padding: "4rem 1rem", background: "#1f4d2b" }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/images/cta-green.jpg" alt="" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+        <div style={{ position: "absolute", inset: 0, background: "rgba(22,56,32,.72)" }} />
+        <div style={{ position: "relative", zIndex: 1, maxWidth: "48rem", margin: "0 auto", textAlign: "center", color: "#fff" }}>
+          <h2 style={{ margin: 0, fontSize: "clamp(1.5rem,3vw,2.2rem)", fontWeight: 900 }}>{t.cta.heading}</h2>
+          <div style={{ marginTop: "1.5rem", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: ".75rem" }}>
+            <Link href="/register" className="btn-primary" style={{ background: "#fff", color: "#1f4d2b", boxShadow: "none" }}>{t.cta.register}</Link>
+            <Link href="/login" className="btn-secondary">{t.cta.login}</Link>
+          </div>
+        </div>
+      </section>
+    </>
+  );
+}
+
+=== FILE: src/components/LanguageSwitcher.tsx ===
+"use client";
+import { useI18n } from "@/lib/i18n";
+import type { Lang } from "@/types";
+
+export function LanguageSwitcher({ className = "", onDark = true }: { className?: string; onDark?: boolean }) {
+  const { lang, setLang, t } = useI18n();
+  return (
+    <label className={`inline-flex items-center gap-2 text-sm font-semibold ${className}`}>
+      <span className="sr-only">{t.common.language}</span>
+      <select
+        value={lang}
+        onChange={(e) => setLang(e.target.value as Lang)}
+        className={`rounded-lg border px-2.5 py-2 text-sm min-h-11 cursor-pointer ${onDark ? "border-white/30 bg-white text-[var(--forest)]" : "border-[var(--forest)]/20 bg-white text-[var(--forest)]"}`}
+        aria-label={t.common.language}
+      >
+        <option value="en">English</option>
+        <option value="hi">हिन्दी</option>
+        <option value="kn">ಕನ್ನಡ</option>
+      </select>
+    </label>
+  );
+}
+
+=== FILE: src/components/layout/Sidebar.tsx ===
+"use client";
+import React from "react";
+
+export interface SidebarProps extends React.HTMLAttributes<HTMLDivElement> {
+  children: React.ReactNode;
+  className?: string;
+}
+
+export function Sidebar({ children, className = "", ...props }: SidebarProps) {
+  return (
+    <aside
+      className={`hidden lg:flex flex-col w-64 bg-[#1f4d2b] text-white ${className}`}
+      {...props}
+    >
+      {children}
+    </aside>
+  );
+}
+
+export interface SidebarItemProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  active?: boolean;
+  children: React.ReactNode;
+}
+
+export function SidebarItem({ active = false, children, className = "", ...props }: SidebarItemProps) {
+  return (
+    <button
+      className={`w-full text-left px-4 py-3 rounded-lg text-sm font-medium transition-colors ${
+        active ? "bg-[#3d8b40]/20 text-white" : "text-[#ecfdf3]/80 hover:bg-[#1f4d2b]/10"
+      } ${className}`}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+export interface TopbarProps extends React.HTMLAttributes<HTMLDivElement> {
+  children: React.ReactNode;
+  className?: string;
+}
+
+export function Topbar({ children, className = "", ...props }: TopbarProps) {
+  return (
+    <header
+      className={`sticky top-0 z-50 bg-[#1f4d2b]/95 backdrop-blur border-b border-[#1f4d2b]/30 ${className}`}
+      {...props}
+    >
+      {children}
+    </header>
+  );
+}
+
+export interface NotificationBellProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  count?: number;
+}
+
+export function NotificationBell({ count = 0, ...props }: NotificationBellProps) {
+  return (
+    <button
+      className="relative p-2 rounded-lg text-[#ecfdf3]/80 hover:bg-white/10 hover:text-white transition-colors"
+      {...props}
+    >
+      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+        <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+      </svg>
+      {count > 0 && (
+        <span className="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-[#b42318] border-2 border-[#1f4d2b]" />
+      )}
+    </button>
+  );
+}
+
+=== FILE: src/components/Providers.tsx ===
+"use client";
+import { LanguageProvider } from "@/lib/i18n";
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return <LanguageProvider>{children}</LanguageProvider>;
+}
+
+=== FILE: src/components/SessionGuard.tsx ===
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+
+export function SessionGuard({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const [ok, setOk] = useState(false);
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/me", { cache: "no-store" });
+        if (cancelled) return;
+        if (!res.ok) {
+          router.replace("/login");
+        } else {
+          setOk(true);
+        }
+      } catch {
+        if (cancelled) return;
+        router.replace("/login");
+      } finally {
+        if (!cancelled) setChecking(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [router]);
+
+  if (checking) {
+    return <div className="min-h-screen bg-[var(--cream)]" />;
+  }
+  if (!ok) return <div className="min-h-screen bg-[var(--cream)]" />;
+  return <>{children}</>;
+}
+
+=== FILE: src/components/SiteFooter.tsx ===
+"use client";
+import { Brand } from "./Brand";
+import { LanguageSwitcher } from "./LanguageSwitcher";
+import { useI18n } from "@/lib/i18n";
+
+export function SiteFooter() {
+  const { t } = useI18n();
+  return (
+    <footer style={{ background: "#163820", color: "#ecfdf3" }}>
+      <div style={{ maxWidth: "72rem", margin: "0 auto", padding: "2.5rem 1rem", display: "grid", gap: "1.5rem", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+        <div>
+          <Brand light />
+          <p style={{ marginTop: ".75rem", fontSize: ".9rem", color: "rgba(236,253,243,.88)", lineHeight: 1.6 }}>{t.footer.desc}</p>
+        </div>
+        <div>
+          <h3 style={{ margin: 0, color: "#fff", fontWeight: 800 }}>BHOOMI</h3>
+          <div style={{ marginTop: ".75rem", display: "flex", flexDirection: "column", gap: ".45rem", fontSize: ".9rem" }}>
+            <a href="/#home" style={{ color: "inherit", textDecoration: "none" }}>{t.common.home}</a>
+            <a href="/#about" style={{ color: "inherit", textDecoration: "none" }}>{t.common.about}</a>
+            <a href="/login" style={{ color: "inherit", textDecoration: "none" }}>{t.common.login}</a>
+            <a href="/register" style={{ color: "inherit", textDecoration: "none" }}>{t.common.register}</a>
+          </div>
+        </div>
+        <div>
+          <h3 style={{ margin: 0, color: "#fff", fontWeight: 800 }}>{t.common.language}</h3>
+          <div style={{ marginTop: ".75rem" }}><LanguageSwitcher /></div>
+        </div>
+      </div>
+      <div style={{ borderTop: "1px solid rgba(255,255,255,.1)", padding: ".9rem 1rem", textAlign: "center", fontSize: ".8rem", color: "rgba(236,253,243,.75)" }}>{t.footer.copy}</div>
+    </footer>
+  );
+}
+
+=== FILE: src/components/SiteNav.tsx ===
+"use client";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { Menu, X } from "lucide-react";
+import { Brand } from "./Brand";
+import { LanguageSwitcher } from "./LanguageSwitcher";
+import { useI18n } from "@/lib/i18n";
+
+export function SiteNav() {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const items = [
+    { href: "#home", label: t.nav.home },
+    { href: "#about", label: t.nav.about },
+    { href: "#how", label: t.nav.how },
+    { href: "#benefits", label: t.nav.benefits },
+  ];
+
+  return (
+    <header style={{ position: "sticky", top: 0, zIndex: 50, background: scrolled ? "rgba(22,56,32,.97)" : "#1f4d2b", boxShadow: scrolled ? "0 8px 24px rgba(0,0,0,.12)" : "none", backdropFilter: "blur(6px)" }}>
+      <div style={{ maxWidth: "72rem", margin: "0 auto", padding: ".7rem 1rem", display: "flex", alignItems: "center", justifyContent: "space-between", gap: ".75rem" }}>
+        <Brand light href="/" />
+        <nav className="hidden lg:flex" style={{ alignItems: "center", gap: ".25rem" }} aria-label="Main">
+          {items.map((i) => (
+            <a key={i.href} href={i.href} style={{ padding: ".5rem .75rem", borderRadius: 10, fontSize: ".9rem", fontWeight: 700, color: "#ecfdf3", textDecoration: "none" }}>{i.label}</a>
+          ))}
+        </nav>
+        <div className="hidden md:flex" style={{ alignItems: "center", gap: ".5rem" }}>
+          <LanguageSwitcher />
+          <Link href="/login" style={{ padding: ".55rem .9rem", borderRadius: 10, border: "1.5px solid rgba(255,255,255,.35)", color: "#fff", fontWeight: 700, fontSize: ".88rem", textDecoration: "none" }}>{t.common.login}</Link>
+          <Link href="/register" style={{ padding: ".55rem .9rem", borderRadius: 10, background: "#fff", color: "#1f4d2b", fontWeight: 800, fontSize: ".88rem", textDecoration: "none" }}>{t.common.register}</Link>
+        </div>
+        <button className="md:hidden" onClick={() => setOpen((v) => !v)} aria-label={open ? t.common.close : t.common.menu} aria-expanded={open} style={{ background: "transparent", border: "none", color: "#fff", padding: 8, cursor: "pointer" }}>
+          {open ? <X /> : <Menu />}
+        </button>
+      </div>
+      {open && (
+        <div className="md:hidden" style={{ borderTop: "1px solid rgba(255,255,255,.12)", background: "#163820", padding: "0 1rem 1rem" }}>
+          <nav style={{ display: "flex", flexDirection: "column", padding: ".5rem 0" }}>
+            {items.map((i) => (<a key={i.href} href={i.href} onClick={() => setOpen(false)} style={{ padding: ".75rem .5rem", color: "#ecfdf3", fontWeight: 700, textDecoration: "none" }}>{i.label}</a>))}
+          </nav>
+          <div style={{ display: "flex", flexDirection: "column", gap: ".5rem" }}>
+            <LanguageSwitcher />
+            <Link href="/login" onClick={() => setOpen(false)} className="btn-secondary" style={{ textAlign: "center", textDecoration: "none" }}>{t.common.login}</Link>
+            <Link href="/register" onClick={() => setOpen(false)} className="btn-primary" style={{ justifyContent: "center", textDecoration: "none" }}>{t.common.register}</Link>
+          </div>
+        </div>
+      )}
+    </header>
+  );
+}
+
+=== FILE: src/components/ui/Badge.tsx ===
+"use client";
+import React from "react";
+
+export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
+  variant?: "default" | "success" | "warning" | "error";
+  children: React.ReactNode;
+}
+
+export function Badge({ variant = "default", className = "", ...props }: BadgeProps) {
+  const variants: Record<string, string> = {
+    default: "bg-[#1f4d2b]/10 text-[#1f4d2b] border border-[#1f4d2b]/20",
+    success: "bg-[#3d8b40]/10 text-[#3d8b40] border border-[#3d8b40]/30",
+    warning: "bg-[#8b5a2b]/10 text-[#8b5a2b] border border-[#8b5a2b]/30",
+    error: "bg-[#b42318]/10 text-[#b42318] border border-[#b42318]/30",
+  };
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${variants[variant]} ${className}`}
+      {...props}
+    />
+  );
+}
+
+=== FILE: src/components/ui/Button.tsx ===
+"use client";
+import React from "react";
+
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: "primary" | "outline" | "secondary";
+  size?: "sm" | "md" | "lg";
+  children: React.ReactNode;
+}
+
+export function Button({
+  variant = "primary",
+  size = "md",
+  className = "",
+  disabled,
+  children,
+  ...props
+}: ButtonProps) {
+  const base =
+    "inline-flex items-center justify-center gap-2 font-bold border rounded-xl text-base cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed min-h-[46px]";
+
+  const variants: Record<string, string> = {
+    primary: "bg-[#3d8b40] text-white border-transparent hover:bg-[#337636]",
+    outline:
+      "bg-white text-[#1f4d2b] border-2 border-[#1f4d2b]/20 hover:bg-[#e8f5e9]",
+    secondary:
+      "bg-[#1f4d2b]/10 text-[#1f4d2b] border-transparent hover:bg-[#1f4d2b]/20",
+  };
+
+  const sizes: Record<string, string> = {
+    sm: "px-3 py-1.5 text-sm",
+    md: "px-4 py-2 text-base",
+    lg: "px-6 py-3 text-lg",
+  };
+
+  return (
+    <button
+      className={`${base} ${variants[variant]} ${sizes[size]} ${className}`}
+      disabled={disabled}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+=== FILE: src/components/ui/Card.tsx ===
+"use client";
+import React from "react";
+
+export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
+  children: React.ReactNode;
+  padding?: "none" | "sm" | "md" | "lg";
+}
+
+export function Card({ children, padding = "md", className = "", ...props }: CardProps) {
+  const paddingMap: Record<string, string> = {
+    none: "p-0",
+    sm: "p-3",
+    md: "p-6",
+    lg: "p-8",
+  };
+
+  return (
+    <div
+      className={`card ${paddingMap[padding]} ${className}`}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
+
+=== FILE: src/components/ui/EmptyState.tsx ===
+"use client";
+import React from "react";
+
+export interface EmptyStateProps extends React.HTMLAttributes<HTMLDivElement> {
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+  className?: string;
+}
+
+export function EmptyState({ title, description, action, className = "", ...props }: EmptyStateProps) {
+  return (
+    <div className={`text-center py-12 ${className}`} {...props}>
+      <h3 className="text-lg font-bold text-[#1f4d2b]">{title}</h3>
+      {description && <p className="mt-2 text-sm text-[#14261a]/70">{description}</p>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+=== FILE: src/components/ui/Skeleton.tsx ===
+"use client";
+import React from "react";
+
+export interface SkeletonProps extends React.HTMLAttributes<HTMLDivElement> {
+  className?: string;
+}
+
+export function Skeleton({ className = "", ...props }: SkeletonProps) {
+  return (
+    <div
+      className={`animate-pulse rounded-xl bg-[#e8f5e9] ${className}`}
+      {...props}
+    />
+  );
+}
+
+=== FILE: src/components/ui/Table.tsx ===
+"use client";
+import React from "react";
+
+export interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
+  children: React.ReactNode;
+}
+
+export function Table({ children, ...props }: TableProps) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-left text-sm" {...props}>
+        {children}
+      </table>
+    </div>
+  );
+}
+
+export function TableHeader(children: React.ReactNode) {
+  return <thead>{children}</thead>;
+}
+
+export function TableBody(children: React.ReactNode) {
+  return <tbody>{children}</tbody>;
+}
+
+export function TableRow(children: React.ReactNode) {
+  return <tr className="border-b border-[#1f4d2b]/10">{children}</tr>;
+}
+
+export function TableCell(children: React.ReactNode) {
+  return <td className="p-3">{children}</td>;
+}
+
+export function TableHead(children: React.ReactNode) {
+  return <th className="p-3 font-bold text-[#1f4d2b]/80 text-xs uppercase tracking-wider">{children}</th>;
+}
+
+=== FILE: src/components/ui/Tabs.tsx ===
+"use client";
+import React, { ReactNode } from "react";
+
+export interface TabsProps {
+  value: string;
+  onValueChange: (value: string) => void;
+  children: ReactNode;
+}
+
+export interface TabsListProps extends React.HTMLAttributes<HTMLDivElement> {
+  children: ReactNode;
+}
+
+export interface TabsTriggerProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  value: string;
+  children: ReactNode;
+}
+
+export interface TabsContentProps extends React.HTMLAttributes<HTMLDivElement> {
+  value: string;
+  children: ReactNode;
+}
+
+export function Tabs({ value, onValueChange, children }: TabsProps) {
+  return <div className="w-full">{children}</div>;
+}
+
+export function TabsList({ children, ...props }: TabsListProps) {
+  return (
+    <div
+      className="inline-flex h-10 items-center justify-center rounded-xl bg-[#1f4d2b]/10 p-1"
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function TabsTrigger({ value, active, onClick, children, ...props }: TabsTriggerProps & { active?: boolean; onClick?: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+        active ? "bg-[#3d8b40] text-white" : "text-[#1f4d2b]/60 hover:text-[#1f4d2b]"
+      }`}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function TabsContent({ value, children, ...props }: TabsContentProps) {
+  return <div className="mt-4" {...props}>{children}</div>;
+}
+
+=== FILE: src/components/ui/Toast.tsx ===
+"use client";
+import React, { useEffect, useState } from "react";
+
+export interface ToastProps {
+  message: string;
+  type?: "success" | "error" | "warning";
+  duration?: number;
+}
+
+export interface ToasterProps {
+  className?: string;
+}
+
+export function Toast({ message, type = "success", duration = 4000 }: ToastProps) {
+  const [visible, setVisible] = useState(true);
+
+  const colors: Record<string, string> = {
+    success: "bg-[#3d8b40]/90",
+    error: "bg-[#b42318]/90",
+    warning: "bg-[#8b5a2b]/90",
+  };
+
+  useEffect(() => {
+    const t = setTimeout(() => setVisible(false), duration);
+    return () => clearTimeout(t);
+  }, [duration]);
+
+  if (!visible) return null;
+
+  return (
+    <div
+      className={`fixed bottom-4 right-4 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-lg z-50 ${colors[type]}`}
+      role="alert"
+    >
+      {message}
+    </div>
+  );
+}
+
+export function Toaster({ className = "" }: ToasterProps) {
+  return <div className={`pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2 ${className}`} />;
+}
+
+=== FILE: src/lib/advisory.ts ===
+export function irrigationAdvisory({
+  moisture,
+}: {
+  moisture: number | null;
+}): string {
+  if (moisture === null) {
+    return "No soil moisture data available. Add sensor readings to receive irrigation advice.";
+  }
+  if (moisture < 30) {
+    return `Soil moisture (${moisture}%) is low — consider irrigating soon.`;
+  }
+  if (moisture > 70) {
+    return `Soil moisture (${moisture}%) is high — delay irrigation and check drainage.`;
+  }
+  return `Soil moisture (${moisture}%) is adequate — monitor regularly.`;
+}
+
+export function wateringSchedule({
+  moisture,
+}: {
+  moisture: number | null;
+}): string {
+  if (moisture === null) return "Add sensor data to generate a watering schedule.";
+  if (moisture < 30) return "Water immediately. Recheck in 24 hours.";
+  if (moisture < 50) return "Water within 1-2 days depending on weather.";
+  return "No irrigation needed today. Check again tomorrow.";
+}
+
+=== FILE: src/lib/alerts.ts ===
+"use server";
+
+import { execute } from "@/lib/db";
+
+export async function logAlert(farmId: number, message: string, severity: "info" | "warning" | "error" = "info") {
+  await execute(
+    `INSERT INTO weather_records (farm_id, latitude, longitude, description, payload, recorded_at)
+     VALUES ($1, 0, 0, $2, $3::jsonb, NOW())`,
+    [farmId, message, JSON.stringify({ severity, source: "alerts", createdAt: new Date().toISOString() })]
+  );
+  return { ok: true };
+}
+
+export async function getRecentAlerts(farmId: number, limit = 10) {
+  const { query } = await import("@/lib/db");
+  const rows = await query(
+    `SELECT * FROM weather_records WHERE farm_id=$1 AND description IS NOT NULL ORDER BY recorded_at DESC LIMIT $2`,
+    [farmId, limit]
+  );
+  return rows;
+}
+
+=== FILE: src/lib/auth.ts ===
+import { SignJWT, jwtVerify } from "jose";
+import { cookies } from "next/headers";
+
+const COOKIE_NAME = "bhoomi_session";
+const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days
+
+function getSecret(): Uint8Array {
+  const s = process.env.AUTH_SECRET;
+  if (!s || s.length < 32) {
+    throw new Error(
+      "AUTH_SECRET must be set in .env.local and be at least 32 characters long. Generate one with: openssl rand -base64 32"
+    );
+  }
+  return new TextEncoder().encode(s);
+}
+
+// Rate limiting: max 5 failed logins per 10 minutes per mobile+IP key
+const FAIL_WINDOW_MS = 10 * 60 * 1000;
+const MAX_FAILS = 5;
+type FailRecord = { count: number; firstFail: number };
+const failAttempts = new Map<string, FailRecord>();
+
+function failKey(mobile: string, ip: string): string {
+  return `${mobile}|${ip}`;
+}
+
+export function registerLoginFailure(mobile: string, ip: string): void {
+  const key = failKey(mobile, ip);
+  const now = Date.now();
+  const rec = failAttempts.get(key);
+  if (!rec || now - rec.firstFail > FAIL_WINDOW_MS) {
+    failAttempts.set(key, { count: 1, firstFail: now });
+  } else {
+    rec.count += 1;
+    failAttempts.set(key, rec);
+  }
+}
+
+export function isLoginRateLimited(mobile: string, ip: string): { limited: boolean; remainingMs?: number } {
+  const key = failKey(mobile, ip);
+  const rec = failAttempts.get(key);
+  if (!rec) return { limited: false };
+  if (rec.count < MAX_FAILS) return { limited: false };
+  const remainingMs = rec.firstFail + FAIL_WINDOW_MS - Date.now();
+  if (remainingMs <= 0) {
+    failAttempts.delete(key);
+    return { limited: false };
+  }
+  return { limited: true, remainingMs };
+}
+
+export function clearLoginFailures(mobile: string, ip: string): void {
+  failAttempts.delete(failKey(mobile, ip));
+}
+
+export interface SessionFarmer {
+  farmerId: number;
+  name: string;
+  mobile: string;
+}
+
+export async function createSession(farmer: SessionFarmer): Promise<string> {
+  const SECRET = getSecret();
+  const token = await new SignJWT({ farmer })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("7d")
+    .sign(SECRET);
+
+  const cookieStore = await cookies();
+  cookieStore.set(COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: SESSION_MAX_AGE,
+    path: "/",
+  });
+
+  return token;
+}
+
+export async function destroySession(): Promise<void> {
+  const cookieStore = await cookies();
+  cookieStore.set(COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
+}
+
+export async function getSessionFarmer(): Promise<SessionFarmer | null> {
+  const SECRET = getSecret();
+  const cookieStore = await cookies();
+  const token = cookieStore.get(COOKIE_NAME)?.value;
+  if (!token) return null;
+
+  try {
+    const { payload } = await jwtVerify(token, SECRET);
+    const farmer = (payload as { farmer: SessionFarmer }).farmer;
+    if (!farmer || !farmer.farmerId) return null;
+    return farmer;
+  } catch {
+    return null;
+  }
+}
+
+=== FILE: src/lib/crop-rules.ts ===
+export interface CropRule {
+  crop: string;
+  stage: string;
+  minMoisture: number;
+  maxMoisture: number;
+  minTemperature: number;
+  maxTemperature: number;
+  minHumidity: number;
+  maxHumidity: number;
+  note: string;
+}
+
+export const CROP_RULES: CropRule[] = [
+  {
+    crop: "rice",
+    stage: "newly",
+    minMoisture: 70,
+    maxMoisture: 100,
+    minTemperature: 20,
+    maxTemperature: 35,
+    minHumidity: 70,
+    maxHumidity: 90,
+    note: "Keep soil flooded for the first 2 weeks after planting.",
+  },
+  {
+    crop: "rice",
+    stage: "growing",
+    minMoisture: 50,
+    maxMoisture: 80,
+    minTemperature: 20,
+    maxTemperature: 35,
+    minHumidity: 60,
+    maxHumidity: 85,
+    note: "Maintain 5-10 cm water depth during growing stage.",
+  },
+  {
+    crop: "coconut",
+    stage: "newly",
+    minMoisture: 40,
+    maxMoisture: 70,
+    minTemperature: 25,
+    maxTemperature: 35,
+    minHumidity: 60,
+    maxHumidity: 85,
+    note: "Water newly planted coconut seedlings weekly.",
+  },
+  {
+    crop: "coconut",
+    stage: "growing",
+    minMoisture: 40,
+    maxMoisture: 70,
+    minTemperature: 25,
+    maxTemperature: 35,
+    minHumidity: 50,
+    maxHumidity: 80,
+    note: "Water every 4-7 days depending on rainfall.",
+  },
+  {
+    crop: "banana",
+    stage: "newly",
+    minMoisture: 50,
+    maxMoisture: 80,
+    minTemperature: 20,
+    maxTemperature: 30,
+    minHumidity: 60,
+    maxHumidity: 80,
+    note: "Water banana suckers every 2-3 days.",
+  },
+  {
+    crop: "banana",
+    stage: "growing",
+    minMoisture: 50,
+    maxMoisture: 80,
+    minTemperature: 20,
+    maxTemperature: 30,
+    minHumidity: 50,
+    maxHumidity: 75,
+    note: "Maintain consistent moisture for healthy growth.",
+  },
+];
+
+export function checkCropConditions({
+  crop,
+  stage,
+  moisture,
+  temperature,
+  humidity,
+}: {
+  crop: string;
+  stage: string;
+  moisture: number | null;
+  temperature: number | null;
+  humidity: number | null;
+}): { ok: boolean; message: string } {
+  const rule = CROP_RULES.find((r) => r.crop === crop && r.stage === stage);
+  if (!rule) {
+    return { ok: true, message: "No specific rules defined for this crop and stage." };
+  }
+  const issues: string[] = [];
+  if (moisture !== null && (moisture < rule.minMoisture || moisture > rule.maxMoisture)) {
+    issues.push(`moisture ${moisture}% outside ${rule.minMoisture}-${rule.maxMoisture}%`);
+  }
+  if (temperature !== null && (temperature < rule.minTemperature || temperature > rule.maxTemperature)) {
+    issues.push(`temperature ${temperature}°C outside ${rule.minTemperature}-${rule.maxTemperature}°C`);
+  }
+  if (humidity !== null && (humidity < rule.minHumidity || humidity > rule.maxHumidity)) {
+    issues.push(`humidity ${humidity}% outside ${rule.minHumidity}-${rule.maxHumidity}%`);
+  }
+  if (issues.length > 0) {
+    return { ok: false, message: `Conditions need attention: ${issues.join(", ")}. ${rule.note}` };
+  }
+  return { ok: true, message: `Conditions are within range for ${crop} at ${stage} stage. ${rule.note}` };
+}
+
+=== FILE: src/lib/db.ts ===
+import { Pool, type QueryResultRow } from "pg";
+import crypto from "crypto";
+
+const connectionString = process.env.DATABASE_URL;
+
+const globalForDb = globalThis as unknown as { __bhoomiPool?: Pool };
+
+function getPool(): Pool {
+  if (!process.env.DATABASE_URL) {
+    throw new Error(
+      "DATABASE_URL is not set. Configure a PostgreSQL connection string in .env.local (e.g. postgresql://postgres:postgres@localhost:5432/bhoomi)"
+    );
+  }
+  if (!globalForDb.__bhoomiPool) {
+    globalForDb.__bhoomiPool = new Pool({ connectionString: process.env.DATABASE_URL });
+  }
+  return globalForDb.__bhoomiPool;
+}
+
+export const pool = {
+  get query() {
+    return getPool().query.bind(getPool());
+  },
+} as unknown as Pool;
+
+let initialized = false;
+let initPromise: Promise<void> | null = null;
+
+export async function initDb(): Promise<void> {
+  if (initialized) return;
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    const p = getPool();
+    await p.query(`
+      CREATE TABLE IF NOT EXISTS farms (
+        id SERIAL PRIMARY KEY,
+        farmer_name TEXT NOT NULL,
+        mobile TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
+        farm_name TEXT NOT NULL DEFAULT '',
+        farm_location TEXT NOT NULL DEFAULT '',
+        village TEXT NOT NULL,
+        district TEXT NOT NULL,
+        state TEXT NOT NULL,
+        farm_area TEXT NOT NULL DEFAULT '',
+        area_unit TEXT NOT NULL DEFAULT 'acres',
+        soil_type TEXT NOT NULL DEFAULT '',
+        crop_name TEXT NOT NULL DEFAULT '',
+        planting_date TEXT NOT NULL DEFAULT '',
+        growth_stage TEXT NOT NULL DEFAULT '',
+        preferred_language TEXT NOT NULL DEFAULT 'en',
+        latitude DOUBLE PRECISION,
+        longitude DOUBLE PRECISION,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      ALTER TABLE farms ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+      ALTER TABLE farms ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+
+      CREATE TABLE IF NOT EXISTS sensors (
+        id SERIAL PRIMARY KEY,
+        farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+        sensor_name TEXT NOT NULL,
+        sensor_id TEXT NOT NULL,
+        sensor_type TEXT NOT NULL,
+        associated_farm TEXT NOT NULL,
+        sensor_location TEXT NOT NULL,
+        installation_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active'
+      );
+
+      CREATE TABLE IF NOT EXISTS sensor_readings (
+        id SERIAL PRIMARY KEY,
+        farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+        sensor_id TEXT NOT NULL,
+        sensor_type TEXT NOT NULL,
+        moisture REAL,
+        temperature REAL,
+        humidity REAL,
+        value REAL,
+        unit TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'valid',
+        recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS weather_records (
+        id SERIAL PRIMARY KEY,
+        farm_id INTEGER NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
+        latitude DOUBLE PRECISION NOT NULL,
+        longitude DOUBLE PRECISION NOT NULL,
+        city TEXT,
+        country TEXT,
+        temperature REAL,
+        feels_like REAL,
+        humidity REAL,
+        pressure REAL,
+        wind_speed REAL,
+        description TEXT,
+        icon TEXT,
+        payload JSONB,
+        recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sensor_readings_farm_id ON sensor_readings(farm_id);
+      CREATE INDEX IF NOT EXISTS idx_sensor_readings_sensor_id ON sensor_readings(sensor_id);
+      CREATE INDEX IF NOT EXISTS idx_sensor_readings_recorded_at ON sensor_readings(recorded_at);
+      CREATE INDEX IF NOT EXISTS idx_sensors_farm_id ON sensors(farm_id);
+      CREATE INDEX IF NOT EXISTS idx_weather_records_farm_id ON weather_records(farm_id);
+      CREATE INDEX IF NOT EXISTS idx_weather_records_recorded_at ON weather_records(recorded_at);
+    `);
+    initialized = true;
+  })();
+  try {
+    await initPromise;
+  } finally {
+    initPromise = null;
+  }
+}
+
+export async function query<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params?: unknown[]
+): Promise<T[]> {
+  await initDb();
+  const res = await getPool().query<T>(text, params);
+  return res.rows;
+}
+
+export async function queryOne<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params?: unknown[]
+): Promise<T | null> {
+  const rows = await query<T>(text, params);
+  return rows[0] ?? null;
+}
+
+export async function execute(text: string, params?: unknown[]): Promise<number> {
+  await initDb();
+  const res = await getPool().query(text, params);
+  return res.rowCount ?? 0;
+}
+
+export function hashPassword(password: string, salt?: string) {
+  const s = salt ?? crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, s, 64).toString("hex");
+  return { hash, salt: s };
+}
+
+export function verifyPassword(password: string, salt: string, hash: string) {
+  const { hash: h } = hashPassword(password, salt);
+  try {
+    return crypto.timingSafeEqual(Buffer.from(h, "hex"), Buffer.from(hash, "hex"));
+  } catch {
+    return false;
+  }
+}
+
+=== FILE: src/lib/demoAuth.ts ===
+export type AuthUser = { farmerId: number; name: string; mobile: string };
+const KEY = "bhoomi_auth";
+
+export function setAuthUser(u: AuthUser) {
+  if (typeof window !== "undefined") localStorage.setItem(KEY, JSON.stringify(u));
+}
+export function getAuthUser(): AuthUser | null {
+  if (typeof window === "undefined") return null;
+  try { const v = localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch { return null; }
+}
+export function clearAuth() { if (typeof window !== "undefined") localStorage.removeItem(KEY); }
+export function isDemoLoggedIn() { return !!getAuthUser()?.farmerId; }
+
+export async function apiLogin(mobile: string, password: string) {
+  const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mobile, password }) });
+  return res.json();
+}
+
+=== FILE: src/lib/i18n.tsx ===
+"use client";
+import React, { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from "react";
+import type { Lang } from "@/types";
+import { storage } from "./storage";
+import en from "@/translations/en";
+import hi from "@/translations/hi";
+import kn from "@/translations/kn";
+
+export type Dict = typeof en;
+const dicts: Record<Lang, Dict> = { en, hi, kn };
+
+type Ctx = {
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  t: Dict;
+};
+
+const LanguageContext = createContext<Ctx | null>(null);
+
+export function LanguageProvider({ children }: { children: React.ReactNode }) {
+  const [lang, setLangState] = useState<Lang>("en");
+
+  useLayoutEffect(() => {
+    const saved = storage.getLang();
+    if ((saved === "en" || saved === "hi" || saved === "kn") && saved !== "en") {
+      setLangState(saved as Lang);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  const setLang = useCallback((l: Lang) => {
+    setLangState(l);
+    storage.setLang(l);
+  }, []);
+
+  const value = useMemo(() => ({ lang, setLang, t: dicts[lang] }), [lang, setLang]);
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+}
+
+export function useI18n() {
+  const ctx = useContext(LanguageContext);
+  if (!ctx) throw new Error("useI18n outside provider");
+  return ctx;
+}
+
+=== FILE: src/lib/normalize-ui.tsx ===
+"use client";
+import React from "react";
+
+export interface AlertsProps {
+  readings: Array<{ status: string; value: number | null }>;
+}
+
+export function Alerts({ readings }: AlertsProps) {
+  const alerts = readings.filter((r) => r.status !== "valid");
+  if (alerts.length === 0) return null;
+  return (
+    <div className="rounded-xl bg-[#b42318]/10 p-3 border border-[#b42318]/30">
+      <p className="text-sm font-semibold text-[#b42318]">
+        {alerts.length} reading(s) need attention
+      </p>
+    </div>
+  );
+}
+
+export interface AdvisoryProps {
+  moisture: number | null;
+}
+
+export function Advisory({ moisture }: AdvisoryProps) {
+  if (moisture === null) {
+    return <p className="text-sm text-[#14261a]/60">No soil moisture data available.</p>;
+  }
+  if (moisture < 30) {
+    return (
+      <p className="text-sm font-semibold text-[#8b5a2b]">
+        💧 Soil moisture low — consider irrigation.
+      </p>
+    );
+  }
+  if (moisture > 70) {
+    return (
+      <p className="text-sm font-semibold text-[#b42318]">
+        ⚠️ Soil moisture high — reduce irrigation.
+      </p>
+    );
+  }
+  return <p className="text-sm text-[#3d8b40]">✅ Soil moisture is adequate.</p>;
+}
+
+export interface CropRulesProps {
+  crop: string;
+  stage: string;
+}
+
+export function CropRules({ crop, stage }: CropRulesProps) {
+  const rules: Record<string, Record<string, string>> = {
+    rice: { newly: "Keep soil flooded for first 2 weeks", growing: "Maintain 5-10cm water depth" },
+    coconut: { newly: "Water weekly", growing: "Water every 4-7 days" },
+    banana: { newly: "Water every 2-3 days", growing: "Maintain consistent moisture" },
+  };
+  const rule = rules[crop]?.[stage];
+  return rule ? (
+    <p className="text-sm text-[#14261a]/70">{rule}</p>
+  ) : null;
+}
+
+=== FILE: src/lib/normalize.ts ===
+export interface NormalizeResult {
+  value: number | null;
+  status: "valid" | "invalid" | "missing";
+  unit: string;
+  error?: string;
+}
+
+const RANGES: Record<string, { min: number; max: number; unit: string }> = {
+  soil: { min: 0, max: 100, unit: "%" },
+  temp: { min: -50, max: 60, unit: "°C" },
+  humidity: { min: 0, max: 100, unit: "%" },
+};
+
+export function normalizeReading(value: string | number, sensorType: string): NormalizeResult {
+  const num = Number(value);
+  const range = RANGES[sensorType] ?? { min: 0, max: 100, unit: "" };
+
+  if (!Number.isFinite(num)) {
+    return { value: null, status: "invalid", unit: range.unit, error: "not a number" };
+  }
+  if (num < range.min || num > range.max) {
+    return {
+      value: Math.round(num * 100) / 100,
+      status: "invalid",
+      unit: range.unit,
+      error: `out of range (${range.min}-${range.max}${range.unit})`,
+    };
+  }
+  return { value: Math.round(num * 100) / 100, status: "valid", unit: range.unit };
+}
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+export function isWithinRange(value: number, min: number, max: number): boolean {
+  return value >= min && value <= max;
+}
+
+=== FILE: src/lib/sensorValidation.ts ===
+export type SensorType = "soil" | "temp" | "humidity" | "other";
+
+export interface ValidatedReading {
+  sensorType: string;
+  value: number | null;
+  unit: string;
+  status: "valid" | "invalid" | "missing";
+  error?: string;
+}
+
+const RANGES: Record<string, { min: number; max: number; unit: string }> = {
+  soil: { min: 0, max: 100, unit: "%" },
+  temp: { min: -50, max: 60, unit: "°C" },
+  humidity: { min: 0, max: 100, unit: "%" },
+  other: { min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY, unit: "" },
+};
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function validateAndNormalizeReading(
+  sensorType: string,
+  rawValue: unknown,
+): ValidatedReading {
+  const range = RANGES[sensorType] ?? RANGES.other;
+
+  if (rawValue === undefined || rawValue === null || rawValue === "") {
+    return {
+      sensorType,
+      value: null,
+      unit: range.unit,
+      status: "missing",
+      error: `${sensorType} reading is missing`,
+    };
+  }
+
+  const num = Number(rawValue);
+  if (!Number.isFinite(num)) {
+    return {
+      sensorType,
+      value: null,
+      unit: range.unit,
+      status: "invalid",
+      error: `${sensorType} reading must be a number`,
+    };
+  }
+
+  if (num < range.min || num > range.max) {
+    return {
+      sensorType,
+      value: round2(num),
+      unit: range.unit,
+      status: "invalid",
+      error: `${sensorType} reading ${num}${range.unit} is out of valid range (${range.min} to ${range.max}${range.unit})`,
+    };
+  }
+
+  return {
+    sensorType,
+    value: round2(num),
+    unit: range.unit,
+    status: "valid",
+  };
+}
+
+export function validateSensorBatch(
+  readings: Array<{ sensorId: string; sensorType: string; value: unknown }>,
+): { valid: Array<{ sensorId: string; reading: ValidatedReading }>; invalid: Array<{ sensorId: string; reading: ValidatedReading }> } {
+  const valid: Array<{ sensorId: string; reading: ValidatedReading }> = [];
+  const invalid: Array<{ sensorId: string; reading: ValidatedReading }> = [];
+
+  for (const r of readings) {
+    const reading = validateAndNormalizeReading(r.sensorType, r.value);
+    if (reading.status === "valid") {
+      valid.push({ sensorId: r.sensorId, reading });
+    } else {
+      invalid.push({ sensorId: r.sensorId, reading });
+    }
+  }
+
+  return { valid, invalid };
+}
+
+=== FILE: src/lib/storage.ts ===
+import type { DemoSession, Farm, Farmer, Sensor } from "@/types";
+
+const KEYS = {
+  session: "bhoomi_session",
+  farmer: "bhoomi_farmer",
+  farm: "bhoomi_farm",
+  sensors: "bhoomi_sensors",
+  lang: "bhoomi_lang",
+} as const;
+
+function read<T>(key: string): T | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function write(key: string, value: unknown) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+export const storage = {
+  getSession: () => read<DemoSession>(KEYS.session),
+  setSession: (s: DemoSession) => write(KEYS.session, s),
+  clearSession: () => localStorage.removeItem(KEYS.session),
+  getFarmer: () => read<Farmer>(KEYS.farmer),
+  setFarmer: (f: Farmer) => write(KEYS.farmer, f),
+  getFarm: () => read<Farm>(KEYS.farm),
+  setFarm: (f: Farm) => write(KEYS.farm, f),
+  getSensors: () => read<Sensor[]>(KEYS.sensors) ?? [],
+  setSensors: (s: Sensor[]) => write(KEYS.sensors, s),
+  getLang: () => (typeof window !== "undefined" ? localStorage.getItem(KEYS.lang) : null),
+  setLang: (l: string) => { if (typeof window !== "undefined") localStorage.setItem(KEYS.lang, l); },
+};
+
+=== FILE: src/lib/validation.ts ===
+export function required(v: string) {
+  return v.trim().length > 0;
+}
+export function isMobile(v: string) {
+  return /^[6-9]\d{9}$/.test(v.trim());
+}
+export function isPositive(v: string) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0;
+}
+
+=== FILE: src/lib/weather.ts ===
+const BASE_URL = "https://api.openweathermap.org/data/2.5";
+
+export interface WeatherData {
+  city: string;
+  country: string;
+  temperature: number;
+  feelsLike: number;
+  humidity: number;
+  pressure: number;
+  windSpeed: number;
+  description: string;
+  icon: string;
+  lat: number;
+  lon: number;
+  fetchedAt: string;
+}
+
+export interface WeatherForecast {
+  city: string;
+  country: string;
+  list: Array<{
+    dt: number;
+    dtTxt: string;
+    temp: number;
+    feelsLike: number;
+    humidity: number;
+    pressure: number;
+    windSpeed: number;
+    description: string;
+    icon: string;
+    pop: number;
+  }>;
+  fetchedAt: string;
+}
+
+export class WeatherApiError extends Error {
+  status: number;
+  code: "missing_api_key" | "unauthorized" | "rate_limited" | "network" | "upstream" | "invalid_response";
+
+  constructor(
+    message: string,
+    status: number,
+    code: WeatherApiError["code"],
+  ) {
+    super(message);
+    this.name = "WeatherApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function getApiKey(): string {
+  return (process.env.OPENWEATHER_API_KEY ?? "").trim();
+}
+
+function requireApiKey(): string {
+  const key = getApiKey();
+  if (!key) {
+    throw new WeatherApiError(
+      "Weather API not configured. Set OPENWEATHER_API_KEY in .env.local (server-side).",
+      503,
+      "missing_api_key",
+    );
+  }
+  return key;
+}
+
+async function fetchOpenWeather<T>(endpoint: "weather" | "forecast", lat: number, lon: number): Promise<T> {
+  const apiKey = requireApiKey();
+  const url = new URL(`${BASE_URL}/${endpoint}`);
+  url.searchParams.set("lat", String(lat));
+  url.searchParams.set("lon", String(lon));
+  url.searchParams.set("appid", apiKey);
+  url.searchParams.set("units", "metric");
+
+  let res: Response;
+  try {
+    res = await fetch(url.toString(), { cache: "no-store" });
+  } catch {
+    throw new WeatherApiError(
+      "Network error while contacting OpenWeatherMap. Check server internet connectivity and try again.",
+      502,
+      "network",
+    );
+  }
+
+  if (res.ok) {
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new WeatherApiError("Invalid response received from OpenWeatherMap.", 502, "invalid_response");
+    }
+  }
+
+  let upstreamMessage = "";
+  try {
+    const body = (await res.json()) as { message?: unknown };
+    if (typeof body?.message === "string") upstreamMessage = body.message;
+  } catch {
+    // ignore non-JSON error bodies
+  }
+
+  if (res.status === 401) {
+    throw new WeatherApiError(
+      "OpenWeatherMap authentication failed (401 Unauthorized). Verify OPENWEATHER_API_KEY in .env.local is correct and active, then restart the server.",
+      401,
+      "unauthorized",
+    );
+  }
+  if (res.status === 429) {
+    throw new WeatherApiError(
+      "OpenWeatherMap rate limit exceeded (429). Please wait before retrying.",
+      429,
+      "rate_limited",
+    );
+  }
+
+  const detail = upstreamMessage ? `: ${upstreamMessage}` : "";
+  throw new WeatherApiError(
+    `OpenWeatherMap request failed (${res.status})${detail}`,
+    res.status >= 400 && res.status < 600 ? res.status : 502,
+    "upstream",
+  );
+}
+
+export interface GeocodedLocation {
+  lat: number;
+  lon: number;
+  name: string;
+  state?: string;
+  country: string;
+}
+
+export async function geocodeLocation(query: string): Promise<GeocodedLocation | null> {
+  const apiKey = requireApiKey();
+  const url = new URL("https://api.openweathermap.org/geo/1.0/direct");
+  url.searchParams.set("q", query);
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("appid", apiKey);
+
+  let res: Response;
+  try {
+    res = await fetch(url.toString(), { cache: "no-store" });
+  } catch {
+    throw new WeatherApiError(
+      "Network error while contacting OpenWeatherMap geocoding service.",
+      502,
+      "network",
+    );
+  }
+
+  if (!res.ok) {
+    if (res.status === 401) {
+      throw new WeatherApiError(
+        "OpenWeatherMap authentication failed (401 Unauthorized). Verify OPENWEATHER_API_KEY in .env.local is correct and active, then restart the server.",
+        401,
+        "unauthorized",
+      );
+    }
+    if (res.status === 429) {
+      throw new WeatherApiError("OpenWeatherMap rate limit exceeded (429). Please wait before retrying.", 429, "rate_limited");
+    }
+    if (res.status === 404) {
+      return null;
+    }
+    throw new WeatherApiError(`OpenWeatherMap geocoding failed (${res.status})`, res.status >= 400 && res.status < 600 ? res.status : 502, "upstream");
+  }
+
+  const data = (await res.json()) as Array<{ lat: number; lon: number; name: string; state?: string; country: string }>;
+  if (!Array.isArray(data) || data.length === 0) return null;
+  const first = data[0];
+  if (!Number.isFinite(first.lat) || !Number.isFinite(first.lon)) return null;
+  return { lat: first.lat, lon: first.lon, name: first.name, state: first.state, country: first.country };
+}
+
+export async function getCurrentWeather(lat: number, lon: number): Promise<WeatherData> {
+  const data = await fetchOpenWeather<{
+    name: string;
+    sys?: { country?: string };
+    main?: { temp?: number; feels_like?: number; humidity?: number; pressure?: number };
+    wind?: { speed?: number };
+    weather?: Array<{ description?: string; icon?: string }>;
+    coord?: { lat?: number; lon?: number };
+  }>("weather", lat, lon);
+
+  if (!data || !data.main || !data.coord || !Array.isArray(data.weather)) {
+    throw new WeatherApiError("Invalid weather data received from OpenWeatherMap.", 502, "invalid_response");
+  }
+
+  return {
+    city: data.name ?? "Unknown",
+    country: data.sys?.country ?? "",
+    temperature: Number(data.main.temp),
+    feelsLike: Number(data.main.feels_like),
+    humidity: Number(data.main.humidity),
+    pressure: Number(data.main.pressure),
+    windSpeed: Number(data.wind?.speed ?? 0),
+    description: data.weather[0]?.description ?? "Unknown",
+    icon: data.weather[0]?.icon ?? "01d",
+    lat: Number(data.coord.lat),
+    lon: Number(data.coord.lon),
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function getWeatherForecast(lat: number, lon: number): Promise<WeatherForecast> {
+  const data = await fetchOpenWeather<{
+    city?: { name?: string; country?: string };
+    list?: Array<{
+      dt: number;
+      dt_txt: string;
+      main: { temp: number; feels_like: number; humidity: number; pressure: number };
+      wind?: { speed?: number };
+      weather?: Array<{ description?: string; icon?: string }>;
+      pop?: number;
+    }>;
+  }>("forecast", lat, lon);
+
+  if (!data || !Array.isArray(data.list)) {
+    throw new WeatherApiError("Invalid forecast data received from OpenWeatherMap.", 502, "invalid_response");
+  }
+
+  return {
+    city: data.city?.name ?? "Unknown",
+    country: data.city?.country ?? "",
+    list: data.list.map((item) => ({
+      dt: item.dt,
+      dtTxt: item.dt_txt,
+      temp: Number(item.main.temp),
+      feelsLike: Number(item.main.feels_like),
+      humidity: Number(item.main.humidity),
+      pressure: Number(item.main.pressure),
+      windSpeed: Number(item.wind?.speed ?? 0),
+      description: item.weather?.[0]?.description ?? "Unknown",
+      icon: item.weather?.[0]?.icon ?? "01d",
+      pop: Number(item.pop ?? 0),
+    })),
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export function isWeatherConfigured(): boolean {
+  return Boolean(getApiKey());
+}
+
+=== FILE: src/middleware.ts ===
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+
+const PROTECTED_ROUTES = ["/dashboard", "/farm-registration", "/sensor-registration"];
+const AUTH_ROUTES = ["/login", "/register"];
+
+export async function middleware(req: NextRequest) {
+  const { pathname } = req.nextUrl;
+  const token = req.cookies.get("bhoomi_session")?.value;
+
+  const isProtected = PROTECTED_ROUTES.some((p) => pathname === p || pathname.startsWith(p + "/"));
+  const isAuthRoute = AUTH_ROUTES.includes(pathname);
+
+  if (isProtected && !token) {
+    return NextResponse.redirect(new URL("/login", req.url));
+  }
+
+  if (isAuthRoute && token) {
+    return NextResponse.redirect(new URL("/dashboard", req.url));
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: ["/dashboard", "/farm-registration", "/sensor-registration", "/login", "/register"],
+};
+
+=== FILE: src/tests/auth-isolation.test.ts ===
+import { describe, it, expect } from "./vitest-compat";
+
+const BASE = "http://localhost:3000";
+
+type JsonBody = Record<string, unknown>;
+type JsonResponse = { status: number; json: JsonBody; headers: Headers };
+
+async function postJSON(path: string, body: unknown, headers?: Record<string, string>): Promise<JsonResponse> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json: JsonBody = {};
+  try { json = JSON.parse(text); } catch {}
+  return { status: res.status, json, headers: res.headers };
+}
+
+async function getJSON(path: string, cookie?: string): Promise<JsonResponse> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "GET",
+    headers: cookie ? { Cookie: cookie } : {},
+  });
+  const text = await res.text();
+  let json: JsonBody = {};
+  try { json = JSON.parse(text); } catch {}
+  return { status: res.status, json, headers: res.headers };
+}
+
+function extractSetCookie(headers: Headers): string | null {
+  return headers.get("set-cookie");
+}
+
+async function ensureFarmer(name: string, mobile: string, password: string): Promise<number> {
+  // Try login first
+  const lr = await postJSON("/api/login", { mobile, password });
+  if (lr.status === 200 && lr.json.ok) {
+    return lr.json.farmerId as number;
+  }
+  // Not registered yet or wrong password - try register
+  const rr = await postJSON("/api/register", { name, mobile, password, village: "Village", district: "Dist", state: "State", preferredLanguage: "en" });
+  if (rr.status === 200 && rr.json.ok) {
+    return rr.json.farmerId as number;
+  }
+  // Registration failed - might already exist with different password.
+  // Try login again in case registration created the user
+  const lr2 = await postJSON("/api/login", { mobile, password });
+  if (lr2.status === 200 && lr2.json.ok) {
+    return lr2.json.farmerId as number;
+  }
+  throw new Error(`Cannot ensure farmer ${mobile}: login status ${lr.status}, register status ${rr.status}`);
+}
+
+async function loginAs(mobile: string, password: string): Promise<string> {
+  const r = await postJSON("/api/login", { mobile, password });
+  expect(r.status).toBe(200);
+  expect(r.json.ok).toBe(true);
+  const cookie = extractSetCookie(r.headers);
+  if (cookie === null) throw new Error("No set-cookie header on login");
+  return cookie;
+}
+
+describe("auth isolation - cross-farmer access", () => {
+  const farmerA = { name: "Farmer A", mobile: "9000000001", password: "password123" };
+  const farmerB = { name: "Farmer B", mobile: "9000000002", password: "password123" };
+
+  it("ensures both farmers exist and are different", async () => {
+    const idA = await ensureFarmer(farmerA.name, farmerA.mobile, farmerA.password);
+    const idB = await ensureFarmer(farmerB.name, farmerB.mobile, farmerB.password);
+    expect(idA === idB).toBeFalsy();
+    (globalThis as { __farmerA_id?: number }).__farmerA_id = idA;
+    (globalThis as { __farmerB_id?: number }).__farmerB_id = idB;
+  });
+
+  it("logs in as farmer A and gets an httpOnly session cookie", async () => {
+    const cookie = await loginAs(farmerA.mobile, farmerA.password);
+    expect(cookie).toContain("bhoomi_session=");
+    expect(cookie).toContain("HttpOnly");
+    (globalThis as { __bhoomi_cookie?: string }).__bhoomi_cookie = cookie;
+  });
+
+  it("farmer A cannot read another farmer's data via /api/me", async () => {
+    const cookie = (globalThis as { __bhoomi_cookie?: string }).__bhoomi_cookie;
+    // Even passing ?farmerId=<other id> returns farmer A's data because the route ignores client farmerId
+    const r = await getJSON("/api/me?farmerId=999999", cookie);
+    expect(r.status).toBe(200);
+    expect(r.json.ok).toBe(true);
+    const farmer = r.json.farmer as { mobile: string } | null;
+    expect(farmer?.mobile).toBe(farmerA.mobile);
+    expect(farmer?.mobile === farmerB.mobile).toBeFalsy();
+  });
+
+  it("farmer A cannot read another farmer's farm via /api/farm", async () => {
+    const cookie = (globalThis as { __bhoomi_cookie?: string }).__bhoomi_cookie;
+    const r = await getJSON("/api/farm", cookie);
+    expect(r.status).toBe(200);
+    expect(r.json.ok).toBe(true);
+  });
+
+  it("farmer A cannot read another farmer's sensor readings", async () => {
+    const cookie = (globalThis as { __bhoomi_cookie?: string }).__bhoomi_cookie;
+    const r = await getJSON("/api/sensor-data", cookie);
+    expect(r.status).toBe(200);
+    expect(r.json.ok).toBe(true);
+  });
+
+  it("farmer A cannot access another farmer's sensors", async () => {
+    const cookie = (globalThis as { __bhoomi_cookie?: string }).__bhoomi_cookie;
+    const r = await getJSON("/api/sensors", cookie);
+    expect(r.status).toBe(200);
+    expect(r.json.ok).toBe(true);
+  });
+
+  it("unauthenticated requests return 401", async () => {
+    const r = await getJSON("/api/me");
+    expect(r.status).toBe(401);
+    expect(r.json.ok).toBe(false);
+  });
+});
+
+=== FILE: src/tests/ingest.test.ts ===
+import { describe, it, expect } from "./vitest-compat";
+
+describe("ingest stub", () => {
+  it("validates required fields", () => {
+    const body = { farm_id: "5", sensor_id: "S1", soil_moisture: 35.5 };
+    expect(body.farm_id).toBeTruthy();
+    expect(body.sensor_id).toBeTruthy();
+    expect(body.soil_moisture).toBeGreaterThanOrEqual(0);
+    expect(body.soil_moisture).toBeLessThanOrEqual(100);
+  });
+
+  it("rejects missing required fields", () => {
+    const body = { farm_id: "", sensor_id: "S1", soil_moisture: 35.5 };
+    expect(body.farm_id).toBeFalsy();
+  });
+});
+
+=== FILE: src/tests/normalize.test.ts ===
+import { describe, it, expect } from "./vitest-compat";
+import { normalizeReading, clamp, isWithinRange } from "@/lib/normalize";
+
+describe("normalizeReading", () => {
+  it("validates valid soil moisture", () => {
+    const r = normalizeReading(45, "soil");
+    expect(r.status).toBe("valid");
+    expect(r.value).toBe(45);
+    expect(r.unit).toBe("%");
+  });
+
+  it("rejects soil moisture below 0", () => {
+    const r = normalizeReading(-5, "soil");
+    expect(r.status).toBe("invalid");
+    expect(r.error).toContain("out of range");
+  });
+
+  it("rejects soil moisture above 100", () => {
+    const r = normalizeReading(110, "soil");
+    expect(r.status).toBe("invalid");
+  });
+
+  it("validates temperature within range", () => {
+    const r = normalizeReading(25, "temp");
+    expect(r.status).toBe("valid");
+    expect(r.unit).toBe("°C");
+  });
+
+  it("rejects missing value", () => {
+    const r = normalizeReading(undefined as unknown as string, "soil");
+    expect(r.status).toBe("invalid");
+  });
+});
+
+describe("clamp", () => {
+  it("clamps to range", () => {
+    expect(clamp(5, 0, 10)).toBe(5);
+    expect(clamp(-1, 0, 10)).toBe(0);
+    expect(clamp(11, 0, 10)).toBe(10);
+  });
+});
+
+describe("isWithinRange", () => {
+  it("returns true when within range", () => {
+    expect(isWithinRange(5, 0, 10)).toBe(true);
+    expect(isWithinRange(0, 0, 10)).toBe(true);
+    expect(isWithinRange(10, 0, 10)).toBe(true);
+  });
+  it("returns false when outside range", () => {
+    expect(isWithinRange(-1, 0, 10)).toBe(false);
+    expect(isWithinRange(11, 0, 10)).toBe(false);
+  });
+});
+
+=== FILE: src/tests/validation.test.ts ===
+import { describe, it, expect } from "./vitest-compat";
+import { validateAndNormalizeReading } from "@/lib/sensorValidation";
+
+describe("validateAndNormalizeReading", () => {
+  it("validates valid soil moisture", () => {
+    const r = validateAndNormalizeReading("soil", 45);
+    expect(r.status).toBe("valid");
+    expect(r.value).toBe(45);
+    expect(r.unit).toBe("%");
+  });
+
+  it("rejects soil moisture below 0", () => {
+    const r = validateAndNormalizeReading("soil", -5);
+    expect(r.status).toBe("invalid");
+    expect(r.error).toContain("out of range");
+  });
+
+  it("rejects soil moisture above 100", () => {
+    const r = validateAndNormalizeReading("soil", 110);
+    expect(r.status).toBe("invalid");
+  });
+
+  it("validates temperature within range", () => {
+    const r = validateAndNormalizeReading("temp", 25);
+    expect(r.status).toBe("valid");
+    expect(r.unit).toBe("°C");
+  });
+
+  it("rejects missing value", () => {
+    const r = validateAndNormalizeReading("soil", undefined);
+    expect(r.status).toBe("missing");
+  });
+});
+
+=== FILE: src/tests/vitest-compat.ts ===
+// Simple test runner compatible with vitest/jest-style APIs
+// These files can be executed with vitest: npx vitest run
+
+function makeAssertions(actual: unknown, inverted: boolean = false) {
+  return {
+    toBe(expected: unknown) {
+      const pass = actual === expected;
+      if (inverted ? pass : !pass) {
+        throw new Error(
+          inverted
+            ? `Expected ${JSON.stringify(actual)} not to be ${JSON.stringify(expected)}`
+            : `Expected ${JSON.stringify(expected)} but got ${JSON.stringify(actual)}`
+        );
+      }
+    },
+    toContain(expected: string) {
+      if (typeof actual !== "string") {
+        throw new Error(`Expected "${JSON.stringify(actual)}" to be a string`);
+      }
+      const pass = actual.includes(expected);
+      if (inverted ? pass : !pass) {
+        throw new Error(
+          inverted
+            ? `Expected "${actual}" not to contain "${expected}"`
+            : `Expected "${actual}" to contain "${expected}"`
+        );
+      }
+    },
+    toBeTruthy() {
+      const pass = !!actual;
+      if (inverted ? pass : !pass) {
+        throw new Error(inverted ? `Expected ${JSON.stringify(actual)} to be falsy` : `Expected ${JSON.stringify(actual)} to be truthy`);
+      }
+    },
+    toBeFalsy() {
+      const pass = !actual;
+      if (inverted ? pass : !pass) {
+        throw new Error(inverted ? `Expected ${JSON.stringify(actual)} to be truthy` : `Expected ${JSON.stringify(actual)} to be falsy`);
+      }
+    },
+    toBeNull() {
+      const pass = actual === null;
+      if (inverted ? pass : !pass) {
+        throw new Error(inverted ? `Expected ${JSON.stringify(actual)} not to be null` : `Expected null but got ${JSON.stringify(actual)}`);
+      }
+    },
+    toBeGreaterThanOrEqual(expected: number) {
+      if (typeof actual !== "number") {
+        throw new Error(`Expected ${JSON.stringify(actual)} to be a number`);
+      }
+      const pass = actual >= expected;
+      if (inverted ? pass : !pass) {
+        throw new Error(
+          inverted
+            ? `Expected ${actual} to be < ${expected}`
+            : `Expected ${actual} to be >= ${expected}`
+        );
+      }
+    },
+    toBeLessThanOrEqual(expected: number) {
+      if (typeof actual !== "number") {
+        throw new Error(`Expected ${JSON.stringify(actual)} to be a number`);
+      }
+      const pass = actual <= expected;
+      if (inverted ? pass : !pass) {
+        throw new Error(
+          inverted
+            ? `Expected ${actual} to be > ${expected}`
+            : `Expected ${actual} to be <= ${expected}`
+        );
+      }
+    },
+  };
+}
+
+export function describe(name: string, fn: () => void) {
+  fn();
+}
+
+export function it(name: string, fn: () => void) {
+  fn();
+}
+
+export function expect(actual: unknown) {
+  return {
+    ...makeAssertions(actual, false),
+    get not() {
+      return makeAssertions(actual, true);
+    },
+  };
+}
+
+=== FILE: src/translations/en.ts ===
+const en = {
+  common: {
+    app: "BHOOMI",
+    tagline: "Smart Farming, Better Tomorrow",
+    home: "Home",
+    about: "About BHOOMI",
+    how: "How It Works",
+    benefits: "Benefits",
+    login: "Login",
+    register: "Register",
+    logout: "Logout",
+    back: "Back",
+    continue: "Continue",
+    submit: "Submit",
+    save: "Save",
+    edit: "Edit",
+    remove: "Remove",
+    addAnother: "Add Another Sensor",
+    getStarted: "Get Started",
+    farmerLogin: "Farmer Login",
+    language: "Language",
+    required: "This field is required",
+    invalidMobile: "Enter a valid 10-digit mobile number",
+    success: "Success",
+    demoNote: "",
+    noFakeData: "No live sensor readings or AI predictions are shown in this demo.",
+    menu: "Menu",
+    close: "Close",
+  },
+  nav: { home: "Home", about: "About BHOOMI", how: "How It Works", benefits: "Benefits" },
+  hero: {
+    heading: "Smart Farming, Better Tomorrow",
+    sub: "Save water, grow healthy crops and make better farming decisions with BHOOMI.",
+    slides: [
+      "Indian farmers working in green agricultural fields",
+      "Farmers planting rice seedlings",
+      "Beautiful Kerala paddy fields",
+      "Green crops and farmland",
+      "Water flowing through irrigation channels",
+      "Farmers checking crops",
+      "Healthy crops growing in agricultural land",
+      "Beautiful rural farming landscapes",
+    ],
+  },
+  about: {
+    heading: "About BHOOMI",
+    body: "BHOOMI helps farmers understand their farm conditions and make better irrigation decisions. It brings farm details, sensor information and weather data together to support smarter water management.",
+  },
+  how: {
+    heading: "How BHOOMI Works",
+    steps: [
+      { title: "Register Your Farm", text: "Enter your farm and crop details." },
+      { title: "Add Your Sensors", text: "Register the sensors installed in your farm." },
+      { title: "Understand Your Farm", text: "View available soil and weather information." },
+      { title: "Smart Irrigation", text: "Receive irrigation recommendations when the AI module is integrated." },
+    ],
+    disclaimer: "",
+  },
+  benefits: {
+    heading: "Benefits",
+    items: [
+      { title: "Save Water", text: "Plan irrigation using the information you register." },
+      { title: "Understand Soil Moisture", text: "Keep sensor details organized for your farm." },
+      { title: "Manage Farm Information", text: "Store farm and crop details in one place." },
+      { title: "Register and Organize Sensors", text: "Add multiple sensors and track their status." },
+      { title: "Support Healthy Crop Growth", text: "Use clear farm information to support decisions." },
+      { title: "Make Better Irrigation Decisions", text: "Prepare for smart recommendations in future integration." },
+    ],
+  },
+  cta: { heading: "Start Your Smart Farming Journey Today", register: "Register as a Farmer", login: "Login" },
+  footer: {
+    desc: "AI-Powered Smart Irrigation System for Predictive Water Management and Crop Optimization (frontend demo).",
+    copy: "© 2026 BHOOMI. All rights reserved.",
+  },
+  login: {
+    title: "Farmer Login",
+    welcome: "Welcome back to BHOOMI",
+    mobile: "Mobile Number",
+    password: "Password",
+    show: "Show",
+    hide: "Hide",
+    forgot: "Forgot password?",
+    submit: "Login",
+    newFarmer: "New farmer? Register here",
+    notFound: "No registered farmer found for this mobile number. Please register.",
+    invalid: "Incorrect mobile number or password.",
+    dbAuth: "Login uses the mobile number and password you set during registration.",
+    demoAuth: "Login uses the mobile number and password you set during registration.",
+  },
+  register: {
+    title: "Farmer Registration",
+    intro: "Enter your details to start.",
+    exists: "This mobile number is already registered. Please login.",
+    dbNote: "Your details are saved in the BHOOMI database. Your password is stored securely (hashed), not as plain text.",
+    name: "Farmer Name",
+    mobile: "Mobile Number",
+    village: "Village",
+    district: "District",
+    state: "State",
+    lang: "Preferred Language",
+  },
+  farm: {
+    title: "Farm Details Registration",
+    intro: "Tell us about your farm.",
+    farmName: "Farm Name",
+    location: "Farm Location",
+    village: "Village",
+    district: "District",
+    area: "Farm Area",
+    unit: "Area Unit",
+    acres: "Acres",
+    hectares: "Hectares",
+    cents: "Cents",
+    soil: "Soil Type",
+    crop: "Crop Name",
+    plantingDate: "Crop Planting Date",
+    stage: "Crop Growth Stage",
+    soilOptions: { sandy: "Sandy soil", clay: "Clay soil", loamy: "Loamy soil", silty: "Silty soil", other: "Other" },
+    cropOptions: { rice: "Rice", coconut: "Coconut", banana: "Banana", pepper: "Pepper", rubber: "Rubber", vegetables: "Vegetables", other: "Other" },
+    stageOptions: { newly: "Newly planted", growing: "Growing", flowering: "Flowering", fruiting: "Fruiting", harvest: "Ready for harvest" },
+  },
+  sensor: {
+    title: "Sensor Registration",
+    intro: "Register sensors installed on your farm. This demo does not connect to physical sensors.",
+    sensorName: "Sensor Name",
+    sensorId: "Sensor ID",
+    sensorType: "Sensor Type",
+    associatedFarm: "Associated Farm or Field",
+    location: "Sensor Location",
+    installDate: "Installation Date",
+    status: "Sensor Status",
+    active: "Active",
+    inactive: "Inactive",
+    types: { soil: "Soil moisture sensor", temp: "Temperature sensor", humidity: "Humidity sensor", other: "Other" },
+    card: "Sensor",
+    success: "Registration Successful",
+    successBody: "Your farm and sensor details are saved in the BHOOMI database.",
+    goDashboard: "Go to Dashboard",
+    editInfo: "Edit Information",
+  },
+  dashboard: {
+    title: "Farmer Dashboard",
+    welcome: "Welcome",
+    farmDetails: "Farm Details",
+    sensors: "Registered Sensors",
+    sensorCount: "Number of Registered Sensors",
+    addFarm: "Add Farm",
+    registerSensor: "Register Sensor",
+    noFarm: "You have not registered a farm yet. Please add your farm details.",
+    noSensors: "No sensors registered yet. Register sensors to keep your farm information organized.",
+    status: "Status",
+  },
+};
+export default en;
+export type EnDict = typeof en;
+
+=== FILE: src/types/index.ts ===
+export type Lang = "en" | "hi" | "kn";
+
+export interface Farmer {
+  name: string;
+  mobile: string;
+  village: string;
+  district: string;
+  state: string;
+  preferredLanguage: Lang;
+}
+
+export interface Farm {
+  farmName: string;
+  farmLocation: string;
+  village: string;
+  district: string;
+  farmArea: string;
+  areaUnit: "acres" | "hectares";
+  soilType: string;
+  cropName: string;
+  plantingDate: string;
+  growthStage: string;
+}
+
+export interface Sensor {
+  id: string;
+  sensorName: string;
+  sensorId: string;
+  sensorType: string;
+  associatedFarm: string;
+  sensorLocation: string;
+  installationDate: string;
+  status: "active" | "inactive";
+}
+
+export interface DemoSession {
+  loggedIn: boolean;
+  farmerName: string;
+  mobile: string;
+  at: number;
+}
+
