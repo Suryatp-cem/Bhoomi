@@ -2,20 +2,20 @@
 
 BHOOMI is a web application for farmers to register their farm and sensors, record sensor readings, store historical data, and view weather and farm insights in one place. It is built with **Next.js (App Router)**, **React**, **TypeScript**, and **PostgreSQL**.
 
-This README explains **every module/page**, **why each field was added and what it does**, **how data flows**, and includes a **worked example** so you can understand the app by reading it.
+This README explains the **modules/pages**, **key fields and actions**, **how data flows**, and includes a **worked example**.
 
 ---
 
-## 1. What BHOOMI does (in simple terms)
+## 1. What BHOOMI does
 
-1. A farmer **creates an account** (register) and **logs in**.
-2. The farmer **registers farm details** (location, crop, soil, area, etc.).
-3. The farmer **registers sensors** installed on the farm and can submit readings.
-4. Sensor readings are **validated, normalized, and stored as history** in PostgreSQL (not overwritten).
-5. The app fetches **weather for the farm location** (OpenWeatherMap) and can show forecast data.
-6. The **Dashboard and monitoring pages** show summaries, latest readings, charts, and status based on actual stored/API data.
+1. A farmer **creates an account** and **logs in** (session-based auth).
+2. The farmer **registers/updates farm and crop details** (one farm profile per account; crop updates are recorded in crop history).
+3. The farmer **registers sensors** and can submit readings.
+4. Sensor readings are **validated, normalized, and appended as history** in PostgreSQL (not overwritten).
+5. The app fetches **weather for the farm location** from OpenWeatherMap when configured.
+6. **Dashboard and monitoring pages** show summaries, latest readings, charts, and status based on stored/API data. Some pages show clearly labeled example/demo data when no real data exists.
 
-**Languages:** English, Hindi (हिन्दी), Kannada (ಕನ್ನಡ). You can switch language from the top area/language settings.
+**Languages:** English, Hindi (हिन्दी), Kannada (ಕನ್ನಡ). App navigation/titles and key labels support the selected language; content translation is not yet complete across every module page.
 
 ---
 
@@ -57,25 +57,25 @@ DATABASE_URL=postgresql://<user>:<password>@localhost:5432/bhoomi
 AUTH_SECRET=<long-random-secret-at-least-32-chars>
 OPENWEATHER_API_KEY=<your_openweathermap_api_key>
 ```
-- `DATABASE_URL` (**required**): PostgreSQL connection used by auth, farms, sensors, readings, weather.
+- `DATABASE_URL` (**required**): PostgreSQL connection for auth, farms, sensors, readings, weather, and history.
 - `AUTH_SECRET` (**required**, ≥32 chars): signs session cookies. Generate e.g. `openssl rand -base64 32`.
-- `OPENWEATHER_API_KEY`: needed for live current/forecast weather. Keep server-side; do not commit `.env.local`.
+- `OPENWEATHER_API_KEY`: needed for live current/forecast weather (server-side only). Placeholder/empty values are treated as not configured.
 
 ### Database
 ```bash
 createdb bhoomi        # example
-npm run migrate        # apply migrations (recommended for full features)
+npm run migrate        # apply migrations (recommended)
 ```
-Base tables may be created on first access, but migrations add extended columns/tables used by history quality, weather cache, and ML features.
+Migrations add extended reading/weather/ML tables and `crop_history` used by farm/crop records.
 
 ### Run
 ```bash
 npm run dev
 # open http://localhost:3000
 ```
-Other scripts: `npm run build`, `npm start`, `npm run lint`, `npm test`, `npm run migrate`, `npm run simulate`.
+Other scripts: `npm run build`, `npm start`, `npm run lint`, `npm test`, `npm run migrate`, `npm run simulate`, `npm run generate:sample`, `npm run import:dataset`, `npm run test:integration`.
 
-> **Note:** DB-backed pages/APIs need PostgreSQL reachable and env vars set. Weather needs a valid active API key and a farm location/coordinates.
+> **Note:** DB-backed pages/APIs require PostgreSQL and env vars. Live weather requires a valid active `OPENWEATHER_API_KEY`, a geocodable farm location/coordinates, and a server restart after env changes.
 
 ---
 
@@ -164,18 +164,18 @@ Stores farm and crop details used across monitoring, weather, and insights.
 
 | Field | Why added / what it does |
 |---|---|
-| Farm Name | A friendly name to identify the farm. |
+| Farm Name | Identifies the farm. |
 | Farm Location | Specific location/landmark; used (with village/district/state) to resolve weather coordinates. |
-| Village | Location granularity for records and geocoding context. |
-| District | Regional location for records/weather lookup. |
-| Farm Area | Size of cultivated area; needed for planning/records. |
-| Area Unit | Unit for area (e.g. acres/hectares/cents) so the number is meaningful. |
-| Soil Type | Affects crop behavior and advisory context (e.g. loamy, clay, sandy). |
-| Crop Name | Which crop is grown; used in crop info and rule-based insights. |
-| Planting Date | When crop was planted; helps interpret growth stage/timing. |
-| Crop Growth Stage | Current stage (e.g. newly planted/growing/flowering/fruiting/harvest); used for context/advice ranges. |
+| Village / District | Location details for records and geocoding context. |
+| Farm Area / Area Unit | Cultivated area and unit (acres/hectares/cents). |
+| Soil Type | Crop/advisory context (e.g. loamy, clay, sandy). |
+| Crop Name | Current crop; used in crop info and rule-based insights. |
+| Planting Date | Helps interpret crop timing/growth stage. |
+| Crop Growth Stage | Current stage (e.g. newly planted/growing/flowering/fruiting/harvest). |
 
-**Actions:** Save → stores/updates farm for the logged-in farmer (API). Data feeds Dashboard, Crop Information, Weather, Field Monitoring.
+**Actions:** Save → stores/updates the farm profile for the logged-in farmer (`POST /api/farm`) and records crop entries to history when applicable.
+- `/farm-registration?new=1`: clean/blank add flow.
+- `/farm-registration`: preloads current farm for update. Access from My Farms actions/links.
 
 ### 6.5 My Farms (`/farms`)
 - **Purpose:** View registered farm/crop records for the account.
@@ -183,9 +183,9 @@ Stores farm and crop details used across monitoring, weather, and insights.
 - **Why:** Quick access to past/current records and per-row update without a separate current-farm details block. Note: the app maintains one farm profile per account; registrations/updates are tracked as records.
 
 ### 6.6 Crop Information (`/crop-information`)
-- **Purpose:** Focused view of crop-related details.
-- **Shows:** Crop name, planting date, growth stage, soil type, farm, location (labels translated where applicable).
-- **Why:** Farmers can quickly check crop/soil/stage without scanning all farm fields. Empty values shown as “Not set” with prompt to update farm details.
+- **Purpose:** View and manage crop details and planting history.
+- **Shows:** Current crop details, **crop history (all crops planted)** for the account, and a separate form to add/update crop details (farm name, crop, planting date, growth stage, soil type, location).
+- **Why:** Keeps a record of crops planted over time (`GET /api/crop-history`, recorded via farm/crop updates) without a separate calendar/alerts module. Empty states guide the user to add details.
 
 ### 6.7 Sensor Registration (`/sensor-registration`)
 Registers sensor devices for the farm. Existing sensors are preloaded so you can add or edit sensors and save the full set without losing previously registered sensors.
@@ -204,61 +204,32 @@ Registers sensor devices for the farm. Existing sensors are preloaded so you can
 **Actions:** Add another sensor, remove, submit. Provided readings are validated before save; saved sensors are summarized on success. Dashboard counts reflect the saved sensor set when you return to the dashboard.
 
 ### 6.8 Sensor Management (`/sensor-management`)
-- **Purpose:** Professional overview of registered sensors.
-- **Table columns:** Sensor ID, sensor name, type, associated farm, location, registration/install date, status, last received reading.
-- **Why:** Track devices, status, and whether data is arriving. Provides actions/links to register/update sensors and input data per available functionality.
+- **Purpose:** Overview of registered sensors for the farm.
+- **Shows:** Sensor ID, name, type, associated farm, location, registration/install date, status, and last received reading.
+- **Why:** Track devices and whether data is arriving. When no sensors are registered, clearly labeled **example sensors** are shown to illustrate the layout, with links to register sensors or input data.
 
 ### 6.9 Sensor Data Input (`/sensor-data-input`)
-Manual entry of readings (kept as a functional page; accessible from Sensor Management). Uses ingestion API with validation/normalization and stores historical records.
+Manual entry of readings (accessible from Sensor Management). Uses ingestion APIs with validation/normalization and stores historical records.
 
-| Field | Why added / what it does |
+| Field | What it does |
 |---|---|
-| Sensor ID | Select/identify which sensor the reading belongs to. |
-| Soil moisture (%) | Soil water content; key for irrigation decisions (validated range). |
-| Soil temperature (°C) | Soil condition affecting roots/growth. |
-| Air temperature (°C) | Ambient condition context. |
-| Humidity (%) | Air moisture; affects evapotranspiration/weather context. |
-| Rainfall (mm) | Precipitation amount affecting irrigation need. |
-| Water level (%) | Water availability indicator (if applicable). |
+| Sensor ID | Identifies which sensor the reading belongs to. |
+| Soil moisture (%) | Soil water content (validated range). |
+| Air/soil temperature, humidity, rainfall, water level | Environmental/field metrics as supported by the API. |
 
-**Actions:** Submit → API validates/normalizes and stores reading(s) with quality/status/warnings as applicable.
+**Actions:** Submit → validates/normalizes and stores reading(s). The form is prefilled with **sample values** for testing and submits real readings to `/api/sensors/readings`.
 
-### 6.10 Sensor History (`/sensor-history`) – high priority
-Shows **actual historical readings from PostgreSQL** for your farm (no fabricated data). Filters and graphs update the view.
+### 6.10 Sensor History (`/sensor-history`)
+Shows historical readings for your farm from PostgreSQL.
 
-**Controls/filters**
-| Control | Why / what it does |
-|---|---|
-| From / To (date range) | Limits records and charts to a period you care about. |
-| Farm | Shows which farm’s data is displayed (session farm context). |
-| Sensor | Focus on one sensor or view all. |
-| Data quality | Filter by valid/ok, warning, or invalid readings. |
-| Status | Filter by reading validity status (where supported). |
-| Search | Quickly find rows by sensor/source/quality/status/time text. |
-| Pagination / Latest-first | Navigate large histories; newest readings shown first. |
-| Export CSV | Download filtered history for records/analysis (if supported by API). |
-
-**Historical Sensor Readings table (example layout)**
-| Column | Meaning |
-|---|---|
-| Timestamp | Date and time the reading was recorded. |
-| Sensor | Sensor ID that reported the value. |
-| Moisture | Soil moisture (%) at that time. |
-| Humidity | Relative humidity (%) at that time. |
-
-**Detailed readings table** (when supported by stored data): includes soil/air temperature, rainfall, water level, data source, data quality/status, farm, etc.
-
-**Graphs (actual data, responsive to filters/range)**
-- **Soil moisture trend:** line chart of moisture over time (see changes clearly).
-- **Temperature & humidity/rainfall trends:** selectable metric line charts.
-- **Multiple sensor comparison:** compare the same metric across sensors over the selected period.
-
-**Why:** Helps farmers/reviewers understand patterns over time, not just the latest value. If no data exists, a clear empty state explains readings will appear after sensors submit data.
+- **Table:** timestamped sensor readings (e.g. moisture, temperature, humidity as available) without quality/status/search filter columns.
+- **Charts:** “Sensor metric trends” and related trend views based on available stored readings.
+- **When empty:** clearly labeled **example readings/charts** are shown to illustrate the layout; real data appears after readings are submitted. No fabricated production data is presented as real.
 
 ### 6.11 Field Monitoring (`/field-monitoring`)
 - **Purpose:** Current conditions snapshot.
-- **Shows:** Latest soil moisture, soil/air temperature, humidity, rainfall, water level (as available), sensor status/count, last reading time, and recent trend chart from stored readings.
-- **Why:** Quick “what is happening now” view; distinguishes latest readings from historical trends (history page gives deeper analysis).
+- **Shows:** Latest conditions, sensor/reading counts, and soil moisture trend based on stored readings (no registered-sensors table/filter column).
+- **When empty:** clearly labeled **example data/trend** is shown to illustrate the layout. Real values appear after sensors submit readings.
 
 ### 6.12 Weather Information (`/weather`)
 - **Purpose:** Weather for the registered farm location (server-side OpenWeatherMap integration).
@@ -273,23 +244,20 @@ Shows **actual historical readings from PostgreSQL** for your farm (no fabricate
 ### 6.14 Irrigation modules
 | Module | What it shows / why |
 |---|---|
-| Irrigation Prediction (`/irrigation-prediction`) | Displays real ML predictions only if a model/API is integrated; otherwise clearly states not available (no fabricated output). |
-| Irrigation Schedule (`/irrigation-schedule`) | Shows actual schedules if available; otherwise unavailable (no fabricated schedules). |
-| Water Requirement Analysis (`/water-requirement`) | Explains context using available farm/crop/moisture/weather/rule-based insights; no invented quantitative calculations if backend does not compute them. |
-| Irrigation Recommendations (`/irrigation-recommendations`) | Farmer-friendly **rule-based** guidance from available insights (not AI), when data exists. |
+| Irrigation & Schedule (`/irrigation-prediction`) | Merged module: rule-based watering need/chance (from available summary/advisory data) and a detailed schedule planner (frequency/times/days/duration/quantity/notes/status). Schedules are saved client-side (`localStorage`) because no backend schedule API exists. `/irrigation-schedule` redirects here. |
+| Water Requirement Analysis (`/water-requirement`) | Context from available farm/crop, latest moisture, ideal range/advisory, and rain/weather info (rule-based). No fabricated calculations. |
+| Irrigation Recommendations (`/irrigation-recommendations`) | Farmer-friendly **rule-based** guidance from available insights (not AI). |
 
-### 6.15 Data & AI modules
-| Module | What it shows / why |
-|---|---|
-| Dataset Management (`/dataset-management`) | Dataset/import/readiness info and preview/download when ML dataset APIs/data exist; otherwise shows unavailable/migration/import state. |
-| ML Model Information (`/ml-model`) | Model/readiness/training status if available; otherwise not integrated/unavailable. |
-| Prediction History (`/prediction-history`) | Historical predictions if stored; otherwise unavailable. |
+### 6.15 Dataset / ML pages (not in sidebar)
+Dataset/ML-related pages may exist via direct routes but are not shown in the sidebar:
+- **Dataset Management (`/dataset-management`)** – dataset status/preview from available APIs only.
+- **ML Model (`/ml-model`)** and **Prediction History (`/prediction-history`)** – redirect to Dataset Management. No fabricated ML predictions are shown.
 
 ### 6.16 Account modules
 | Module | What it shows / why |
 |---|---|
-| Farmer Profile (`/profile`) | Confirms logged-in farmer and farm summary details. |
-| Language Settings (`/language-settings`) | Select app language (English/Hindi/Kannada), saved for consistent multilingual use. |
+| Farmer Profile (`/profile`) | Farmer registration details only (name, mobile, village, district, state, address, preferred language). |
+| Language Settings (`/language-settings`) | Select app language (English/Hindi/Kannada), saved for consistent use across supported UI. |
 
 ---
 
@@ -297,34 +265,12 @@ Shows **actual historical readings from PostgreSQL** for your farm (no fabricate
 
 **Example scenario:** Farmer “Ravi” wants to track moisture for his paddy field.
 
-1. **Register (`/register`)**
-   - Name: `Ravi Kumar`, Mobile: `9876543210`, Password: `********` (≥8 chars), Village: `Kollengode`, District: `Palakkad`, State: `Kerala`, Language: `English`.
-   - *Result:* account created, Ravi proceeds/logs in.
-
-2. **Login (`/login`)**
-   - Mobile `9876543210` + password → session created → redirected to Dashboard.
-
-3. **Farm Registration (`/farm-registration`)**
-   - Farm Name: `Ravi Paddy Field`, Location: `Near canal road`, Village: `Kollengode`, District: `Palakkad`, Area: `2`, Unit: `acres`, Soil: `Clay`, Crop: `Rice`, Planting Date: `2026-06-01`, Stage: `Growing`.
-   - *Result:* farm saved; used for weather and crop/monitoring context.
-
-4. **Sensor Registration (`/sensor-registration`)**
-   - Sensor Name: `Field Moisture 1`, Sensor ID: `S01`, Type: `Soil moisture`, Associated Farm: `Ravi Paddy Field`, Location: `North plot`, Install Date: `2026-06-05`, Status: `Active`, Current Reading: `45`.
-   - *Result:* reading validated/stored and sensor registered (API behavior applies).
-
-5. **Submit more readings (`/sensor-data-input` or APIs)**
-   - `S01` at 10:00 → moisture 42%, humidity 70%
-   - `S01` at 11:00 → moisture 38%, humidity 68%
-   - *Result:* each valid reading appended to `sensor_readings` with timestamps.
-
-6. **View Sensor History (`/sensor-history`)**
-   - Table shows (example): `09:00 AM | S01 | 45% | 72%`, `10:00 AM | S01 | 42% | 70%`, `11:00 AM | S01 | 38% | 68%` (illustrative format).
-   - Soil moisture trend graph plots these actual points over time so Ravi can see moisture dropping.
-   - Filters/date range/sensor selection update table and charts.
-
-7. **Dashboard/Weather/Monitoring**
-   - Dashboard shows farm, sensor counts, latest metrics, and weather for farm location (if API key/location valid).
-   - Field Monitoring shows latest conditions; Weather page shows current/forecast when available.
+1. **Register (`/register`)** – create account (name, mobile, password, village/district/state, preferred language) and proceed.
+2. **Farm Registration (`/farm-registration`)** – save farm/crop details (e.g. `Ravi Paddy Field`, Palakkad, 2 acres, clay, rice, planting date, stage). This sets the farm profile and records crop history.
+3. **Sensor Registration (`/sensor-registration`)** – add sensor `S01` (soil moisture, North plot, active). Optionally provide a current reading to validate/store now.
+4. **Submit readings** via Sensor Data Input or APIs – readings are validated/normalized and appended to `sensor_readings` with timestamps.
+5. **View data** – Dashboard shows farm/sensor counts and latest metrics (refetches on return), Field Monitoring and Sensor History show trends/tables from stored data (or labeled examples when empty), Weather shows current/forecast when a valid API key and geocodable location are configured.
+6. **My Farms (`/farms`)** – review registered farm/crop records and use per-row **Update** to edit farm details. Irrigation & Schedule provides rule-based guidance and a local schedule planner.
 
 ---
 
@@ -336,15 +282,16 @@ Shows **actual historical readings from PostgreSQL** for your farm (no fabricate
 | POST | `/api/login` | Login (sets session) |
 | POST | `/api/logout` | Logout (clears session) |
 | GET | `/api/me` | Current farmer, farm, sensors (session-scoped) |
-| GET/POST | `/api/farm` | Get/update farm details |
-| GET/POST | `/api/sensors` | List/register sensors |
-| GET/POST | `/api/sensor-data` | Batch ingest validated readings / fetch readings |
-| GET/POST | `/api/sensors/readings` | Ingest combined/historical readings / fetch with filters, pagination, CSV |
+| GET/POST | `/api/farm` | Get/update farm details (records crop history on update) |
+| GET | `/api/crop-history` | Crop history records for the logged-in farm/account |
+| GET/POST | `/api/sensors` | List/register sensors (saves full sensor set) |
+| GET/POST | `/api/sensor-data` | Validate/ingest readings / fetch readings |
+| GET/POST | `/api/sensors/readings` | Ingest readings / fetch history with filters, pagination, CSV |
 | GET | `/api/sensors/summary` | Aggregated latest/series/counts/insights for dashboard/monitoring |
 | GET | `/api/weather` | Current weather/forecast for farm or coordinates |
-| GET | `/api/ml/*` | ML dataset/training readiness endpoints (when migrated/available) |
+| GET | `/api/ml/*` | Dataset/ML endpoints when available (migrated/configured) |
 
-> Protected endpoints require a valid session; data is scoped to the logged-in farmer.
+> Protected endpoints require a valid session; data is scoped to the logged-in farmer. See `docs/api.md` for additional details (may lag behind current behavior).
 
 ---
 
@@ -354,6 +301,7 @@ Shows **actual historical readings from PostgreSQL** for your farm (no fabricate
 - **`sensors`** – registered sensors linked to farm.
 - **`sensor_readings`** – append-only historical readings (metrics, value/unit/status, quality/source/warnings, timestamps).
 - **`weather_records` / `weather_forecast_cache`** – stored weather snapshots/forecast cache.
+- **`crop_history`** – recorded crop/farm planting entries shown in My Farms/Crop Information (migration 004; calendar-related tables may exist but calendar UI/routes are removed).
 - **ML tables/views** (migrations) – dataset/training/feature support when enabled.
 
 ---
