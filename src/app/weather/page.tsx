@@ -4,25 +4,36 @@ import { ChevronDown, ChevronUp, Cloud, CloudRain, Droplets, MapPin, RefreshCw, 
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { TrendChart } from "@/components/TrendChart";
-import { useI18n } from "@/lib/i18n";
 
 type WeatherNow = {
   city?: string; country?: string; temperature: number; feelsLike: number; humidity: number;
   pressure?: number; windSpeed?: number; description?: string; fetchedAt?: string; rainMm?: number;
 };
 type ForecastItem = { dt?: number; dtTxt?: string; temp: number; humidity?: number; description?: string; pop?: number; rainMm?: number };
-type Farm = { farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string };
+type Farm = { farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string; crop_name?: string; planting_date?: string };
 type CropRecord = { id: number; farm_name?: string; crop_name?: string; location?: string; planting_date?: string; growth_stage?: string; soil_type?: string };
 
 type WeatherState = { loading: boolean; weather: WeatherNow | null; forecast: ForecastItem[]; error: string | null; stale: boolean; savedAt: string | null; resolved?: string };
 
-function locKey(f: { farm_name?: string; location?: string }) {
-  return [f.farm_name, f.location].map((v) => (v || "").trim().toLowerCase()).join("|");
+function normLoc(parts: (string | undefined | null)[]) {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const p of parts) {
+    const t = (p || "").trim();
+    if (!t) continue;
+    const k = t.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out.join(", ");
+}
+function secKey(title: string, location: string, extra = "") {
+  return [title, location, extra].map((v) => (v || "").trim().toLowerCase()).join("||");
 }
 
 export default function WeatherPage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
-  useI18n(); // keep language context mounted for shell consistency
   const [farm, setFarm] = useState<Farm | null>(null);
   const [crops, setCrops] = useState<CropRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,18 +43,40 @@ function Page() {
   const [nowMs] = useState(() => Date.now());
 
   const sections = useMemo(() => {
-    const currentLocation = farm ? [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ") : "";
-    const base: Array<{ key: string; title: string; location: string; subtitle: string; isCurrent: boolean }> = [];
-    if (crops.length > 0) {
-      crops.forEach((r, i) => {
-        const loc = (i === 0 && currentLocation) ? currentLocation : (r.location || currentLocation || "");
-        base.push({ key: `crop-${r.id || i}`, title: r.farm_name || farm?.farm_name || "Farm", location: loc, subtitle: [r.crop_name, r.planting_date].filter(Boolean).join(" · "), isCurrent: i === 0 });
+    const currentLocation = farm ? normLoc([farm.farm_location, farm.village, farm.district, farm.state]) : "";
+    const list: Array<{ key: string; title: string; location: string; subtitle: string; isCurrent: boolean }> = [];
+    if (farm) {
+      list.push({
+        key: "current-farm",
+        title: farm.farm_name || "Current farm",
+        location: currentLocation,
+        subtitle: [farm.crop_name, farm.planting_date].filter(Boolean).join(" · ") + (currentLocation ? " · Current saved location" : ""),
+        isCurrent: true,
       });
-    } else if (farm) {
-      base.push({ key: "current", title: farm.farm_name || "Farm", location: currentLocation, subtitle: "", isCurrent: true });
+    }
+    // Each saved history record as its own section with its own stored location.
+    for (const r of crops) {
+      const loc = normLoc([(r.location || "").trim() ? r.location : undefined]);
+      const key = `hist-${r.id}-${secKey(r.farm_name || "", loc, r.crop_name || "")}`;
+      // Skip if identical to current farm section (same name+location+crop context already shown as current)
+      if (farm && secKey(r.farm_name || "", loc, "") === secKey(farm.farm_name || "", currentLocation, "") && (r.crop_name || "") === (farm.crop_name || "")) {
+        // still include if planting differs? keep unique by full key below
+      }
+      list.push({
+        key,
+        title: r.farm_name || farm?.farm_name || "Farm record",
+        location: loc,
+        subtitle: [r.crop_name, r.planting_date, r.growth_stage].filter(Boolean).join(" · ") + (loc ? " · Saved record location" : ""),
+        isCurrent: false,
+      });
     }
     const seen = new Set<string>();
-    return base.filter((s) => { const k = locKey({ farm_name: s.title, location: s.location }); if (seen.has(k)) return false; seen.add(k); return true; });
+    return list.filter((s) => {
+      const k = secKey(s.title, s.location, s.subtitle);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   }, [farm, crops]);
 
   const loadWeather = useCallback(async (key: string, location: string, isCurrent: boolean, refresh = false) => {
@@ -57,11 +90,10 @@ function Page() {
       } else {
         const loc = encodeURIComponent(location || "");
         if (!loc) {
-          setStates((p) => ({ ...p, [key]: { loading: false, weather: null, forecast: [], error: "No location saved for this farm record.", stale: false, savedAt: null } }));
+          setStates((p) => ({ ...p, [key]: { loading: false, weather: null, forecast: [], error: "No location saved for this record.", stale: false, savedAt: null } }));
           return;
         }
-        wUrl = `/api/weather?location=${loc}`;
-        fUrl = `/api/weather?forecast=true&location=${loc}`;
+        wUrl = `/api/weather?location=${loc}`; fUrl = `/api/weather?forecast=true&location=${loc}`;
       }
       const [wRes, fRes] = await Promise.all([fetch(wUrl, { cache: "no-store" }), fetch(fUrl, { cache: "no-store" })]);
       const w = await wRes.json().catch(() => ({}));
@@ -109,7 +141,7 @@ function Page() {
       <div className="space-y-6">
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Weather information</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Weather is shown by farm/location. Select a farm section to view its current weather and forecast. If you change a farm’s location, save it in Farm Registration and refresh that section.</p>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Each section shows weather for that farm record’s saved location. “Current farm” uses your latest saved farm location (update in Farm Registration, then refresh). Weather area/city name comes from the weather provider and may differ slightly from the place name you entered.</p>
         </div>
 
         {loading && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading farms...</p>}
@@ -123,11 +155,12 @@ function Page() {
           return (
             <div key={sec.key} className="card overflow-hidden">
               <button type="button" onClick={() => toggle(sec.key)} className="flex w-full items-center justify-between gap-3 p-5 text-left">
-                <div>
-                  <div className="flex items-center gap-2 text-lg font-black text-[var(--forest)]"><MapPin size={18} />{sec.title}{sec.isCurrent ? <span className="rounded-full bg-[var(--leaf-light)] px-2 py-0.5 text-xs font-bold text-[var(--forest)]">Current</span> : null}</div>
-                  <div className="mt-1 text-sm text-[var(--ink)]/70">{sec.location || "No location saved"}{sec.subtitle ? ` · ${sec.subtitle}` : ""}</div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-lg font-black text-[var(--forest)]"><MapPin size={18} />{sec.title}{sec.isCurrent ? <span className="rounded-full bg-[var(--leaf-light)] px-2 py-0.5 text-xs font-bold text-[var(--forest)]">Current farm</span> : <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-bold text-gray-700">Saved record</span>}</div>
+                  <div className="mt-1 text-sm text-[var(--ink)]/80"><span className="font-semibold">Saved location:</span> {sec.location || "No location saved"}</div>
+                  {sec.subtitle ? <div className="mt-0.5 text-xs text-[var(--ink)]/60">{sec.subtitle}</div> : null}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <span
                     onClick={(e) => { e.stopPropagation(); void loadWeather(sec.key, sec.location, sec.isCurrent, true); }}
                     className="btn-outline inline-flex min-h-9 cursor-pointer items-center gap-1 px-3 py-1.5 text-xs"
@@ -142,16 +175,16 @@ function Page() {
               {open && (
                 <div className="border-t border-[var(--forest)]/10 p-5 pt-4">
                   {!sec.location ? (
-                    <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">This record has no location. Update farm/location details to fetch weather.</p>
+                    <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">This record has no saved location. Update farm/location details and save to fetch weather.</p>
                   ) : st?.loading || !st ? (
-                    <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">Loading weather for this location...</p>
+                    <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">Loading weather for “{sec.location}”...</p>
                   ) : st.error && !st.weather ? (
                     <div className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
                       <p className="font-semibold">{st.error}</p>
-                      <p className="mt-1 text-red-800/90">Check the farm location spelling, ensure the weather API key is configured on the server, and try refresh.</p>
+                      <p className="mt-1 text-red-800/90">Saved location: {sec.location}. Check spelling/details, ensure weather API is configured, and refresh.</p>
                     </div>
                   ) : st.weather ? (
-                    <WeatherDetail weather={st.weather} forecast={st.forecast} error={st.error} stale={st.stale} savedAt={st.savedAt} resolved={st.resolved} nowMs={nowMs} />
+                    <WeatherDetail savedLocation={sec.location} weather={st.weather} forecast={st.forecast} error={st.error} stale={st.stale} savedAt={st.savedAt} resolved={st.resolved} nowMs={nowMs} />
                   ) : (
                     <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Weather data not available for this location.</p>
                   )}
@@ -165,11 +198,12 @@ function Page() {
   );
 }
 
-function WeatherDetail({ weather, forecast, error, stale, savedAt, resolved, nowMs }: { weather: WeatherNow; forecast: ForecastItem[]; error: string | null; stale: boolean; savedAt: string | null; resolved?: string; nowMs: number }) {
+function WeatherDetail({ savedLocation, weather, forecast, error, stale, savedAt, resolved, nowMs }: { savedLocation: string; weather: WeatherNow; forecast: ForecastItem[]; error: string | null; stale: boolean; savedAt: string | null; resolved?: string; nowMs: number }) {
   const tempPoints = forecast.map((f) => ({ t: f.dtTxt || new Date((f.dt || 0) * 1000).toISOString(), value: typeof f.temp === "number" ? f.temp : null }));
   const rainPoints = forecast.map((f) => ({ t: f.dtTxt || new Date((f.dt || 0) * 1000).toISOString(), value: typeof f.rainMm === "number" ? f.rainMm : (typeof f.pop === "number" ? Math.round(f.pop * 100) / 10 : null) }));
   const from = tempPoints.length ? new Date(tempPoints[0].t).getTime() : nowMs;
   const to = tempPoints.length ? new Date(tempPoints[tempPoints.length - 1].t).getTime() : nowMs + 86400000;
+  const weatherArea = resolved || [weather.city, weather.country].filter(Boolean).join(", ");
   return (
     <div className="space-y-4">
       {stale && (error || savedAt) && (
@@ -178,8 +212,11 @@ function WeatherDetail({ weather, forecast, error, stale, savedAt, resolved, now
         </p>
       )}
       <div className="rounded-2xl bg-[var(--leaf-light)] p-5">
-        <div className="text-sm font-semibold text-[var(--forest)]/80">{resolved || weather.city}{!resolved && weather.country ? `, ${weather.country}` : ""}</div>
-        <div className="mt-1 flex items-center gap-2 text-3xl font-black text-[var(--forest)]"><Thermometer className="h-7 w-7" />{Math.round(weather.temperature)}°C</div>
+        <div className="text-sm font-semibold text-[var(--forest)]/80">Saved location: {savedLocation}</div>
+        {weatherArea && weatherArea.toLowerCase() !== savedLocation.toLowerCase() && (
+          <div className="mt-0.5 text-xs text-[var(--forest)]/70">Weather provider area: {weatherArea}</div>
+        )}
+        <div className="mt-2 flex items-center gap-2 text-3xl font-black text-[var(--forest)]"><Thermometer className="h-7 w-7" />{Math.round(weather.temperature)}°C</div>
         <div className="text-sm capitalize text-[var(--ink)]/80">{weather.description} · feels like {Math.round(weather.feelsLike)}°C</div>
         <div className="mt-4 grid gap-2 sm:grid-cols-4 text-sm">
           <Mini icon={<Droplets size={16} />} label="Humidity" value={`${weather.humidity}%`} />
