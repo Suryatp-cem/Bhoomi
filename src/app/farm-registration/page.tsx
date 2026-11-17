@@ -22,9 +22,10 @@ function Page() {
   const isNew = searchParams.get("new") === "1";
   const [loading, setLoading] = useState(true);
   const [f, setF] = useState({
-    farmName: "", farmLocation: "", village: "", district: "",
+    farmName: "", farmLocation: "", village: "", district: "", state: "",
     farmArea: "", areaUnit: "acres", soilType: "loamy",
     cropName: "rice", plantingDate: "", growthStage: "newly",
+    latitude: "", longitude: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
@@ -48,12 +49,15 @@ function Page() {
               farmLocation: farm.farm_location || "",
               village: farm.village || "",
               district: farm.district || "",
+              state: farm.state || "",
               farmArea: farm.farm_area || "",
               areaUnit: farm.area_unit || "acres",
               soilType: farm.soil_type || "loamy",
               cropName: farm.crop_name || "rice",
               plantingDate: farm.planting_date || "",
               growthStage: farm.growth_stage || "newly",
+              latitude: farm.latitude == null ? "" : String(farm.latitude),
+              longitude: farm.longitude == null ? "" : String(farm.longitude),
             });
           }
         }
@@ -72,6 +76,9 @@ function Page() {
       if (!required(f[k])) err[k] = t.common.required;
     });
     if (f.farmArea && !isPositive(f.farmArea)) err.farmArea = t.common.required;
+    const lat = f.latitude.trim(), lon = f.longitude.trim();
+    if ((lat && !lon) || (!lat && lon)) err.latitude = "Provide both latitude and longitude, or leave both empty for auto-detect.";
+    if (lat && lon && (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon)))) err.latitude = "Latitude/longitude must be valid numbers.";
     setErrors(err);
     if (Object.keys(err).length) return;
     setBusy(true);
@@ -79,13 +86,14 @@ function Page() {
       const res = await fetch("/api/farm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...f }),
+        body: JSON.stringify({ ...f, state: f.state || f.district || "" }),
       });
+      const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setFormError("Could not save farm details. Make sure the server is running.");
         return;
       }
-      setSuccess("Farm details saved successfully.");
+      setSuccess(j.geocoded ? "Farm details saved and location coordinates resolved for weather." : "Farm details saved successfully. If weather cannot detect your location automatically, enter latitude/longitude below.");
     } catch {
       setFormError("Network/server error. Make sure the BHOOMI app server is running.");
     } finally {
@@ -110,6 +118,7 @@ function Page() {
                 <Field label={t.farm.location} value={f.farmLocation} onChange={(v) => set("farmLocation", v)} err={errors.farmLocation} span />
                 <Field label={t.farm.village} value={f.village} onChange={(v) => set("village", v)} err={errors.village} />
                 <Field label={t.farm.district} value={f.district} onChange={(v) => set("district", v)} err={errors.district} />
+                <Field label={t.register.state} value={f.state} onChange={(v) => set("state", v)} />
                 <Field label={t.farm.area} value={f.farmArea} onChange={(v) => set("farmArea", v)} err={errors.farmArea} type="number" />
                 <div>
                   <label className="label">{t.farm.unit}</label>
@@ -137,6 +146,14 @@ function Page() {
                   <select className="field" value={f.growthStage} onChange={(e) => set("growthStage", e.target.value)}>
                     {Object.entries(t.farm.stageOptions).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
+                </div>
+                <div className="sm:col-span-2 rounded-xl border border-[var(--leaf)]/20 bg-[var(--leaf-light)] p-4">
+                  <h3 className="text-sm font-bold text-[var(--forest)]">Location for weather (optional coordinates)</h3>
+                  <p className="mt-1 text-xs text-[var(--ink)]/70">Weather uses your farm location/state to detect coordinates automatically. If it fails, enter latitude and longitude (example: 11.2588, 75.7804 for Kozhikode).</p>
+                  <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                    <Field label="Latitude" value={f.latitude} onChange={(v) => set("latitude", v)} err={errors.latitude} />
+                    <Field label="Longitude" value={f.longitude} onChange={(v) => set("longitude", v)} />
+                  </div>
                 </div>
                 <div className="sm:col-span-2 mt-2 flex flex-wrap gap-3">
                   <button type="submit" disabled={busy} className="btn-primary flex-1 disabled:opacity-60">
