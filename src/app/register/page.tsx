@@ -70,21 +70,23 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--cream)] px-4 py-8">
-      <div className="mx-auto max-w-2xl">
+    <div className="relative min-h-screen overflow-hidden bg-[var(--cream)] px-4 py-8 sm:py-10">
+      <div className="pointer-events-none absolute -top-20 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-[var(--leaf)]/10 blur-3xl" />
+      <div className="pointer-events-none absolute bottom-0 right-0 h-64 w-64 rounded-full bg-[var(--water)]/10 blur-3xl" />
+      <div className="relative mx-auto max-w-2xl animate-fade-up">
         <div className="mb-6 flex items-center justify-between">
           <Brand href="/" />
           <LanguageSwitcher onDark={false} />
         </div>
-        <div className="card p-6 sm:p-8">
-          <p className="text-sm font-bold text-[var(--leaf)]">1 / 3</p>
-          <h1 className="mt-1 text-2xl font-black text-[var(--forest)]">{t.register.title}</h1>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">{t.register.intro}</p>
-          <p className="mt-2 rounded-xl bg-[var(--leaf-light)] p-3 text-xs font-semibold text-[var(--forest)]">
+        <div className="card card-hover p-6 sm:p-8">
+          <div className="inline-flex items-center rounded-full bg-[var(--leaf-light)] px-3 py-1 text-xs font-extrabold tracking-wide text-[var(--leaf)]">1 / 3</div>
+          <h1 className="mt-3 text-2xl font-black text-[var(--forest)] sm:text-3xl">{t.register.title}</h1>
+          <p className="mt-1.5 text-sm text-[var(--ink)]/70 leading-relaxed">{t.register.intro}</p>
+          <p className="mt-3 rounded-xl border border-[var(--leaf)]/10 bg-gradient-to-r from-[var(--leaf-light)] to-white p-3 text-xs font-semibold text-[var(--forest)]">
             {(t.register as { dbNote?: string }).dbNote || "Your details are saved in the BHOOMI database. Password is stored securely (hashed), not as plain text."}
           </p>
           {formError && (
-            <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>
+            <p className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700 animate-scale-in">{formError}</p>
           )}
           <form onSubmit={submit} className="mt-6 grid gap-4 sm:grid-cols-2">
             {/* Name */}
@@ -112,7 +114,7 @@ export default function RegisterPage() {
                 <button
                   type="button"
                   onClick={() => setShow((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)]"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)] transition-colors"
                 >
                   {show ? (
                     <><EyeOff size={16} />{t.login.hide}</>

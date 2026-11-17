@@ -68,15 +68,17 @@ export default function LoginPage() {
     <div className="min-h-screen bg-[var(--cream)]">
       <div className="grid min-h-screen lg:grid-cols-2">
         {/* Left panel - image */}
-        <div className="relative hidden lg:block">
+        <div className="relative hidden overflow-hidden lg:block">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/images/hero-farmer-checking.jpg" alt="" className="absolute inset-0 h-full w-full object-cover" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[var(--forest)]/85 to-[var(--forest)]/25" />
+          <img src="/images/hero-farmer-checking.jpg" alt="" className="absolute inset-0 h-full w-full object-cover scale-105" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[var(--forest)]/90 via-[var(--forest)]/45 to-[var(--forest)]/20" />
+          <div className="absolute -left-16 -top-16 h-64 w-64 rounded-full bg-[var(--leaf)]/20 blur-3xl animate-float" />
           <div className="relative z-10 flex h-full flex-col justify-between p-10 text-white">
-            <Brand light href="/" />
-            <div>
-              <h1 className="text-4xl font-black">{t.login.welcome}</h1>
-              <p className="mt-3 max-w-md text-green-50">
+            <div className="animate-fade-in"><Brand light href="/" /></div>
+            <div className="animate-fade-up max-w-lg">
+              <span className="glass-panel inline-flex rounded-full px-3 py-1 text-xs font-bold tracking-wide">BHOOMI</span>
+              <h1 className="mt-4 text-4xl font-black leading-tight xl:text-5xl">{t.login.welcome}</h1>
+              <p className="mt-3 max-w-md text-green-50/95 text-base leading-relaxed">
                 {(t.login as { dbAuth?: string }).dbAuth || "Login checks your mobile number and password from the BHOOMI database."}
               </p>
             </div>
@@ -84,19 +86,21 @@ export default function LoginPage() {
         </div>
 
         {/* Right panel - form */}
-        <div className="flex items-center justify-center p-4 sm:p-8">
-          <div className="w-full max-w-md">
+        <div className="relative flex items-center justify-center p-4 sm:p-8">
+          <div className="pointer-events-none absolute right-0 top-10 h-48 w-48 rounded-full bg-[var(--leaf)]/10 blur-3xl" />
+          <div className="pointer-events-none absolute bottom-10 left-0 h-40 w-40 rounded-full bg-[var(--water)]/10 blur-3xl" />
+          <div className="w-full max-w-md animate-fade-up">
             {/* Mobile brand + language */}
             <div className="mb-6 flex items-center justify-between lg:hidden">
               <Brand href="/" />
               <LanguageSwitcher onDark={false} />
             </div>
-            <div className="card p-6 sm:p-8">
+            <div className="card card-hover p-6 sm:p-8">
               <div className="hidden justify-end lg:flex">
                 <LanguageSwitcher onDark={false} />
               </div>
-              <h2 className="mt-2 text-2xl font-black text-[var(--forest)]">{t.login.title}</h2>
-              <p className="mt-1 text-sm text-[var(--ink)]/70">
+              <h2 className="mt-2 text-2xl font-black text-[var(--forest)] sm:text-3xl">{t.login.title}</h2>
+              <p className="mt-1.5 text-sm text-[var(--ink)]/70 leading-relaxed">
                 {(t.login as { dbAuth?: string }).dbAuth || "Login uses the password you set during registration."}
               </p>
               <form onSubmit={onSubmit} className="mt-6 space-y-4">
@@ -129,7 +133,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={() => setShow((v) => !v)}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)]"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)] transition-colors"
                     >
                       {show ? (
                         <><EyeOff size={16} />{t.login.hide}</>
@@ -142,14 +146,14 @@ export default function LoginPage() {
                 </div>
                 {/* Form-level error */}
                 {formError && (
-                  <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>
+                  <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700 animate-scale-in">{formError}</p>
                 )}
                 <button type="submit" disabled={busy} className="btn-primary w-full text-base disabled:opacity-60">
                   {busy ? "..." : t.login.submit}
                 </button>
               </form>
               <p className="mt-5 text-center text-sm">
-                <Link href="/register" className="font-bold text-[var(--leaf)]">{t.login.newFarmer}</Link>
+                <Link href="/register" className="font-bold text-[var(--leaf)] hover:text-[var(--forest)] transition-colors">{t.login.newFarmer}</Link>
               </p>
             </div>
           </div>
