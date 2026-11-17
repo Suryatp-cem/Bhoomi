@@ -1,88 +1,128 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 
 type Sensor = { id: number; sensor_id: string; sensor_name: string; sensor_type: string; associated_farm?: string; sensor_location?: string; installation_date?: string; status?: string };
-type Reading = { sensor_id: string; recorded_at: string };
+type HistorySensor = { sensor_id: string; first_seen?: string; last_seen?: string; reading_count?: number };
+
+type Row = {
+  key: string;
+  sensor_id: string;
+  sensor_name: string;
+  sensor_type: string;
+  associated_farm: string;
+  sensor_location: string;
+  installation_date: string;
+  status: string;
+  last_received: string;
+  reading_count?: number;
+  source: "registered" | "history";
+};
 
 export default function SensorManagementPage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
   const [sensors, setSensors] = useState<Sensor[]>([]);
-  const [readings, setReadings] = useState<Reading[]>([]);
+  const [history, setHistory] = useState<HistorySensor[]>([]);
   const [farm, setFarm] = useState<{ farm_name?: string } | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     (async () => {
       try {
-        const [me, s, r] = await Promise.all([
+        const [me, s] = await Promise.all([
           fetch("/api/me", { cache: "no-store" }),
           fetch("/api/sensors", { cache: "no-store" }),
-          fetch("/api/sensors/readings?limit=100", { cache: "no-store" }),
         ]);
-        const [mj, sj, rj] = await Promise.all([me.json(), s.json(), r.json()]);
+        const [mj, sj] = await Promise.all([me.json().catch(() => null), s.json().catch(() => null)]);
         setFarm((mj?.farm as { farm_name?: string }) || null);
         setSensors(Array.isArray(sj?.sensors) ? (sj.sensors as Sensor[]) : []);
-        setReadings(Array.isArray(rj?.readings) ? (rj.readings as Reading[]) : []);
+        setHistory(Array.isArray(sj?.history) ? (sj.history as HistorySensor[]) : []);
       } finally {
         setLoading(false);
       }
     })();
   }, []);
 
-  const showExample = !loading && sensors.length === 0;
-  const displaySensors: Sensor[] = showExample
-    ? [
-        { id: -1, sensor_id: "SENSOR-001", sensor_name: "North Field Moisture", sensor_type: "Soil moisture", associated_farm: farm?.farm_name || "Example Farm", sensor_location: "North plot", installation_date: "2026-10-01", status: "active" },
-        { id: -2, sensor_id: "SENSOR-002", sensor_name: "Weather Node", sensor_type: "Temperature & Humidity", associated_farm: farm?.farm_name || "Example Farm", sensor_location: "Field center", installation_date: "2026-10-02", status: "active" },
-      ]
-    : sensors;
-  const lastReading = (id: string) => readings.find((r) => r.sensor_id === id);
+  const rows = useMemo<Row[]>(() => {
+    const byId = new Map<string, HistorySensor>();
+    history.forEach((h) => { if (h?.sensor_id) byId.set(String(h.sensor_id), h); });
+    const out: Row[] = sensors.map((s) => {
+      const h = byId.get(s.sensor_id);
+      return {
+        key: `reg-${s.id}`,
+        sensor_id: s.sensor_id,
+        sensor_name: s.sensor_name || "–",
+        sensor_type: s.sensor_type || "–",
+        associated_farm: s.associated_farm || farm?.farm_name || "–",
+        sensor_location: s.sensor_location || "–",
+        installation_date: s.installation_date || "–",
+        status: s.status || "active",
+        last_received: h?.last_seen ? new Date(h.last_seen).toLocaleString() : "–",
+        reading_count: h?.reading_count,
+        source: "registered",
+      };
+    });
+    const registeredIds = new Set(sensors.map((s) => s.sensor_id));
+    history.forEach((h) => {
+      if (!h?.sensor_id || registeredIds.has(h.sensor_id)) return;
+      out.push({
+        key: `hist-${h.sensor_id}`,
+        sensor_id: h.sensor_id,
+        sensor_name: "–",
+        sensor_type: "–",
+        associated_farm: farm?.farm_name || "–",
+        sensor_location: "–",
+        installation_date: h.first_seen ? new Date(h.first_seen).toLocaleDateString() : "–",
+        status: "previous",
+        last_received: h.last_seen ? new Date(h.last_seen).toLocaleString() : "–",
+        reading_count: h.reading_count,
+        source: "history",
+      });
+    });
+    return out;
+  }, [sensors, history, farm]);
 
   return (
     <AppShell>
       <div className="card p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-black text-[var(--forest)]">Registered sensors</h2>
-            <p className="text-sm text-[var(--ink)]/70">Sensors associated with your farm. Registration replaces the current sensor set (backend behavior).</p>
+            <h2 className="text-xl font-black text-[var(--forest)]">Sensors</h2>
+            <p className="text-sm text-[var(--ink)]/70">All sensors for your farm, including currently registered sensors and sensors with previous recorded readings.</p>
           </div>
           <div className="flex gap-2">
             <Link href="/sensor-registration" className="btn-primary">Add / Register Sensors</Link>
             <Link href="/sensor-data-input" className="btn-outline">Sensor Data Input</Link>
           </div>
         </div>
-        {showExample && (
-          <div className="mt-4 rounded-xl border border-dashed border-[var(--leaf)]/40 bg-[var(--leaf-light)] p-4 text-sm text-[var(--forest)]">
-            <p className="font-bold">Example sensors shown (to illustrate the layout)</p>
-            <p className="mt-1">No sensors registered yet. Use <b>Add / Register Sensors</b> to register real sensors (e.g. ID <code>SENSOR-001</code>, type Soil moisture). Once registered and sending data, last received readings will appear here.</p>
-          </div>
-        )}
-        {loading ? <p className="mt-4 text-sm">Loading...</p> : (
+        {loading ? <p className="mt-4 text-sm">Loading...</p> : rows.length === 0 ? (
+          <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">No sensors or sensor readings found yet. Use <b>Add / Register Sensors</b> to register sensors, or submit readings in Sensor Data Input.</p>
+        ) : (
           <div className="mt-4 overflow-x-auto">
             <table className="min-w-full text-sm">
-              <thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">Sensor ID</th><th className="py-2 pr-3">Sensor name</th><th className="py-2 pr-3">Type</th><th className="py-2 pr-3">Associated farm</th><th className="py-2 pr-3">Location</th><th className="py-2 pr-3">Registration/Install date</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Last received reading</th></tr></thead>
-              <tbody>{displaySensors.map((s) => {
-                const lr = showExample ? (s.sensor_id === "SENSOR-001" ? { recorded_at: new Date().toISOString() } : null) : lastReading(s.sensor_id);
-                return (
-                  <tr key={s.id} className="border-b">
-                    <td className="py-2 pr-3 font-medium">{s.sensor_id}</td>
-                    <td className="py-2 pr-3">{s.sensor_name}</td>
-                    <td className="py-2 pr-3">{s.sensor_type}</td>
-                    <td className="py-2 pr-3">{s.associated_farm || farm?.farm_name || "–"}</td>
-                    <td className="py-2 pr-3">{s.sensor_location || "–"}</td>
-                    <td className="py-2 pr-3">{s.installation_date || "–"}</td>
-                    <td className="py-2 pr-3"><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.status === "active" ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-700"}`}>{s.status}</span></td>
-                    <td className="py-2 pr-3">{lr ? new Date(lr.recorded_at).toLocaleString() : "–"}</td>
-                  </tr>
-                );
-              })}</tbody>
+              <thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">Sensor ID</th><th className="py-2 pr-3">Sensor name</th><th className="py-2 pr-3">Type</th><th className="py-2 pr-3">Associated farm</th><th className="py-2 pr-3">Location</th><th className="py-2 pr-3">Registration/First seen</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Last received reading</th><th className="py-2 pr-3">Readings</th></tr></thead>
+              <tbody>{rows.map((s) => (
+                <tr key={s.key} className="border-b">
+                  <td className="py-2 pr-3 font-medium">{s.sensor_id}</td>
+                  <td className="py-2 pr-3">{s.sensor_name}</td>
+                  <td className="py-2 pr-3">{s.sensor_type}</td>
+                  <td className="py-2 pr-3">{s.associated_farm}</td>
+                  <td className="py-2 pr-3">{s.sensor_location}</td>
+                  <td className="py-2 pr-3">{s.installation_date}</td>
+                  <td className="py-2 pr-3">
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.status === "active" ? "bg-green-100 text-green-800" : s.status === "previous" ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-700"}`}>
+                      {s.status === "previous" ? "previously recorded" : s.status}
+                    </span>
+                  </td>
+                  <td className="py-2 pr-3">{s.last_received}</td>
+                  <td className="py-2 pr-3">{s.reading_count ?? "–"}</td>
+                </tr>
+              ))}</tbody>
             </table>
           </div>
         )}
-        {!showExample && sensors.length > 0 && <p className="mt-4 text-xs text-[var(--ink)]/60">Use &quot;Add / Register Sensors&quot; to update sensor records. View details in table and history pages.</p>}
       </div>
     </AppShell>
   );

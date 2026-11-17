@@ -25,13 +25,24 @@ export async function POST(req: Request) {
   }
 }
 
-export async function GET(req: Request) {
+export async function GET() {
   try {
     const farmer = await getSessionFarmer();
     if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
 
     const sensors = await query("SELECT * FROM sensors WHERE farm_id=$1 ORDER BY id ASC", [farmer.farmerId]);
-    return NextResponse.json({ ok: true, sensors });
+    const history = await query(
+      `SELECT sensor_id,
+              MIN(recorded_at) AS first_seen,
+              MAX(recorded_at) AS last_seen,
+              COUNT(*)::int AS reading_count
+         FROM sensor_readings
+        WHERE farm_id=$1
+        GROUP BY sensor_id
+        ORDER BY last_seen DESC`,
+      [farmer.farmerId]
+    ).catch(() => []);
+    return NextResponse.json({ ok: true, sensors, history });
   } catch {
     return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
   }
