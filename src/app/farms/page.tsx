@@ -29,7 +29,10 @@ function Page() {
     }).finally(() => setLoading(false));
   }, []);
   const farm = data?.farm ?? null;
-  const rows: CropRecord[] = crops.length > 0 ? crops : (farm ? [{ id: 0, farm_name: farm.farm_name, crop_name: farm.crop_name, planting_date: farm.planting_date, growth_stage: farm.growth_stage, soil_type: farm.soil_type, location: [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ") }] : []);
+  const currentLocation = [...new Set([farm?.farm_location, farm?.village, farm?.district, farm?.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ");
+  const rows: CropRecord[] = crops.length > 0
+    ? crops.map((r, i) => i === 0 && farm ? { ...r, farm_name: farm.farm_name || r.farm_name, crop_name: farm.crop_name || r.crop_name, planting_date: farm.planting_date || r.planting_date, growth_stage: farm.growth_stage || r.growth_stage, soil_type: farm.soil_type || r.soil_type, location: currentLocation || r.location } : r)
+    : (farm ? [{ id: 0, farm_name: farm.farm_name, crop_name: farm.crop_name, planting_date: farm.planting_date, growth_stage: farm.growth_stage, soil_type: farm.soil_type, location: currentLocation }] : []);
   const copy = {
     en: { title: "My Farms", records: "Registered records", add: "Register / Add Farm Details", update: "Update", loading: "Loading...", none: 'No farm registered yet. Use "Register / Add Farm Details" to add your farm details.', farm: "Farm", location: "Location", crop: "Crop", soil: "Soil", planting: "Planting date", stage: "Stage", action: "Action", showing: "Showing", recordWord: "registered record(s)." },
     hi: { title: "मेरे खेत", records: "पंजीकृत रिकॉर्ड", add: "खेत विवरण जोड़ें/पंजीकृत करें", update: "अपडेट करें", loading: "लोड हो रहा है...", none: 'अभी कोई खेत पंजीकृत नहीं है। विवरण जोड़ने के लिए "खेत विवरण जोड़ें/पंजीकृत करें" का उपयोग करें।', farm: "खेत", location: "स्थान", crop: "फसल", soil: "मिट्टी", planting: "बुवाई तिथि", stage: "चरण", action: "क्रिया", showing: "दिखाए जा रहे", recordWord: "पंजीकृत रिकॉर्ड।" },
@@ -52,7 +55,7 @@ function Page() {
           <div className="mt-4 overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">{copy.farm}</th><th className="py-2 pr-3">{copy.location}</th><th className="py-2 pr-3">{copy.crop}</th><th className="py-2 pr-3">{copy.soil}</th><th className="py-2 pr-3">{copy.planting}</th><th className="py-2 pr-3">{copy.stage}</th><th className="py-2 pr-3">{copy.action}</th></tr></thead>
-              <tbody>{rows.map((r, i) => (<tr key={r.id || i} className="border-b"><td className="py-2 pr-3 font-semibold">{r.farm_name || "–"}</td><td className="py-2 pr-3">{r.location || [farm?.farm_location, farm?.village, farm?.district].filter(Boolean).join(", ") || "–"}</td><td className="py-2 pr-3">{r.crop_name || "–"}</td><td className="py-2 pr-3">{r.soil_type || "–"}</td><td className="py-2 pr-3">{r.planting_date || "–"}</td><td className="py-2 pr-3">{r.growth_stage || "–"}</td><td className="py-2 pr-3"><Link href="/farm-registration" className="btn-primary inline-flex min-h-9 px-3 py-1.5 text-xs">{copy.update}</Link></td></tr>))}</tbody>
+              <tbody>{rows.map((r, i) => (<tr key={r.id || i} className="border-b"><td className="py-2 pr-3 font-semibold">{r.farm_name || "–"}</td><td className="py-2 pr-3">{r.location || currentLocation || "–"}</td><td className="py-2 pr-3">{r.crop_name || "–"}</td><td className="py-2 pr-3">{r.soil_type || "–"}</td><td className="py-2 pr-3">{r.planting_date || "–"}</td><td className="py-2 pr-3">{r.growth_stage || "–"}</td><td className="py-2 pr-3"><Link href="/farm-registration" className="btn-primary inline-flex min-h-9 px-3 py-1.5 text-xs">{copy.update}</Link></td></tr>))}</tbody>
             </table>
             <p className="mt-3 text-xs text-[var(--ink)]/60">{copy.showing} {rows.length} {copy.recordWord}</p>
           </div>

@@ -72,19 +72,28 @@ export async function POST(req: Request) {
       [farmName, farmLocation, village, district, state, farmArea, areaUnit, soilType, cropName, plantingDate, growthStage, latitude, longitude, farmer.farmerId]
     );
 
-    // Record crop planting/update in history (keeps all crops planted over time).
+    // Clear cached weather so updated farm location fetches fresh weather.
+    await execute("DELETE FROM weather_forecast_cache WHERE farm_id=$1", [farmer.farmerId]).catch(() => null);
+    await execute("DELETE FROM weather_records WHERE farm_id=$1", [farmer.farmerId]).catch(() => null);
+
+    // Record or update crop history so My Farms reflects latest details.
+    const locationStr = [...new Set([farmLocation, village, district, state].map((p) => p.trim()).filter(Boolean))].join(", ");
     try {
-      await execute(
-        `INSERT INTO crop_history (farm_id, farm_name, crop_name, planting_date, growth_stage, soil_type, location)
-         SELECT $1,$2,$3,NULLIF($4,''),$5,$6,NULLIF(TRIM(BOTH ', ' FROM CONCAT_WS(', ', NULLIF($7,''), NULLIF($8,''), NULLIF($9,''), NULLIF($10,''))), '')
-         WHERE NOT EXISTS (
-           SELECT 1 FROM crop_history h
-            WHERE h.farm_id=$1 AND h.crop_name=$3
-              AND COALESCE(h.planting_date,'')=COALESCE($4,'')
-              AND COALESCE(h.farm_name,'')=COALESCE($2,'')
-         ) AND ($3 <> '' OR $2 <> '')`,
-        [farmer.farmerId, farmName, cropName, plantingDate, growthStage, soilType, farmLocation, village, district, state]
+      const updated = await execute(
+        `UPDATE crop_history SET farm_name=$2, crop_name=$3, planting_date=NULLIF($4,''), growth_stage=$5, soil_type=$6, location=$7
+         WHERE id = (
+           SELECT id FROM crop_history WHERE farm_id=$1
+           ORDER BY created_at DESC, id DESC LIMIT 1
+         )`,
+        [farmer.farmerId, farmName, cropName, plantingDate, growthStage, soilType, locationStr]
       );
+      if (!updated) {
+        await execute(
+          `INSERT INTO crop_history (farm_id, farm_name, crop_name, planting_date, growth_stage, soil_type, location)
+           VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7)`,
+          [farmer.farmerId, farmName, cropName, plantingDate, growthStage, soilType, locationStr]
+        ).catch(() => null);
+      }
     } catch {
       // history table may not exist before migration; farm update still succeeds
     }

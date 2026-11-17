@@ -17,7 +17,7 @@ export default function WeatherPage() { return <SessionGuard><Page /></SessionGu
 function Page() {
   const { lang } = useI18n();
   const x = extraDicts[lang];
-  const [farm, setFarm] = useState<{ farm_name?: string } | null>(null);
+  const [farm, setFarm] = useState<{ farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string } | null>(null);
   const [weather, setWeather] = useState<WeatherNow | null>(null);
   const [forecast, setForecast] = useState<ForecastItem[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -25,9 +25,11 @@ function Page() {
   const [loading, setLoading] = useState(true);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [nowMs] = useState(() => Date.now());
+  const farmLocation = farm ? [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ") : "";
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
+    setError(null);
     try {
       const q = refresh ? "refresh=true" : "";
       const [me, wRes, fRes] = await Promise.all([
@@ -36,7 +38,7 @@ function Page() {
         fetch(`/api/weather?forecast=true&${q}`, { cache: "no-store" }),
       ]);
       const meJ = await me.json().catch(() => null);
-      setFarm((meJ?.farm as { farm_name?: string }) || null);
+      setFarm((meJ?.farm as { farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string }) || null);
       const w = await wRes.json().catch(() => ({}));
       const f = await fRes.json().catch(() => ({}));
       if (!wRes.ok || !w.ok) {
@@ -45,9 +47,9 @@ function Page() {
         setErrorCode(typeof w?.code === "string" ? w.code : null);
       } else {
         setWeather(w.weather as WeatherNow);
-        setError(null);
+        setError(w.stale && typeof w.staleReason === "string" ? w.staleReason : null);
         setErrorCode(null);
-        setSavedAt(w.stale ? (w.savedAt as string) : null);
+        setSavedAt(w.savedAt ? (w.savedAt as string) : (w.stale ? (w.savedAt as string) : null));
       }
       setForecast(f?.ok && Array.isArray(f?.forecast?.list) ? (f.forecast.list as ForecastItem[]) : []);
     } catch {
@@ -60,8 +62,14 @@ function Page() {
     }
   }, []);
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data fetch on mount
     void load();
+    const onFocus = () => { if (!document.hidden) void load(true); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, [load]);
 
   const tempPoints = forecast.map((f) => ({ t: f.dtTxt || new Date((f.dt || 0) * 1000).toISOString(), value: typeof f.temp === "number" ? f.temp : null }));
@@ -77,8 +85,12 @@ function Page() {
     <AppShell>
       <div className="space-y-6">
         <div className="card p-6">
-          <div className="flex items-center justify-between gap-3">
-            <div><h2 className="text-xl font-black text-[var(--forest)]">Current weather</h2><p className="text-sm text-[var(--ink)]/70">Data from configured weather API for the farm location.</p></div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-black text-[var(--forest)]">Current weather</h2>
+              <p className="text-sm text-[var(--ink)]/70">Weather for the current farm location.</p>
+              {farm && <p className="mt-1 text-sm font-semibold text-[var(--forest)]">{farm.farm_name || "Farm"}{farmLocation ? ` · ${farmLocation}` : ""}</p>}
+            </div>
             <button onClick={() => load(true)} disabled={loading} className="btn-outline"><RefreshCw size={16} className={loading ? "animate-spin" : ""} />Refresh</button>
           </div>
           {!farm ? (
