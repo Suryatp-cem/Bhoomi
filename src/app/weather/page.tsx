@@ -1,10 +1,9 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import { Cloud, CloudRain, Droplets, RefreshCw, Thermometer, Wind } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, Cloud, CloudRain, Droplets, MapPin, RefreshCw, Thermometer, Wind } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { TrendChart } from "@/components/TrendChart";
-import { extraDicts, fmt } from "@/translations/dashboardExtras";
 import { useI18n } from "@/lib/i18n";
 
 type WeatherNow = {
@@ -12,156 +11,204 @@ type WeatherNow = {
   pressure?: number; windSpeed?: number; description?: string; fetchedAt?: string; rainMm?: number;
 };
 type ForecastItem = { dt?: number; dtTxt?: string; temp: number; humidity?: number; description?: string; pop?: number; rainMm?: number };
+type Farm = { farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string };
+type CropRecord = { id: number; farm_name?: string; crop_name?: string; location?: string; planting_date?: string; growth_stage?: string; soil_type?: string };
+
+type WeatherState = { loading: boolean; weather: WeatherNow | null; forecast: ForecastItem[]; error: string | null; stale: boolean; savedAt: string | null; resolved?: string };
+
+function locKey(f: { farm_name?: string; location?: string }) {
+  return [f.farm_name, f.location].map((v) => (v || "").trim().toLowerCase()).join("|");
+}
 
 export default function WeatherPage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
-  const { lang } = useI18n();
-  const x = extraDicts[lang];
-  const [farm, setFarm] = useState<{ farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string } | null>(null);
-  const [weather, setWeather] = useState<WeatherNow | null>(null);
-  const [forecast, setForecast] = useState<ForecastItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [initialized, setInitialized] = useState(false);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
+  useI18n(); // keep language context mounted for shell consistency
+  const [farm, setFarm] = useState<Farm | null>(null);
+  const [crops, setCrops] = useState<CropRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [states, setStates] = useState<Record<string, WeatherState>>({});
+  const [requested, setRequested] = useState<Record<string, boolean>>({});
   const [nowMs] = useState(() => Date.now());
-  const farmLocation = farm ? [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ") : "";
 
-  const load = useCallback(async (refresh = false) => {
-    setLoading(true);
-    setError(null);
+  const sections = useMemo(() => {
+    const currentLocation = farm ? [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ") : "";
+    const base: Array<{ key: string; title: string; location: string; subtitle: string; isCurrent: boolean }> = [];
+    if (crops.length > 0) {
+      crops.forEach((r, i) => {
+        const loc = (i === 0 && currentLocation) ? currentLocation : (r.location || currentLocation || "");
+        base.push({ key: `crop-${r.id || i}`, title: r.farm_name || farm?.farm_name || "Farm", location: loc, subtitle: [r.crop_name, r.planting_date].filter(Boolean).join(" · "), isCurrent: i === 0 });
+      });
+    } else if (farm) {
+      base.push({ key: "current", title: farm.farm_name || "Farm", location: currentLocation, subtitle: "", isCurrent: true });
+    }
+    const seen = new Set<string>();
+    return base.filter((s) => { const k = locKey({ farm_name: s.title, location: s.location }); if (seen.has(k)) return false; seen.add(k); return true; });
+  }, [farm, crops]);
+
+  const loadWeather = useCallback(async (key: string, location: string, isCurrent: boolean, refresh = false) => {
+    setRequested((p) => ({ ...p, [key]: true }));
+    setStates((p) => ({ ...p, [key]: { ...(p[key] || { weather: null, forecast: [], error: null, stale: false, savedAt: null }), loading: true } }));
     try {
-      const q = refresh ? "refresh=true" : "";
-      const [me, wRes, fRes] = await Promise.all([
-        fetch("/api/me", { cache: "no-store" }),
-        fetch(`/api/weather?${q}`, { cache: "no-store" }),
-        fetch(`/api/weather?forecast=true&${q}`, { cache: "no-store" }),
-      ]);
-      const meJ = await me.json().catch(() => null);
-      setFarm((meJ?.farm as { farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string }) || null);
+      let wUrl: string; let fUrl: string;
+      if (isCurrent) {
+        const q = refresh ? "refresh=true" : "";
+        wUrl = `/api/weather?${q}`; fUrl = `/api/weather?forecast=true&${q}`;
+      } else {
+        const loc = encodeURIComponent(location || "");
+        if (!loc) {
+          setStates((p) => ({ ...p, [key]: { loading: false, weather: null, forecast: [], error: "No location saved for this farm record.", stale: false, savedAt: null } }));
+          return;
+        }
+        wUrl = `/api/weather?location=${loc}`;
+        fUrl = `/api/weather?forecast=true&location=${loc}`;
+      }
+      const [wRes, fRes] = await Promise.all([fetch(wUrl, { cache: "no-store" }), fetch(fUrl, { cache: "no-store" })]);
       const w = await wRes.json().catch(() => ({}));
       const f = await fRes.json().catch(() => ({}));
       if (!wRes.ok || !w.ok) {
-        setWeather(null);
-        setError(typeof w?.error === "string" ? w.error : "Unable to load weather.");
-        setErrorCode(typeof w?.code === "string" ? w.code : null);
-        setSavedAt(null);
+        setStates((p) => ({ ...p, [key]: { loading: false, weather: null, forecast: [], error: typeof w?.error === "string" ? w.error : "Unable to load weather for this location.", stale: false, savedAt: null } }));
       } else {
-        setWeather(w.weather as WeatherNow);
-        setError(w.stale && typeof w.staleReason === "string" ? w.staleReason : null);
-        setErrorCode(null);
-        setSavedAt(w.savedAt ? (w.savedAt as string) : null);
+        const staleMsg = w.stale && typeof w.staleReason === "string" ? w.staleReason : (w.stale ? "Showing last saved weather." : null);
+        setStates((p) => ({ ...p, [key]: { loading: false, weather: w.weather as WeatherNow, forecast: f?.ok && Array.isArray(f?.forecast?.list) ? (f.forecast.list as ForecastItem[]) : [], error: staleMsg, stale: !!w.stale, savedAt: w.savedAt ? String(w.savedAt) : null, resolved: typeof w.resolvedLocation === "string" ? w.resolvedLocation : undefined } }));
       }
-      setForecast(f?.ok && Array.isArray(f?.forecast?.list) ? (f.forecast.list as ForecastItem[]) : []);
     } catch {
-      setError("Weather service unavailable.");
-      setErrorCode("network");
-      setWeather(null);
-      setForecast([]);
-    } finally {
-      setLoading(false);
-      setInitialized(true);
+      setStates((p) => ({ ...p, [key]: { loading: false, weather: null, forecast: [], error: "Weather service unavailable. Check connection and try again.", stale: false, savedAt: null } }));
     }
   }, []);
 
+  const loadBase = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [me, ch] = await Promise.all([fetch("/api/me", { cache: "no-store" }), fetch("/api/crop-history", { cache: "no-store" })]);
+      const meJ = await me.json().catch(() => null);
+      const chJ = await ch.json().catch(() => null);
+      setFarm((meJ?.farm as Farm) || null);
+      setCrops(chJ?.ok && Array.isArray(chJ.crops) ? (chJ.crops as CropRecord[]) : []);
+    } catch {
+      setFarm(null); setCrops([]);
+    } finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { const t = setTimeout(() => { void loadBase(); }, 0); return () => clearTimeout(t); }, [loadBase]);
+
+  const activeOpenId = openId && sections.some((s) => s.key === openId) ? openId : (sections[0]?.key ?? null);
+
   useEffect(() => {
-    const onFocus = () => { if (!document.hidden) void load(true); };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    const t = setTimeout(() => { void load(true); }, 0);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-    };
-  }, [load]);
+    if (!activeOpenId) return;
+    const sec = sections.find((s) => s.key === activeOpenId);
+    if (!sec || requested[activeOpenId]) return;
+    const t = setTimeout(() => { void loadWeather(sec.key, sec.location, sec.isCurrent, sec.isCurrent); }, 0);
+    return () => clearTimeout(t);
+  }, [activeOpenId, sections, requested, loadWeather]);
 
-  const tempPoints = forecast.map((f) => ({ t: f.dtTxt || new Date((f.dt || 0) * 1000).toISOString(), value: typeof f.temp === "number" ? f.temp : null }));
-  const rainPoints = forecast.map((f) => ({ t: f.dtTxt || new Date((f.dt || 0) * 1000).toISOString(), value: typeof f.rainMm === "number" ? f.rainMm : (typeof f.pop === "number" ? Math.round(f.pop * 100) / 10 : null) }));
-  const from = tempPoints.length ? new Date(tempPoints[0].t).getTime() : nowMs;
-  const to = tempPoints.length ? new Date(tempPoints[tempPoints.length - 1].t).getTime() : nowMs + 86400000;
-
-  const forecastReason = error
-    ? "Forecast is unavailable because the weather request failed. Update farm location and refresh."
-    : "Forecast not available for this farm/location (no forecast data returned).";
+  const toggle = (key: string) => setOpenId((prev) => ((prev ?? sections[0]?.key ?? null) === key ? null : key));
 
   return (
     <AppShell>
       <div className="space-y-6">
         <div className="card p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-xl font-black text-[var(--forest)]">Current weather</h2>
-              <p className="text-sm text-[var(--ink)]/70">Weather for the current farm location. Update farm details if you change location.</p>
-              {farm && <p className="mt-1 text-sm font-semibold text-[var(--forest)]">{farm.farm_name || "Farm"}{farmLocation ? ` · ${farmLocation}` : ""}</p>}
-            </div>
-            <button onClick={() => load(true)} disabled={loading} className="btn-outline"><RefreshCw size={16} className={loading ? "animate-spin" : ""} />Refresh</button>
-          </div>
-          {!initialized || loading ? (
-            <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">Loading...</p>
-          ) : !farm ? (
-            <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Register a farm to view weather.</p>
-          ) : error && !weather ? (
-            <div className="mt-4 rounded-xl bg-red-50 p-4 text-sm text-red-800">
-              <p className="font-semibold">{error}</p>
-              <ul className="mt-2 list-disc pl-5 space-y-1 text-red-800/90">
-                {errorCode === "unauthorized" && <li>Check <code>OPENWEATHER_API_KEY</code> in <code>.env.local</code> and restart the dev server.</li>}
-                {errorCode === "missing_api_key" && <li>Add <code>OPENWEATHER_API_KEY</code> in <code>.env.local</code> and restart the dev server.</li>}
-                <li>Ensure the farm has a valid location (village/district/state). Update farm details and refresh.</li>
-              </ul>
-            </div>
-          ) : weather ? (
-            <div className="mt-4">
-              {savedAt && <p className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-900">{fmt(x.weather.saved, { time: new Date(savedAt).toLocaleString() })}</p>}
-              {error && <p className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-900">{error}</p>}
-              <div className="rounded-2xl bg-[var(--leaf-light)] p-5">
-                <div className="text-sm font-semibold text-[var(--forest)]/80">{weather.city}{weather.country ? `, ${weather.country}` : ""}</div>
-                <div className="mt-1 flex items-center gap-2 text-3xl font-black text-[var(--forest)]"><Thermometer className="h-7 w-7" />{Math.round(weather.temperature)}°C</div>
-                <div className="text-sm capitalize text-[var(--ink)]/80">{weather.description} · feels like {Math.round(weather.feelsLike)}°C</div>
-                <div className="mt-4 grid gap-2 sm:grid-cols-4 text-sm">
-                  <Mini icon={<Droplets size={16} />} label="Humidity" value={`${weather.humidity}%`} />
-                  <Mini icon={<CloudRain size={16} />} label="Rainfall (1h)" value={typeof weather.rainMm === "number" ? `${weather.rainMm} mm` : "–"} />
-                  <Mini icon={<Wind size={16} />} label="Wind speed" value={weather.windSpeed != null ? `${weather.windSpeed} m/s` : "–"} />
-                  <Mini icon={<Cloud size={16} />} label="Pressure" value={weather.pressure != null ? `${weather.pressure} hPa` : "–"} />
-                </div>
-                <div className="mt-2 text-xs text-[var(--ink)]/60">Last updated: {new Date(weather.fetchedAt || nowMs).toLocaleString()}</div>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Weather data not available.</p>
-          )}
+          <h2 className="text-xl font-black text-[var(--forest)]">Weather information</h2>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Weather is shown by farm/location. Select a farm section to view its current weather and forecast. If you change a farm’s location, save it in Farm Registration and refresh that section.</p>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="card p-6">
-            <h3 className="text-lg font-black text-[var(--forest)]">Forecast (temperature trend)</h3>
-            {forecast.length === 0 ? (
-              <p className="mt-3 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{forecastReason}</p>
-            ) : (
-              <div className="mt-3"><TrendChart points={tempPoints} from={from} to={to} unit="°C" label="Forecast temperature" color="#8b5a2b" emptyText="No forecast data to plot." /></div>
-            )}
-          </div>
-          <div className="card p-6">
-            <h3 className="text-lg font-black text-[var(--forest)]">Forecast rainfall / precipitation chance</h3>
-            {forecast.length === 0 ? (
-              <p className="mt-3 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{forecastReason}</p>
-            ) : (
-              <div className="mt-3"><TrendChart points={rainPoints} from={from} to={to} unit="" label="Rainfall / chance" color="#2f80ed" yMin={0} emptyText="No forecast data to plot." /></div>
-            )}
-          </div>
-        </div>
-
-        {forecast.length > 0 && (
-          <div className="card p-6 overflow-x-auto">
-            <h3 className="text-lg font-black text-[var(--forest)]">Forecast details</h3>
-            <table className="mt-3 min-w-full text-sm"><thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Condition</th><th className="py-2 pr-3">Temp</th><th className="py-2 pr-3">Humidity</th><th className="py-2 pr-3">Rain chance</th><th className="py-2 pr-3">Rainfall</th></tr></thead>
-              <tbody>{forecast.map((f, i) => (<tr key={f.dt || i} className="border-b"><td className="py-2 pr-3">{new Date(f.dtTxt || (f.dt || 0) * 1000).toLocaleString()}</td><td className="py-2 pr-3 capitalize">{f.description || "–"}</td><td className="py-2 pr-3">{Math.round(f.temp)}°C</td><td className="py-2 pr-3">{f.humidity}%</td><td className="py-2 pr-3">{Math.round((f.pop || 0) * 100)}%</td><td className="py-2 pr-3">{f.rainMm != null ? `${f.rainMm} mm` : "–"}</td></tr>))}</tbody>
-            </table>
-          </div>
+        {loading && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading farms...</p>}
+        {!loading && sections.length === 0 && (
+          <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Register a farm to view weather information.</p>
         )}
+
+        {!loading && sections.map((sec) => {
+          const st = states[sec.key];
+          const open = activeOpenId === sec.key;
+          return (
+            <div key={sec.key} className="card overflow-hidden">
+              <button type="button" onClick={() => toggle(sec.key)} className="flex w-full items-center justify-between gap-3 p-5 text-left">
+                <div>
+                  <div className="flex items-center gap-2 text-lg font-black text-[var(--forest)]"><MapPin size={18} />{sec.title}{sec.isCurrent ? <span className="rounded-full bg-[var(--leaf-light)] px-2 py-0.5 text-xs font-bold text-[var(--forest)]">Current</span> : null}</div>
+                  <div className="mt-1 text-sm text-[var(--ink)]/70">{sec.location || "No location saved"}{sec.subtitle ? ` · ${sec.subtitle}` : ""}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    onClick={(e) => { e.stopPropagation(); void loadWeather(sec.key, sec.location, sec.isCurrent, true); }}
+                    className="btn-outline inline-flex min-h-9 cursor-pointer items-center gap-1 px-3 py-1.5 text-xs"
+                    role="button"
+                    tabIndex={0}
+                  >
+                    <RefreshCw size={14} className={st?.loading ? "animate-spin" : ""} />Refresh
+                  </span>
+                  {open ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                </div>
+              </button>
+              {open && (
+                <div className="border-t border-[var(--forest)]/10 p-5 pt-4">
+                  {!sec.location ? (
+                    <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">This record has no location. Update farm/location details to fetch weather.</p>
+                  ) : st?.loading || !st ? (
+                    <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">Loading weather for this location...</p>
+                  ) : st.error && !st.weather ? (
+                    <div className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+                      <p className="font-semibold">{st.error}</p>
+                      <p className="mt-1 text-red-800/90">Check the farm location spelling, ensure the weather API key is configured on the server, and try refresh.</p>
+                    </div>
+                  ) : st.weather ? (
+                    <WeatherDetail weather={st.weather} forecast={st.forecast} error={st.error} stale={st.stale} savedAt={st.savedAt} resolved={st.resolved} nowMs={nowMs} />
+                  ) : (
+                    <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Weather data not available for this location.</p>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </AppShell>
   );
 }
+
+function WeatherDetail({ weather, forecast, error, stale, savedAt, resolved, nowMs }: { weather: WeatherNow; forecast: ForecastItem[]; error: string | null; stale: boolean; savedAt: string | null; resolved?: string; nowMs: number }) {
+  const tempPoints = forecast.map((f) => ({ t: f.dtTxt || new Date((f.dt || 0) * 1000).toISOString(), value: typeof f.temp === "number" ? f.temp : null }));
+  const rainPoints = forecast.map((f) => ({ t: f.dtTxt || new Date((f.dt || 0) * 1000).toISOString(), value: typeof f.rainMm === "number" ? f.rainMm : (typeof f.pop === "number" ? Math.round(f.pop * 100) / 10 : null) }));
+  const from = tempPoints.length ? new Date(tempPoints[0].t).getTime() : nowMs;
+  const to = tempPoints.length ? new Date(tempPoints[tempPoints.length - 1].t).getTime() : nowMs + 86400000;
+  return (
+    <div className="space-y-4">
+      {stale && (error || savedAt) && (
+        <p className="rounded-lg bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+          {error || "Showing last saved weather."}{savedAt ? ` (saved ${new Date(savedAt).toLocaleString()})` : ""} Refresh to fetch latest for this location.
+        </p>
+      )}
+      <div className="rounded-2xl bg-[var(--leaf-light)] p-5">
+        <div className="text-sm font-semibold text-[var(--forest)]/80">{resolved || weather.city}{!resolved && weather.country ? `, ${weather.country}` : ""}</div>
+        <div className="mt-1 flex items-center gap-2 text-3xl font-black text-[var(--forest)]"><Thermometer className="h-7 w-7" />{Math.round(weather.temperature)}°C</div>
+        <div className="text-sm capitalize text-[var(--ink)]/80">{weather.description} · feels like {Math.round(weather.feelsLike)}°C</div>
+        <div className="mt-4 grid gap-2 sm:grid-cols-4 text-sm">
+          <Mini icon={<Droplets size={16} />} label="Humidity" value={`${weather.humidity}%`} />
+          <Mini icon={<CloudRain size={16} />} label="Rainfall (1h)" value={typeof weather.rainMm === "number" ? `${weather.rainMm} mm` : "–"} />
+          <Mini icon={<Wind size={16} />} label="Wind speed" value={weather.windSpeed != null ? `${weather.windSpeed} m/s` : "–"} />
+          <Mini icon={<Cloud size={16} />} label="Pressure" value={weather.pressure != null ? `${weather.pressure} hPa` : "–"} />
+        </div>
+        <div className="mt-2 text-xs text-[var(--ink)]/60">Last updated: {new Date(weather.fetchedAt || nowMs).toLocaleString()}</div>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-xl border border-[var(--forest)]/10 p-4">
+          <h4 className="font-black text-[var(--forest)]">Forecast (temperature trend)</h4>
+          {forecast.length === 0 ? <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg p-3">Forecast not available for this location.</p> : <div className="mt-2"><TrendChart points={tempPoints} from={from} to={to} unit="°C" label="Forecast temperature" color="#8b5a2b" emptyText="No forecast data to plot." /></div>}
+        </div>
+        <div className="rounded-xl border border-[var(--forest)]/10 p-4">
+          <h4 className="font-black text-[var(--forest)]">Forecast rainfall / precipitation chance</h4>
+          {forecast.length === 0 ? <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg p-3">Forecast not available for this location.</p> : <div className="mt-2"><TrendChart points={rainPoints} from={from} to={to} unit="" label="Rainfall / chance" color="#2f80ed" yMin={0} emptyText="No forecast data to plot." /></div>}
+        </div>
+      </div>
+      {forecast.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-[var(--forest)]/10 p-4">
+          <h4 className="font-black text-[var(--forest)]">Forecast details</h4>
+          <table className="mt-2 min-w-full text-sm"><thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Condition</th><th className="py-2 pr-3">Temp</th><th className="py-2 pr-3">Humidity</th><th className="py-2 pr-3">Rain chance</th><th className="py-2 pr-3">Rainfall</th></tr></thead>
+            <tbody>{forecast.map((f, i) => (<tr key={f.dt || i} className="border-b"><td className="py-2 pr-3">{new Date(f.dtTxt || (f.dt || 0) * 1000).toLocaleString()}</td><td className="py-2 pr-3 capitalize">{f.description || "–"}</td><td className="py-2 pr-3">{Math.round(f.temp)}°C</td><td className="py-2 pr-3">{f.humidity}%</td><td className="py-2 pr-3">{Math.round((f.pop || 0) * 100)}%</td><td className="py-2 pr-3">{f.rainMm != null ? `${f.rainMm} mm` : "–"}</td></tr>))}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Mini({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) { return <div className="rounded-xl bg-white/70 p-3"><div className="flex items-center gap-1 text-[var(--forest)]">{icon}<span className="text-xs font-semibold">{label}</span></div><div className="mt-1 font-bold text-[var(--forest)]">{value}</div></div>; }

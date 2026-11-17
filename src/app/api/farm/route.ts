@@ -11,6 +11,8 @@ function parseCoord(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function norm(v: unknown): string { return String(v ?? "").trim().toLowerCase(); }
+
 export async function POST(req: Request) {
   try {
     const farmer = await getSessionFarmer();
@@ -18,6 +20,8 @@ export async function POST(req: Request) {
 
     const b = await req.json();
     if (!b.farmName) return NextResponse.json({ ok: false, error: "farmName required" }, { status: 400 });
+
+    const existing = await queryOne<Record<string, unknown>>("SELECT * FROM farms WHERE id=$1", [farmer.farmerId]).catch(() => null);
 
     const farmName = String(b.farmName || "");
     const farmLocation = String(b.farmLocation || "");
@@ -76,29 +80,51 @@ export async function POST(req: Request) {
     await execute("DELETE FROM weather_forecast_cache WHERE farm_id=$1", [farmer.farmerId]).catch(() => null);
     await execute("DELETE FROM weather_records WHERE farm_id=$1", [farmer.farmerId]).catch(() => null);
 
-    // Record or update crop history so My Farms reflects latest details.
+    // Preserve farm/crop history: append a record when crop/planting/farm details meaningfully change; update only if latest is the same crop+planting snapshot.
     const locationStr = [...new Set([farmLocation, village, district, state].map((p) => p.trim()).filter(Boolean))].join(", ");
     try {
-      const updated = await execute(
-        `UPDATE crop_history SET farm_name=$2, crop_name=$3, planting_date=NULLIF($4,''), growth_stage=$5, soil_type=$6, location=$7
-         WHERE id = (
-           SELECT id FROM crop_history WHERE farm_id=$1
-           ORDER BY created_at DESC, id DESC LIMIT 1
-         )`,
-        [farmer.farmerId, farmName, cropName, plantingDate, growthStage, soilType, locationStr]
-      );
-      if (!updated) {
+      const latest = await queryOne<Record<string, unknown>>(
+        `SELECT id, farm_name, crop_name, planting_date, growth_stage, soil_type, location
+           FROM crop_history WHERE farm_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1`,
+        [farmer.farmerId]
+      ).catch(() => null);
+      const sameCropPlanting = latest
+        && norm(latest.crop_name) === norm(cropName)
+        && norm(latest.planting_date) === norm(plantingDate)
+        && norm(latest.farm_name) === norm(farmName);
+      const hasHistoryData = !!(cropName || farmName || plantingDate || soilType || locationStr || growthStage);
+      if (hasHistoryData) {
+        if (sameCropPlanting) {
+          await execute(
+            `UPDATE crop_history SET farm_name=$2, crop_name=$3, planting_date=NULLIF($4,''), growth_stage=$5, soil_type=$6, location=$7
+             WHERE id=$1`,
+            [latest!.id, farmName, cropName, plantingDate, growthStage, soilType, locationStr]
+          ).catch(() => null);
+        } else {
+          await execute(
+            `INSERT INTO crop_history (farm_id, farm_name, crop_name, planting_date, growth_stage, soil_type, location)
+             VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7)`,
+            [farmer.farmerId, farmName, cropName, plantingDate, growthStage, soilType, locationStr]
+          ).catch(() => null);
+        }
+      } else if (latest) {
         await execute(
-          `INSERT INTO crop_history (farm_id, farm_name, crop_name, planting_date, growth_stage, soil_type, location)
-           VALUES ($1,$2,$3,NULLIF($4,''),$5,$6,$7)`,
-          [farmer.farmerId, farmName, cropName, plantingDate, growthStage, soilType, locationStr]
+          `UPDATE crop_history SET farm_name=$2, location=$3 WHERE id=$1`,
+          [latest.id, farmName, locationStr]
         ).catch(() => null);
       }
     } catch {
       // history table may not exist before migration; farm update still succeeds
     }
 
-    return NextResponse.json({ ok: true, geocoded: latitude != null && longitude != null });
+    const locationChanged = existing && (
+      norm(existing.farm_location) !== norm(farmLocation) ||
+      norm(existing.village) !== norm(village) ||
+      norm(existing.district) !== norm(district) ||
+      norm(existing.state) !== norm(state)
+    );
+
+    return NextResponse.json({ ok: true, geocoded: latitude != null && longitude != null, locationChanged: !!locationChanged });
   } catch {
     return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
   }

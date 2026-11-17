@@ -9,6 +9,7 @@ type FieldErrors = Record<string, string>;
 const FIELD_LABEL: Record<string, string> = {
   sensor_id: "Sensor ID",
   moisture: "Soil moisture",
+  soil_temperature: "Soil temperature",
   temperature: "Air temperature",
   humidity: "Humidity",
   water_level: "Water level",
@@ -17,7 +18,7 @@ const FIELD_LABEL: Record<string, string> = {
 };
 
 function Page() {
-  const [form, setForm] = useState({ sensor_id: "SENSOR-001", moisture: "42", temperature: "29", humidity: "68", water_level: "55", rainfall: "0" });
+  const [form, setForm] = useState({ sensor_id: "SENSOR-001", moisture: "", soil_temperature: "", temperature: "", humidity: "", water_level: "", rainfall: "" });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -34,16 +35,28 @@ function Page() {
     setMsg(null);
     setFieldErrors({});
     setGeneralErrors([]);
-    const body: Record<string, unknown> = { sensor_id: form.sensor_id.trim(), sensor_type: "soil" };
+    const body: Record<string, unknown> = { sensor_id: form.sensor_id.trim() };
     const localErrors: FieldErrors = {};
     if (!form.sensor_id.trim()) localErrors.sensor_id = "Sensor ID is required.";
-    const map: Record<string, string> = { moisture: "soil_moisture", temperature: "air_temperature", humidity: "humidity", water_level: "water_level", rainfall: "rainfall" };
+    const map: Record<string, string> = {
+      moisture: "soil_moisture",
+      soil_temperature: "soil_temperature",
+      temperature: "air_temperature",
+      humidity: "humidity",
+      water_level: "water_level",
+      rainfall: "rainfall",
+    };
     (Object.keys(map) as Array<keyof typeof form>).forEach((k) => {
       const v = form[k].trim();
       if (v === "") return;
       const n = Number(v);
       if (!Number.isFinite(n)) localErrors[k] = `${FIELD_LABEL[k]} must be a valid number.`; else body[map[k]] = n;
     });
+    if (!("soil_moisture" in body || "soil_temperature" in body || "air_temperature" in body || "humidity" in body || "water_level" in body || "rainfall" in body)) {
+      setGeneralErrors(["Enter at least one measurement value."]);
+      setMsg({ type: "err", text: "Enter at least one measurement value." });
+      return;
+    }
     if (Object.keys(localErrors).length) {
       setFieldErrors(localErrors);
       setMsg({ type: "err", text: "Please fix the highlighted field(s) and try again." });
@@ -59,7 +72,8 @@ function Page() {
         const errs = Array.isArray(j.errors) ? j.errors : [];
         for (const e of errs) {
           if (e && typeof e === "object" && typeof e.field === "string" && typeof e.message === "string") {
-            fe[e.field] = e.message;
+            const key = e.field === "soil_moisture" ? "moisture" : e.field === "air_temperature" ? "temperature" : e.field;
+            fe[key] = e.message;
           } else if (typeof e === "string") {
             ge.push(e);
           }
@@ -71,7 +85,8 @@ function Page() {
         setMsg({ type: "err", text: ge[0] || "Invalid value(s). See the highlighted field(s) below." });
         return;
       }
-      setMsg({ type: "ok", text: "Reading submitted successfully. It will appear in Field Monitoring and Sensor History." });
+      setMsg({ type: "ok", text: "Reading submitted successfully. Stored values will appear in Field Monitoring and Sensor History." });
+      setForm((p) => ({ ...p, moisture: "", soil_temperature: "", temperature: "", humidity: "", water_level: "", rainfall: "" }));
     } catch {
       setMsg({ type: "err", text: "Network/server error." });
     } finally { setBusy(false); }
@@ -82,9 +97,11 @@ function Page() {
       <div className="mx-auto max-w-2xl space-y-6">
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Submit sensor reading</h2>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Enter the values you measured. Leave a field blank if that measurement was not recorded; only filled values are stored.</p>
           <form onSubmit={submit} className="mt-5 grid gap-4 sm:grid-cols-2">
             <label className="sm:col-span-2 text-sm"><span className="label">Sensor ID</span><input className={`field ${fieldErrors.sensor_id ? "border-red-500" : ""}`} value={form.sensor_id} onChange={(e)=>set("sensor_id", e.target.value)} placeholder="e.g. SENSOR-001" required />{fieldErrors.sensor_id && <span className="mt-1 block text-xs font-semibold text-red-700">{fieldErrors.sensor_id}</span>}</label>
             <Field label="Soil moisture (%)" value={form.moisture} onChange={(v)=>set("moisture", v)} error={fieldErrors.moisture} />
+            <Field label="Soil temperature (°C)" value={form.soil_temperature} onChange={(v)=>set("soil_temperature", v)} error={fieldErrors.soil_temperature} />
             <Field label="Air temperature (°C)" value={form.temperature} onChange={(v)=>set("temperature", v)} error={fieldErrors.temperature || fieldErrors.air_temperature} />
             <Field label="Humidity (%)" value={form.humidity} onChange={(v)=>set("humidity", v)} error={fieldErrors.humidity} />
             <Field label="Water level (%)" value={form.water_level} onChange={(v)=>set("water_level", v)} error={fieldErrors.water_level} />

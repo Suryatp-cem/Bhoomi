@@ -55,6 +55,29 @@ function buildLocationQueries(farm: FarmRow): string[] {
   return queries;
 }
 
+function buildQueriesFromString(location: string): string[] {
+  const raw = location.split(",").map((p) => p.trim()).filter(Boolean);
+  const parts: string[] = [];
+  const seenPart = new Set<string>();
+  for (const p of raw) { const k = p.toLowerCase(); if (!seenPart.has(k)) { seenPart.add(k); parts.push(p); } }
+  if (parts.length === 0) return [];
+  const loc = parts[0];
+  const district = parts[1] || "";
+  const state = parts[2] || "";
+  const queries: string[] = [];
+  const seen = new Set<string>();
+  const push = (q: string) => { const clean = q.replace(/\s*,\s*/g, ", ").replace(/^(, )+|(, )+$/g, "").trim(); const k = clean.toLowerCase(); if (clean && !seen.has(k)) { seen.add(k); queries.push(clean); } };
+  push([...parts, "India"].join(", "));
+  push([loc, district, state, "India"].filter(Boolean).join(", "));
+  push([loc, district, "India"].filter(Boolean).join(", "));
+  push([loc, state, "India"].filter(Boolean).join(", "));
+  push([district, state, "India"].filter(Boolean).join(", "));
+  push([loc, "India"].filter(Boolean).join(", "));
+  push([district, "India"].filter(Boolean).join(", "));
+  push(parts.join(", "));
+  return queries;
+}
+
 async function resolveFarmCoordinates(farm: FarmRow): Promise<{ lat: number; lon: number; source: "stored" | "geocoded"; geocodedName?: string }> {
   if (isValidCoord(farm.latitude, farm.longitude)) {
     return { lat: farm.latitude as number, lon: farm.longitude as number, source: "stored" };
@@ -158,16 +181,17 @@ export async function GET(req: Request) {
     const latParam = searchParams.get("lat");
     const lonParam = searchParams.get("lon");
     const city = searchParams.get("city");
+    const locationParam = searchParams.get("location");
     const forecast = searchParams.get("forecast") === "true";
     wantsForecast = forecast;
     const forceRefresh = searchParams.get("refresh") === "true";
 
     if (!isWeatherConfigured()) {
       // Without an API key we can still show the last saved weather.
-      if (!latParam && !forecast) {
+      if (!latParam && !forecast && !locationParam) {
         const saved = await latestStoredWeather(farmer.farmerId);
         if (saved) {
-          return NextResponse.json({ ok: true, weather: saved.weather, farmId: farmer.farmerId, cached: true, stale: true, savedAt: saved.savedAt.toISOString() });
+          return NextResponse.json({ ok: true, weather: saved.weather, farmId: farmer.farmerId, cached: true, stale: true, savedAt: saved.savedAt.toISOString(), staleReason: "Weather API is not configured on the server." });
         }
       }
       return NextResponse.json(
@@ -179,7 +203,7 @@ export async function GET(req: Request) {
     let latitude: number | null = null;
     let longitude: number | null = null;
     let farmId: number | null = null;
-    let locationSource: "coords" | "stored" | "geocoded" = "coords";
+    let locationSource: "coords" | "stored" | "geocoded" | "location" = "coords";
     let resolvedLocation: string | undefined;
 
     if (latParam && lonParam) {
@@ -188,6 +212,19 @@ export async function GET(req: Request) {
       if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
         return NextResponse.json({ ok: false, error: "Invalid 'lat' or 'lon' value.", code: "invalid_params" }, { status: 400 });
       }
+    } else if (locationParam && locationParam.trim()) {
+      // Ad-hoc weather lookup for a specific farm/location section (authenticated). Not cached to farm records.
+      const queries = buildQueriesFromString(locationParam.trim());
+      let geo: { lat: number; lon: number; name?: string; state?: string; country?: string } | null = null;
+      for (const q of queries) {
+        geo = await geocodeLocation(q);
+        if (geo) break;
+      }
+      if (!geo) {
+        return NextResponse.json({ ok: false, error: "Could not find weather for this location. Check the location details and try again.", code: "upstream" }, { status: 404 });
+      }
+      latitude = geo.lat; longitude = geo.lon; locationSource = "location";
+      resolvedLocation = [geo.name, geo.state, geo.country].filter(Boolean).join(", ") || locationParam.trim();
     } else if (city) {
       return NextResponse.json({ ok: false, error: "City lookup is not supported. Provide 'lat' and 'lon'.", code: "invalid_params" }, { status: 400 });
     } else {
@@ -218,7 +255,7 @@ export async function GET(req: Request) {
         if (cached) {
           const ageMin = (Date.now() - cached.savedAt.getTime()) / 60000;
           if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
-            return NextResponse.json({ ok: true, forecast: cached.payload, farmId, cached: true, savedAt: cached.savedAt.toISOString() });
+            return NextResponse.json({ ok: true, forecast: cached.payload, farmId, cached: true, savedAt: cached.savedAt.toISOString(), locationSource, resolvedLocation });
           }
         }
       }
@@ -227,21 +264,25 @@ export async function GET(req: Request) {
       return NextResponse.json({ ok: true, forecast: data, farmId, locationSource, resolvedLocation });
     }
 
-    if (farmId) {
-      const saved = await latestStoredWeather(farmId);
-      if (saved) {
-        const ageMin = (Date.now() - saved.savedAt.getTime()) / 60000;
-        if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
-          return NextResponse.json({ ok: true, weather: saved.weather, farmId, cached: true, savedAt: saved.savedAt.toISOString() });
-        }
+    // For ad-hoc location lookups, always fetch fresh (no farm cache/stale fallback).
+    if (!farmId) {
+      const data = await getCurrentWeather(latitude, longitude);
+      return NextResponse.json({ ok: true, weather: data, locationSource, resolvedLocation });
+    }
+
+    const saved = await latestStoredWeather(farmId);
+    if (saved) {
+      const ageMin = (Date.now() - saved.savedAt.getTime()) / 60000;
+      if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
+        return NextResponse.json({ ok: true, weather: saved.weather, farmId, cached: true, savedAt: saved.savedAt.toISOString(), locationSource, resolvedLocation });
       }
     }
     const data = await getCurrentWeather(latitude, longitude);
-    if (farmId) await storeWeatherRecord(farmId, data);
+    await storeWeatherRecord(farmId, data);
     return NextResponse.json({ ok: true, weather: data, farmId, locationSource, resolvedLocation });
   } catch (err: unknown) {
     if (err instanceof WeatherApiError) {
-      // The weather service failed (network, rate limit, bad key). Show the last saved data instead of an empty card.
+      // The weather service failed (network, rate limit, bad key). Show the last saved data for current farm only when not doing ad-hoc lookup.
       if (fallbackFarmId !== null) {
         if (wantsForecast) {
           const cached = await storedForecast(fallbackFarmId);
