@@ -35,16 +35,24 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mobile, password }),
       });
-      let data: any = {};
+      let data: { ok?: boolean; error?: string; farmerId?: number; name?: string; mobile?: string } = {};
       try { data = await res.json(); } catch {}
       if (!res.ok || !data.ok) {
-        setFormError(
-          data.error === "not_found"
-            ? t.login.notFound
-            : data.error === "invalid"
-            ? t.login.invalid
-            : "Could not login. Please try again."
-        );
+        if (res.status === 429) {
+          setFormError(t.login.invalid);
+        } else {
+          setFormError(
+            data.error === "not_found"
+              ? t.login.notFound
+              : data.error === "invalid"
+              ? t.login.invalid
+              : "Could not login. Please try again."
+          );
+        }
+        return;
+      }
+      if (!data.farmerId || !data.name || !data.mobile) {
+        setFormError("Could not login. Please try again.");
         return;
       }
       setAuthUser({ farmerId: data.farmerId, name: data.name, mobile: data.mobile });
@@ -69,7 +77,7 @@ export default function LoginPage() {
             <div>
               <h1 className="text-4xl font-black">{t.login.welcome}</h1>
               <p className="mt-3 max-w-md text-green-50">
-                {(t.login as any).dbAuth || "Login checks your mobile number and password from the BHOOMI database."}
+                {(t.login as { dbAuth?: string }).dbAuth || "Login checks your mobile number and password from the BHOOMI database."}
               </p>
             </div>
           </div>
@@ -89,7 +97,7 @@ export default function LoginPage() {
               </div>
               <h2 className="mt-2 text-2xl font-black text-[var(--forest)]">{t.login.title}</h2>
               <p className="mt-1 text-sm text-[var(--ink)]/70">
-                {(t.login as any).dbAuth || "Login uses the password you set during registration."}
+                {(t.login as { dbAuth?: string }).dbAuth || "Login uses the password you set during registration."}
               </p>
               <form onSubmit={onSubmit} className="mt-6 space-y-4">
                 {/* Mobile */}

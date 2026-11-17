@@ -7,6 +7,7 @@ import { Brand } from "@/components/Brand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n";
 import { isMobile, required } from "@/lib/validation";
+import { setAuthUser } from "@/lib/demoAuth";
 import type { Lang } from "@/types";
 
 export default function RegisterPage() {
@@ -37,11 +38,11 @@ export default function RegisterPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(f),
       });
-      let data: any = {};
+      let data: { ok?: boolean; error?: string; farmerId?: number; name?: string } = {};
       try { data = await res.json(); } catch {}
       if (!res.ok || !data.ok) {
         if (data.error === "exists") {
-          setErrors({ mobile: (t.register as any).exists || "This mobile number is already registered." });
+          setErrors({ mobile: (t.register as { exists?: string }).exists || "This mobile number is already registered." });
         } else if (data.error === "mobile") {
           setErrors({ mobile: t.common.invalidMobile });
         } else if (data.error === "password") {
@@ -51,10 +52,15 @@ export default function RegisterPage() {
         }
         return;
       }
+      if (!data.farmerId || !data.name) {
+        setFormError("Could not save. Please try again.");
+        return;
+      }
       sessionStorage.setItem(
         "bhoomi_reg_farmer",
         JSON.stringify({ farmerId: data.farmerId, name: data.name, mobile: f.mobile })
       );
+      setAuthUser({ farmerId: data.farmerId, name: data.name, mobile: f.mobile });
       router.push("/farm-registration");
     } catch {
       setFormError("Network/server error. Make sure the BHOOMI app server is running (npm run dev) and try again.");
@@ -75,7 +81,7 @@ export default function RegisterPage() {
           <h1 className="mt-1 text-2xl font-black text-[var(--forest)]">{t.register.title}</h1>
           <p className="mt-1 text-sm text-[var(--ink)]/70">{t.register.intro}</p>
           <p className="mt-2 rounded-xl bg-[var(--leaf-light)] p-3 text-xs font-semibold text-[var(--forest)]">
-            {(t.register as any).dbNote || "Your details are saved in the BHOOMI database. Password is stored securely (hashed), not as plain text."}
+            {(t.register as { dbNote?: string }).dbNote || "Your details are saved in the BHOOMI database. Password is stored securely (hashed), not as plain text."}
           </p>
           {formError && (
             <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>
