@@ -28,9 +28,6 @@ function normLoc(parts: (string | undefined | null)[]) {
   }
   return out.join(", ");
 }
-function secKey(title: string, location: string, extra = "") {
-  return [title, location, extra].map((v) => (v || "").trim().toLowerCase()).join("||");
-}
 
 export default function WeatherPage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
@@ -44,7 +41,10 @@ function Page() {
 
   const sections = useMemo(() => {
     const currentLocation = farm ? normLoc([farm.farm_location, farm.village, farm.district, farm.state]) : "";
+    const recordSig = (r: { farm_name?: string; location?: string; crop_name?: string; planting_date?: string }) =>
+      [r.farm_name, r.location, r.crop_name, r.planting_date].map((v) => (v || "").trim().toLowerCase()).join("||");
     const list: Array<{ key: string; title: string; location: string; subtitle: string; isCurrent: boolean }> = [];
+    const currentSig = farm ? recordSig({ farm_name: farm.farm_name, location: currentLocation, crop_name: farm.crop_name, planting_date: farm.planting_date }) : "";
     if (farm) {
       list.push({
         key: "current-farm",
@@ -57,13 +57,11 @@ function Page() {
     // Each saved history record as its own section with its own stored location.
     for (const r of crops) {
       const loc = normLoc([(r.location || "").trim() ? r.location : undefined]);
-      const key = `hist-${r.id}-${secKey(r.farm_name || "", loc, r.crop_name || "")}`;
-      // Skip if identical to current farm section (same name+location+crop context already shown as current)
-      if (farm && secKey(r.farm_name || "", loc, "") === secKey(farm.farm_name || "", currentLocation, "") && (r.crop_name || "") === (farm.crop_name || "")) {
-        // still include if planting differs? keep unique by full key below
-      }
+      const sig = recordSig({ farm_name: r.farm_name, location: loc, crop_name: r.crop_name, planting_date: r.planting_date });
+      // Skip history row that is the same as current farm record (avoids duplicate "vayal" section).
+      if (farm && sig && sig === currentSig) continue;
       list.push({
-        key,
+        key: `hist-${r.id}-${sig}`,
         title: r.farm_name || farm?.farm_name || "Farm record",
         location: loc,
         subtitle: [r.crop_name, r.planting_date, r.growth_stage].filter(Boolean).join(" · ") + (loc ? " · Saved record location" : ""),
@@ -72,9 +70,8 @@ function Page() {
     }
     const seen = new Set<string>();
     return list.filter((s) => {
-      const k = secKey(s.title, s.location, s.subtitle);
-      if (seen.has(k)) return false;
-      seen.add(k);
+      if (seen.has(s.key)) return false;
+      seen.add(s.key);
       return true;
     });
   }, [farm, crops]);
