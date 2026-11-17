@@ -7,10 +7,15 @@ import { DashboardExtras } from "@/components/DashboardExtras";
 import { useI18n } from "@/lib/i18n";
 
 type Sensor = { id: number | string; sensor_name?: string; sensor_id?: string; sensor_type?: string; status?: string };
-type Farm = { id?: number; farm_name?: string; crop_name?: string; soil_type?: string; farm_location?: string; village?: string; district?: string; state?: string; farm_area?: string | number; area_unit?: string; growth_stage?: string };
+type Farm = { id?: number; farm_name?: string; crop_name?: string; soil_type?: string; farm_location?: string; village?: string; district?: string; state?: string; farm_area?: string | number; area_unit?: string; growth_stage?: string; planting_date?: string };
+type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting_date?: string; growth_stage?: string; soil_type?: string; location?: string };
 type MeData = { farmer?: { name?: string }; farm?: Farm | null; sensors?: Sensor[] } | null;
 type SummaryData = { latest?: { moisture?: { value?: number }; air_temperature?: { value?: number }; soil_temperature?: { value?: number }; humidity?: { value?: number } }; level?: string; counts?: { lastReadingAt?: string } } | null;
 type HistoryReading = { id: number | string; sensor_id?: string; moisture?: number | null; air_temperature?: number | null; temperature?: number | null; humidity?: number | null; recorded_at: string; source?: string };
+
+function farmKey(r: { farm_name?: string; location?: string; crop_name?: string; soil_type?: string; planting_date?: string; growth_stage?: string }) {
+  return [r.farm_name, r.location, r.crop_name, r.soil_type, r.planting_date, r.growth_stage].map((v) => (v || "").trim().toLowerCase()).join("|");
+}
 
 function exampleHistory(): HistoryReading[] {
   const base = Date.now();
@@ -34,26 +39,30 @@ function Dash() {
   const [summary, setSummary] = useState<SummaryData>(null);
   const [history, setHistory] = useState<HistoryReading[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [farmRecords, setFarmRecords] = useState<CropRecord[]>([]);
 
   const loadDashboard = useCallback(async (cancelledRef?: { current: boolean }, showLoading = false) => {
     if (showLoading) { setDataLoading(true); setHistoryLoading(true); }
     try {
-      const [meRes, sumRes, sensRes, histRes] = await Promise.all([
+      const [meRes, sumRes, sensRes, histRes, cropRes] = await Promise.all([
         fetch("/api/me", { cache: "no-store" }),
         fetch("/api/sensors/summary?range=24h", { cache: "no-store" }),
         fetch("/api/sensors", { cache: "no-store" }),
         fetch("/api/sensors/readings?limit=8", { cache: "no-store" }),
+        fetch("/api/crop-history", { cache: "no-store" }),
       ]);
       const d = await meRes.json().catch(() => null);
       const s = await sumRes.json().catch(() => null);
       const sr = await sensRes.json().catch(() => null);
       const h = await histRes.json().catch(() => null);
+      const c = await cropRes.json().catch(() => null);
       if (cancelledRef?.current) return;
       const sensors = Array.isArray(sr?.sensors) ? sr.sensors : (Array.isArray(d?.sensors) ? d.sensors : []);
       setData({ ...(d || {}), sensors, farm: d?.farm ?? null });
       setSummary(s?.ok ? s : null);
       setHistory(h?.ok && Array.isArray(h.readings) ? h.readings : []);
-    } catch { if (!cancelledRef?.current) { setData(null); setHistory([]); } }
+      setFarmRecords(c?.ok && Array.isArray(c.crops) ? c.crops : []);
+    } catch { if (!cancelledRef?.current) { setData(null); setHistory([]); setFarmRecords([]); } }
     finally { if (!cancelledRef?.current) { setDataLoading(false); setHistoryLoading(false); } }
   }, []);
 
@@ -76,6 +85,16 @@ function Dash() {
   const sensors = data?.sensors || [];
   const activeSensors = sensors.filter((s) => s.status === "active").length;
   const latest = summary?.latest || {};
+  const currentLocation = [...new Set([farm?.farm_location, farm?.village, farm?.district, farm?.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ");
+  const currentRecord = farm ? { farm_name: farm.farm_name, crop_name: farm.crop_name, planting_date: (farm as { planting_date?: string }).planting_date, growth_stage: farm.growth_stage, soil_type: farm.soil_type, location: currentLocation } : null;
+  let farmCountRows = [...farmRecords];
+  if (currentRecord) {
+    const ck = farmKey(currentRecord);
+    if (!farmCountRows.some((r) => farmKey(r) === ck)) farmCountRows = [currentRecord as CropRecord, ...farmCountRows];
+  }
+  const seenF = new Set<string>();
+  farmCountRows = farmCountRows.filter((r) => { const k = farmKey(r); if (seenF.has(k)) return false; seenF.add(k); return true; });
+  const farmCount = dataLoading ? "…" : String(farm ? farmCountRows.length : 0);
   const moistureNow = latest?.moisture?.value;
   const tempNow = latest?.air_temperature?.value ?? latest?.soil_temperature?.value;
   const humidityNow = latest?.humidity?.value;
@@ -92,7 +111,7 @@ function Dash() {
           <h2 className="text-2xl font-black text-[var(--forest)] md:text-3xl">{t.dashboard.welcome}, {farmer?.name || "Farmer"}</h2>
           <p className="mt-1 text-sm text-[var(--ink)]/70">{a.dash.overview}</p>
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            <Stat label={a.dash.totalFarms} value={dataLoading ? "…" : farm ? "1" : "0"} icon={<Tractor className="h-5 w-5" />} />
+            <Stat label={a.dash.totalFarms} value={farmCount} icon={<Tractor className="h-5 w-5" />} />
             <Stat label={a.dash.totalSensors} value={dataLoading ? "…" : String(sensors.length)} icon={<Radio className="h-5 w-5" />} />
             <Stat label={a.dash.activeSensors} value={dataLoading ? "…" : String(activeSensors)} icon={<Activity className="h-5 w-5" />} />
             <Stat label={a.dash.avgMoisture} value={dataLoading ? "…" : moistureNow == null ? "–" : `${moistureNow}%`} icon={<Droplets className="h-5 w-5" />} />
@@ -156,7 +175,7 @@ function Dash() {
                     })}</tbody>
                   </table>
                 </div>
-                <p className="mt-2 text-xs text-[var(--ink)]/60">{showExample ? "Showing 5 example records." : `Showing ${rows.length} recent record(s). Farm: ${farm ? "1" : "0"} · Sensors: ${sensors.length}.`}</p>
+                <p className="mt-2 text-xs text-[var(--ink)]/60">{showExample ? "Showing 5 example records." : `Showing ${rows.length} recent record(s). Farms: ${farmCount} · Sensors: ${sensors.length}.`}</p>
               </div>
             );
           })()}
