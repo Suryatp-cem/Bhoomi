@@ -5,25 +5,71 @@ import { SessionGuard } from "@/components/SessionGuard";
 
 export default function SensorDataInputPage() { return <SessionGuard><Page /></SessionGuard>; }
 
+type FieldErrors = Record<string, string>;
+const FIELD_LABEL: Record<string, string> = {
+  sensor_id: "Sensor ID",
+  moisture: "Soil moisture",
+  temperature: "Air temperature",
+  humidity: "Humidity",
+  water_level: "Water level",
+  rainfall: "Rainfall",
+  recorded_at: "Recorded time",
+};
+
 function Page() {
   const [form, setForm] = useState({ sensor_id: "SENSOR-001", moisture: "42", temperature: "29", humidity: "68", water_level: "55", rainfall: "0" });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
-  const set = (k: keyof typeof form, v: string) => { setForm((p) => ({ ...p, [k]: v })); setMsg(null); };
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [generalErrors, setGeneralErrors] = useState<string[]>([]);
+  const set = (k: keyof typeof form, v: string) => {
+    setForm((p) => ({ ...p, [k]: v }));
+    setMsg(null);
+    setFieldErrors((p) => { const n = { ...p }; delete n[k]; return n; });
+    setGeneralErrors([]);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
+    setFieldErrors({});
+    setGeneralErrors([]);
+    const body: Record<string, unknown> = { sensor_id: form.sensor_id.trim(), sensor_type: "soil" };
+    const localErrors: FieldErrors = {};
+    if (!form.sensor_id.trim()) localErrors.sensor_id = "Sensor ID is required.";
+    (["moisture","temperature","humidity","water_level","rainfall"] as const).forEach((k) => {
+      const v = form[k].trim();
+      if (v === "") return;
+      const n = Number(v);
+      if (!Number.isFinite(n)) localErrors[k] = `${FIELD_LABEL[k]} must be a valid number.`; else body[k] = n;
+    });
+    if (Object.keys(localErrors).length) {
+      setFieldErrors(localErrors);
+      setMsg({ type: "err", text: "Please fix the highlighted field(s) and try again." });
+      return;
+    }
     setBusy(true);
     try {
-      const body: Record<string, unknown> = { sensor_id: form.sensor_id.trim(), sensor_type: "soil" };
-      (["moisture","temperature","humidity","water_level","rainfall"] as const).forEach((k) => {
-        const v = form[k].trim();
-        if (v !== "") body[k] = Number(v);
-      });
       const res = await fetch("/api/sensors/readings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j.ok) { setMsg({ type: "err", text: (j.error as string) || "Failed to submit reading." }); return; }
+      if (!res.ok || !j.ok) {
+        const fe: FieldErrors = {};
+        const ge: string[] = [];
+        const errs = Array.isArray(j.errors) ? j.errors : [];
+        for (const e of errs) {
+          if (e && typeof e === "object" && typeof e.field === "string" && typeof e.message === "string") {
+            fe[e.field] = e.message;
+          } else if (typeof e === "string") {
+            ge.push(e);
+          }
+        }
+        const msgText = typeof j.error === "string" ? j.error : "Failed to submit reading.";
+        if (msgText && ge.length === 0 && Object.keys(fe).length === 0) ge.push(msgText);
+        setFieldErrors(fe);
+        setGeneralErrors(ge);
+        setMsg({ type: "err", text: ge[0] || "Invalid value(s). See the highlighted field(s) below." });
+        return;
+      }
       setMsg({ type: "ok", text: "Reading submitted successfully. It will appear in Field Monitoring and Sensor History." });
     } catch {
       setMsg({ type: "err", text: "Network/server error." });
@@ -33,26 +79,37 @@ function Page() {
   return (
     <AppShell>
       <div className="mx-auto max-w-2xl space-y-6">
-        <div className="rounded-xl border border-dashed border-[var(--leaf)]/40 bg-[var(--leaf-light)] p-4 text-sm text-[var(--forest)]">
-          <p className="font-bold">Example / test input</p>
-          <p className="mt-1">This form submits a real reading to <code>/api/sensors/readings</code> for your logged-in farm. Sample values are prefilled (e.g. Sensor ID <code>SENSOR-001</code>, Moisture 42%, Temp 29°C, Humidity 68%). Change them and submit to verify the system end-to-end.</p>
-        </div>
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Submit sensor reading</h2>
           <form onSubmit={submit} className="mt-5 grid gap-4 sm:grid-cols-2">
-            <label className="sm:col-span-2 text-sm"><span className="label">Sensor ID</span><input className="field" value={form.sensor_id} onChange={(e)=>set("sensor_id", e.target.value)} placeholder="e.g. SENSOR-001" required /></label>
-            <label className="text-sm"><span className="label">Soil moisture (%)</span><input className="field" type="number" step="0.1" value={form.moisture} onChange={(e)=>set("moisture", e.target.value)} /></label>
-            <label className="text-sm"><span className="label">Air temperature (°C)</span><input className="field" type="number" step="0.1" value={form.temperature} onChange={(e)=>set("temperature", e.target.value)} /></label>
-            <label className="text-sm"><span className="label">Humidity (%)</span><input className="field" type="number" step="0.1" value={form.humidity} onChange={(e)=>set("humidity", e.target.value)} /></label>
-            <label className="text-sm"><span className="label">Water level (%)</span><input className="field" type="number" step="0.1" value={form.water_level} onChange={(e)=>set("water_level", e.target.value)} /></label>
-            <label className="text-sm"><span className="label">Rainfall (mm)</span><input className="field" type="number" step="0.1" value={form.rainfall} onChange={(e)=>set("rainfall", e.target.value)} /></label>
+            <label className="sm:col-span-2 text-sm"><span className="label">Sensor ID</span><input className={`field ${fieldErrors.sensor_id ? "border-red-500" : ""}`} value={form.sensor_id} onChange={(e)=>set("sensor_id", e.target.value)} placeholder="e.g. SENSOR-001" required />{fieldErrors.sensor_id && <span className="mt-1 block text-xs font-semibold text-red-700">{fieldErrors.sensor_id}</span>}</label>
+            <Field label="Soil moisture (%)" value={form.moisture} onChange={(v)=>set("moisture", v)} error={fieldErrors.moisture} />
+            <Field label="Air temperature (°C)" value={form.temperature} onChange={(v)=>set("temperature", v)} error={fieldErrors.temperature || fieldErrors.air_temperature} />
+            <Field label="Humidity (%)" value={form.humidity} onChange={(v)=>set("humidity", v)} error={fieldErrors.humidity} />
+            <Field label="Water level (%)" value={form.water_level} onChange={(v)=>set("water_level", v)} error={fieldErrors.water_level} />
+            <Field label="Rainfall (mm)" value={form.rainfall} onChange={(v)=>set("rainfall", v)} error={fieldErrors.rainfall} />
+            {(generalErrors.length > 0 || Object.keys(fieldErrors).length > 0) && msg?.type === "err" && (
+              <div className="sm:col-span-2 rounded-xl bg-red-50 p-3 text-sm text-red-800">
+                <p className="font-semibold">Could not submit reading:</p>
+                <ul className="mt-1 list-disc pl-5 space-y-0.5">
+                  {generalErrors.map((e,i)=><li key={i}>{e}</li>)}
+                  {Object.entries(fieldErrors).map(([k,v]) => <li key={k}><b>{FIELD_LABEL[k] || k}:</b> {v}</li>)}
+                </ul>
+              </div>
+            )}
             <div className="sm:col-span-2 flex flex-wrap gap-3 items-center">
               <button type="submit" disabled={busy} className="btn-primary disabled:opacity-60">{busy ? "Submitting..." : "Submit reading"}</button>
-              {msg && <span className={`text-sm font-semibold ${msg.type === "ok" ? "text-green-700" : "text-red-700"}`}>{msg.text}</span>}
+              {msg?.type === "ok" && <span className="text-sm font-semibold text-green-700">{msg.text}</span>}
             </div>
           </form>
         </div>
       </div>
     </AppShell>
+  );
+}
+
+function Field({ label, value, onChange, error }: { label: string; value: string; onChange: (v: string) => void; error?: string }) {
+  return (
+    <label className="text-sm"><span className="label">{label}</span><input className={`field ${error ? "border-red-500" : ""}`} type="number" step="0.1" value={value} onChange={(e)=>onChange(e.target.value)} />{error && <span className="mt-1 block text-xs font-semibold text-red-700">{error}</span>}</label>
   );
 }

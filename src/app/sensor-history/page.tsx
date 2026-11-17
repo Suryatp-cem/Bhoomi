@@ -22,30 +22,6 @@ type Reading = {
   recorded_at: string;
 };
 
-function makeExampleReadings(): Reading[] {
-  const base = Date.now();
-  return Array.from({ length: 10 }).map((_, i) => {
-    const t = new Date(base - (9 - i) * 3 * 60 * 60 * 1000);
-    const moisture = 38 + Math.round(8 * Math.sin(i / 2));
-    const humidity = 55 + Math.round(10 * Math.cos(i / 3));
-    return {
-      id: i + 1,
-      sensor_id: i % 2 === 0 ? "SENSOR-001" : "SENSOR-002",
-      moisture,
-      soil_temperature: 24 + (i % 3),
-      air_temperature: 28 + (i % 4),
-      temperature: 28 + (i % 4),
-      humidity,
-      rainfall: i === 6 ? 2 : 0,
-      water_level: 50 + (i % 5),
-      status: "valid",
-      quality_flag: "ok",
-      source: "iot_gateway_rest",
-      recorded_at: t.toISOString(),
-    };
-  });
-}
-
 export default function SensorHistoryPage() {
   return (
     <SessionGuard>
@@ -111,17 +87,15 @@ function History() {
     };
   }, [page]);
 
-  const showExample = !loading && !error && readings.length === 0;
-  const displayReadings = showExample ? makeExampleReadings() : readings;
   const farmName = farm?.farm_name || farm?.name || "Farm";
 
   const moisturePoints = useMemo(() => {
-    const asc = [...displayReadings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
+    const asc = [...readings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
     return asc.map((r) => ({ t: r.recorded_at, value: r.moisture == null ? null : Number(r.moisture) }));
-  }, [displayReadings]);
+  }, [readings]);
 
   const trendPoints = useMemo(() => {
-    const asc = [...displayReadings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
+    const asc = [...readings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
     return asc.map((r) => {
       const v =
         chartMetric === "air_temperature"
@@ -129,7 +103,7 @@ function History() {
           : (r as unknown as Record<string, number | null>)[chartMetric];
       return { t: r.recorded_at, value: v == null ? null : Number(v) };
     });
-  }, [displayReadings, chartMetric]);
+  }, [readings, chartMetric]);
 
   const [nowMs] = useState(() => Date.now());
   const rangeFrom = moisturePoints.length ? new Date(moisturePoints[0].t).getTime() : nowMs - 86400000;
@@ -141,8 +115,9 @@ function History() {
     rainfall: { label: "Rainfall", unit: " mm", color: "#2563eb", yMin: 0 as number | undefined, yMax: undefined as number | undefined },
   } as const;
   const cfg = metricCfg[chartMetric];
-  const pages = Math.max(1, Math.ceil((showExample ? displayReadings.length : total) / limit));
+  const pages = Math.max(1, Math.ceil(total / limit));
   const exportHref = "/api/sensors/readings?format=csv&limit=5000";
+  const hasReadings = readings.length > 0;
 
   return (
     <AppShell>
@@ -151,36 +126,30 @@ function History() {
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <h2 className="text-xl font-black text-[var(--forest)]">Historical sensor readings</h2>
-              <p className="text-sm text-[var(--ink)]/70">
-                Readings stored for your farm. When no real data exists yet, an example is shown below so you can see how this module works.
-              </p>
             </div>
             <a href={exportHref} className="btn-outline">
               <Download size={16} />
               Export CSV
             </a>
           </div>
-          {showExample && (
-            <div className="mt-4 rounded-xl border border-dashed border-[var(--leaf)]/40 bg-[var(--leaf-light)] p-4 text-sm text-[var(--forest)]">
-              <p className="font-bold">Example data (not from your sensors)</p>
-              <p className="mt-1">
-                No stored readings found yet. This sample shows how sensor history looks (timestamps, sensors, moisture, temperature, humidity, etc.).
-                Add real readings from <span className="font-semibold">Sensor Data Input</span> and they will replace this example.
-              </p>
-            </div>
-          )}
         </div>
 
         {error && <p className="rounded-xl bg-red-50 p-4 text-sm font-semibold text-red-800">{error}</p>}
         {loading && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading historical readings...</p>}
 
-        {!loading && (
+        {!loading && !error && !hasReadings && (
+          <div className="card p-6">
+            <p className="text-sm text-[var(--ink)]/70">No sensor readings recorded yet.</p>
+          </div>
+        )}
+
+        {!loading && hasReadings && (
           <>
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="card p-5 overflow-hidden">
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <h3 className="text-lg font-black text-[var(--forest)]">Readings summary</h3>
-                  <div className="text-sm text-[var(--ink)]/70">{showExample ? `${displayReadings.length} example rows` : `Latest first · ${total} total`}</div>
+                  <div className="text-sm text-[var(--ink)]/70">Latest first · {total} total</div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-sm">
@@ -193,7 +162,7 @@ function History() {
                       </tr>
                     </thead>
                     <tbody>
-                      {displayReadings.slice(0, 10).map((r) => (
+                      {readings.slice(0, 10).map((r) => (
                         <tr key={`${r.id}-${r.recorded_at}`} className="border-b border-[var(--forest)]/5">
                           <td className="py-2 pr-4 whitespace-nowrap">
                             {new Date(r.recorded_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
@@ -206,7 +175,7 @@ function History() {
                     </tbody>
                   </table>
                 </div>
-                {!showExample && pages > 1 && (
+                {pages > 1 && (
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
                     <div>
                       Page {page} of {pages}
@@ -225,7 +194,6 @@ function History() {
 
               <div className="card p-5">
                 <h3 className="text-lg font-black text-[var(--forest)]">Soil moisture trend</h3>
-                <p className="text-sm text-[var(--ink)]/70 mt-1">Trend from {showExample ? "example" : "stored"} readings.</p>
                 <div className="mt-4">
                   <TrendChart
                     points={moisturePoints}
@@ -276,7 +244,7 @@ function History() {
             <div className="card p-5 overflow-hidden">
               <div className="flex items-center justify-between gap-3 mb-3">
                 <h3 className="text-lg font-black text-[var(--forest)]">Detailed readings</h3>
-                <div className="text-sm text-[var(--ink)]/70">{showExample ? "Example records" : "Stored records"}</div>
+                <div className="text-sm text-[var(--ink)]/70">Stored records</div>
               </div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
@@ -295,7 +263,7 @@ function History() {
                     </tr>
                   </thead>
                   <tbody>
-                    {displayReadings.map((r) => {
+                    {readings.map((r) => {
                       const air = r.air_temperature ?? r.temperature;
                       return (
                         <tr key={`d-${r.id}-${r.recorded_at}`} className="border-b border-[var(--forest)]/5 align-top">
