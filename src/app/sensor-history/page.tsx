@@ -138,8 +138,39 @@ function History() {
         {loading && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading historical readings...</p>}
 
         {!loading && !error && !hasReadings && (
-          <div className="card p-6">
-            <p className="text-sm text-[var(--ink)]/70">No sensor readings recorded yet.</p>
+          <div className="space-y-6">
+            <div className="card p-6">
+              <p className="text-sm text-[var(--ink)]/70">No sensor readings recorded yet. Submit a reading from Sensor Data Input to see stored history and trends.</p>
+            </div>
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="card p-5 overflow-hidden">
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <h3 className="text-lg font-black text-[var(--forest)]">Readings summary (example)</h3>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-sm">
+                    <thead><tr className="border-b border-[var(--forest)]/10 text-left text-[var(--forest)]"><th className="py-2 pr-4 font-bold">Timestamp</th><th className="py-2 pr-4 font-bold">Sensor</th><th className="py-2 pr-4 font-bold">Moisture</th><th className="py-2 pr-4 font-bold">Humidity</th></tr></thead>
+                    <tbody>{[{t:nowMs-14400000,s:"SENSOR-001",m:42,h:68},{t:nowMs-10800000,s:"SENSOR-001",m:39,h:66},{t:nowMs-7200000,s:"SENSOR-002",m:45,h:70},{t:nowMs-3600000,s:"SENSOR-001",m:38,h:64},{t:nowMs,s:"SENSOR-002",m:41,h:67}].map((r,i)=>(<tr key={i} className="border-b border-[var(--forest)]/5"><td className="py-2 pr-4 whitespace-nowrap">{new Date(r.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td><td className="py-2 pr-4 font-medium">{r.s}</td><td className="py-2 pr-4">{r.m}%</td><td className="py-2 pr-4">{r.h}%</td></tr>))}</tbody>
+                  </table>
+                </div>
+              </div>
+              <div className="card p-5">
+                <h3 className="text-lg font-black text-[var(--forest)]">Soil moisture trend (example)</h3>
+                <div className="mt-4">
+                  <TrendChart
+                    points={[{t:new Date(nowMs-14400000).toISOString(),value:42},{t:new Date(nowMs-10800000).toISOString(),value:39},{t:new Date(nowMs-7200000).toISOString(),value:45},{t:new Date(nowMs-3600000).toISOString(),value:38},{t:new Date(nowMs).toISOString(),value:41}]}
+                    from={nowMs-14400000}
+                    to={nowMs}
+                    unit="%"
+                    label="Soil moisture"
+                    color="#3d8b40"
+                    yMin={0}
+                    yMax={100}
+                    emptyText="No soil moisture readings available to plot this chart."
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         )}
 

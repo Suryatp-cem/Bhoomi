@@ -37,11 +37,12 @@ function Page() {
     const body: Record<string, unknown> = { sensor_id: form.sensor_id.trim(), sensor_type: "soil" };
     const localErrors: FieldErrors = {};
     if (!form.sensor_id.trim()) localErrors.sensor_id = "Sensor ID is required.";
-    (["moisture","temperature","humidity","water_level","rainfall"] as const).forEach((k) => {
+    const map: Record<string, string> = { moisture: "soil_moisture", temperature: "air_temperature", humidity: "humidity", water_level: "water_level", rainfall: "rainfall" };
+    (Object.keys(map) as Array<keyof typeof form>).forEach((k) => {
       const v = form[k].trim();
       if (v === "") return;
       const n = Number(v);
-      if (!Number.isFinite(n)) localErrors[k] = `${FIELD_LABEL[k]} must be a valid number.`; else body[k] = n;
+      if (!Number.isFinite(n)) localErrors[k] = `${FIELD_LABEL[k]} must be a valid number.`; else body[map[k]] = n;
     });
     if (Object.keys(localErrors).length) {
       setFieldErrors(localErrors);
