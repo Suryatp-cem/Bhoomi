@@ -3,13 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 
-type Summary = {
-  level?: "low" | "ok" | "high" | "unknown";
-  latest?: { moisture?: { value: number | null } | null };
-  advisory?: { code?: string; moisture?: number | null; rainChance?: number | null };
-  ideal?: { min: number; max: number };
-  rain?: { chancePercent?: number } | null;
-};
 type FarmPrediction = {
   farmId: number;
   farmRecordId?: number;
@@ -36,7 +29,6 @@ const PROVISIONAL = "Uses a model trained with a provisional label (not scientif
 export default function IrrigationAndSchedulePage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
   const [farm, setFarm] = useState<{ farm_name?: string } | null>(null);
-  const [sum, setSum] = useState<Summary | null>(null);
   const [ml, setMl] = useState<MlResponse | null>(null);
   const [mlLoading, setMlLoading] = useState(false);
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
@@ -44,12 +36,14 @@ function Page() {
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([fetch("/api/me",{cache:"no-store"}), fetch("/api/sensors/summary?range=24h",{cache:"no-store"})]).then(async([a,b])=>{
-      const mj = await a.json().catch(()=>null); const sj = await b.json().catch(()=>null);
-      setFarm(mj?.farm || null); setSum(sj?.ok ? sj : null);
-      const fid = mj?.farm?.id || mj?.farmer?.farmerId || "default";
-      try { const raw = localStorage.getItem(`bhoomi_schedule_${fid}`); setSchedule(raw ? JSON.parse(raw) : []); } catch { setSchedule([]); }
-    });
+    fetch("/api/me", { cache: "no-store" })
+      .then(async (a) => {
+        const mj = await a.json().catch(() => null);
+        setFarm(mj?.farm || null);
+        const fid = mj?.farm?.id || mj?.farmer?.farmerId || "default";
+        try { const raw = localStorage.getItem(`bhoomi_schedule_${fid}`); setSchedule(raw ? JSON.parse(raw) : []); } catch { setSchedule([]); }
+      })
+      .catch(() => {});
   }, []);
 
   const loadMl = useCallback(async () => {
@@ -72,11 +66,6 @@ function Page() {
     setSchedule(items);
     try { localStorage.setItem(farmIdKey, JSON.stringify(items)); } catch {}
   };
-
-  const need = sum?.level === "low" ? "Watering needed" : sum?.level === "high" ? "No watering needed (reduce/avoid)" : sum?.level === "ok" ? "No urgent watering needed" : "Insufficient data";
-  const needColor = sum?.level === "low" ? "bg-red-50 text-red-800" : sum?.level === "high" ? "bg-blue-50 text-blue-900" : sum?.level === "ok" ? "bg-green-50 text-green-800" : "bg-amber-50 text-amber-900";
-  const moisture = sum?.latest?.moisture?.value;
-  const rain = sum?.rain?.chancePercent ?? sum?.advisory?.rainChance;
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,22 +107,6 @@ function Page() {
               <FarmPredictionCard key={`${f.farmId}-${f.farmRecordId ?? f.farmName}`} farm={f} />
             ))}
           </div>
-        </div>
-
-        <div className="card p-6">
-          <h2 className="text-xl font-black text-[var(--forest)]">Irrigation guidance (rule-based)</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Based on available sensor readings and farm context (threshold rules), shown alongside ML predictions for comparison.</p>
-          <div className={`mt-4 rounded-xl p-4 text-sm font-semibold ${needColor}`}>{need}{sum?.advisory?.code ? ` · ${String(sum.advisory.code).replace(/_/g," ")}` : ""}</div>
-          <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
-            {([
-              ["Current soil moisture", moisture == null ? "No reading" : `${moisture}%`],
-              ["Ideal moisture range", sum?.ideal ? `${sum.ideal.min}%–${sum.ideal.max}%` : "–"],
-              ["Rain chance (24h)", rain == null ? "Not available" : `${rain}%`],
-              ["Suggestion", sum?.level === "low" ? "Consider watering if rain is unlikely." : sum?.level === "high" ? "Delay watering and check drainage." : sum?.level === "ok" ? "Monitor; water as per crop needs." : "Add sensor readings for guidance."],
-            ] as [string,string][]).map(([k,v])=>(
-              <div key={k} className="rounded-xl bg-[var(--cream)] p-4"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="mt-1">{v}</dd></div>
-            ))}
-          </dl>
         </div>
 
         <div className="card p-6">
