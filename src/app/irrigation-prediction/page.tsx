@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 
@@ -10,15 +10,37 @@ type Summary = {
   ideal?: { min: number; max: number };
   rain?: { chancePercent?: number } | null;
 };
+type MlPrediction = {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  prediction?: {
+    value: number | string;
+    irrigation_needed: boolean;
+    label: string;
+    confidence: number | null;
+    probabilities: Record<string, number> | null;
+    provisional_label: boolean;
+    label_rule?: string;
+    note?: string;
+  };
+  inputs?: {
+    features_sent?: Record<string, number | null>;
+    missing_features?: string[];
+    sources?: Record<string, unknown>;
+  };
+};
 type ScheduleItem = { id: string; farm: string; frequency: "daily" | "weekly"; timesPerDay: number; days: string[]; time: string; durationMin: number; quantity: string; notes: string; status: "planned" | "done" };
 
 const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
-const empty = { frequency: "daily" as "daily"|"weekly", timesPerDay: 1, days: ["Mon","Wed","Fri"], time: "06:00", durationMin: 30, quantity: "", notes: "", status: "planned" as "planned"|"done" };
+const empty = { frequency: "daily" as "daily"|"weekly", timesPerDay: 1, days: ["Mon","Wed","Thu","Fri"], time: "06:00", durationMin: 30, quantity: "", notes: "", status: "planned" as "planned"|"done" };
 
 export default function IrrigationAndSchedulePage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
   const [farm, setFarm] = useState<{ farm_name?: string } | null>(null);
   const [sum, setSum] = useState<Summary | null>(null);
+  const [ml, setMl] = useState<MlPrediction | null>(null);
+  const [mlLoading, setMlLoading] = useState(false);
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
   const [form, setForm] = useState(empty);
   const [msg, setMsg] = useState<string | null>(null);
@@ -31,6 +53,21 @@ function Page() {
       try { const raw = localStorage.getItem(`bhoomi_schedule_${fid}`); setSchedule(raw ? JSON.parse(raw) : []); } catch { setSchedule([]); }
     });
   }, []);
+
+  const loadMl = useCallback(async () => {
+    setMlLoading(true);
+    try {
+      const res = await fetch("/api/ml/predict", { cache: "no-store" });
+      const j = await res.json().catch(() => ({}));
+      setMl({ ok: !!j?.ok, ...j });
+    } catch {
+      setMl({ ok: false, error: "Could not reach prediction service." });
+    } finally {
+      setMlLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { const t = setTimeout(() => { void loadMl(); }, 0); return () => clearTimeout(t); }, [loadMl]);
 
   const farmIdKey = useMemo(() => "bhoomi_schedule_default", []);
   const saveSchedule = (items: ScheduleItem[]) => {
@@ -55,12 +92,51 @@ function Page() {
   const remove = (id: string) => saveSchedule(schedule.filter(s=>s.id!==id));
   const toggleStatus = (id: string) => saveSchedule(schedule.map(s=>s.id===id?{...s,status:s.status==="planned"?"done":"planned"}:s));
 
+  const confPct = ml?.prediction?.confidence != null ? Math.round(ml.prediction.confidence * 100) : null;
+
   return (
     <AppShell>
       <div className="space-y-6">
         <div className="card p-6">
-          <h2 className="text-xl font-black text-[var(--forest)]">Irrigation prediction (rule-based)</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Based on available sensor readings and farm context (not a trained ML model). No predictions are fabricated.</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-black text-[var(--forest)]">ML irrigation prediction</h2>
+              <p className="mt-1 text-sm text-[var(--ink)]/70">Generated from your stored sensor and weather data via the local ML service. Uses a model with a <b>provisional label</b> (not scientifically validated).</p>
+            </div>
+            <button type="button" className="btn-outline text-sm" onClick={() => void loadMl()} disabled={mlLoading}>{mlLoading ? "Predicting..." : "Refresh prediction"}</button>
+          </div>
+
+          {mlLoading && <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Generating prediction from available data...</p>}
+          {!mlLoading && ml && !ml.ok && (
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <p className="font-semibold">Prediction unavailable</p>
+              <p className="mt-1">{ml.error || "Unable to generate prediction."}</p>
+              {ml.code === "ml_unavailable" && <p className="mt-1 text-xs">Start the FastAPI ML service (see README / <code>ml-service</code>) and ensure <code>ML_SERVICE_URL</code> points to it.</p>}
+              {ml.code === "no_data" && <p className="mt-1 text-xs">Add sensor readings and/or fetch weather for your farm, then refresh.</p>}
+            </div>
+          )}
+          {!mlLoading && ml?.ok && ml.prediction && (
+            <div className="mt-4 space-y-3">
+              <div className={`rounded-xl p-4 ${ml.prediction.irrigation_needed ? "bg-red-50 text-red-800" : "bg-green-50 text-green-800"}`}>
+                <div className="text-sm font-semibold">Model output</div>
+                <div className="mt-1 text-lg font-black">{ml.prediction.label}</div>
+                <div className="mt-1 text-sm">Confidence: <b>{confPct == null ? "Not available" : `${confPct}%`}</b>{ml.prediction.probabilities ? <span className="ml-2 text-xs opacity-80">(probabilities: {Object.entries(ml.prediction.probabilities).map(([k,v])=>`${k}: ${Math.round(v*100)}%`).join(", ")})</span> : null}</div>
+              </div>
+              <p className="text-xs text-[var(--ink)]/70"><b>Note:</b> {ml.prediction.note || "Provisional label model; not scientifically validated."} {ml.prediction.label_rule ? `Label rule used in training: ${ml.prediction.label_rule}.` : ""}</p>
+              {Array.isArray(ml.inputs?.missing_features) && ml.inputs!.missing_features!.length > 0 && (
+                <details className="rounded-xl bg-[var(--cream)] p-3 text-sm">
+                  <summary className="cursor-pointer font-semibold text-[var(--forest)]">Input details & missing features</summary>
+                  <p className="mt-2 text-xs text-[var(--ink)]/70">Features not available from stored farm/sensor/weather data were sent as missing and may be imputed by the model pipeline. No fake sensor data was used.</p>
+                  <div className="mt-2 text-xs"><b>Missing/imputed:</b> {ml.inputs!.missing_features!.join(", ")}</div>
+                </details>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="card p-6">
+          <h2 className="text-xl font-black text-[var(--forest)]">Irrigation guidance (rule-based)</h2>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Based on available sensor readings and farm context (threshold rules), shown alongside the ML prediction for comparison.</p>
           <div className={`mt-4 rounded-xl p-4 text-sm font-semibold ${needColor}`}>{need}{sum?.advisory?.code ? ` · ${String(sum.advisory.code).replace(/_/g," ")}` : ""}</div>
           <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
             {([
@@ -72,8 +148,6 @@ function Page() {
               <div key={k} className="rounded-xl bg-[var(--cream)] p-4"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="mt-1">{v}</dd></div>
             ))}
           </dl>
-          {sum?.level === "low" && <p className="mt-3 text-sm font-semibold text-[var(--forest)]">Chance to water: <b>Yes</b> — create or adjust a schedule below.</p>}
-          {sum?.level && sum.level !== "low" && <p className="mt-3 text-sm font-semibold text-[var(--forest)]">Chance to water now: <b>Low/monitor</b> — you can still plan a routine schedule below.</p>}
         </div>
 
         <div className="card p-6">

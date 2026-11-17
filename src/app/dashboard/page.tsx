@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Cloud, Droplets, Radio, Thermometer, Tractor, Activity } from "lucide-react";
+import { BrainCircuit, Cloud, Droplets, Radio, Thermometer, Tractor, Activity } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { DashboardExtras } from "@/components/DashboardExtras";
@@ -12,6 +12,7 @@ type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting
 type MeData = { farmer?: { name?: string }; farm?: Farm | null; sensors?: Sensor[] } | null;
 type SummaryData = { latest?: { moisture?: { value?: number }; air_temperature?: { value?: number }; soil_temperature?: { value?: number }; humidity?: { value?: number } }; level?: string; counts?: { lastReadingAt?: string } } | null;
 type HistoryReading = { id: number | string; sensor_id?: string; moisture?: number | null; air_temperature?: number | null; temperature?: number | null; humidity?: number | null; recorded_at: string; source?: string };
+type MlPrediction = { ok?: boolean; error?: string; prediction?: { label?: string; irrigation_needed?: boolean; confidence?: number | null } };
 
 function farmKey(r: { farm_name?: string; location?: string; crop_name?: string; soil_type?: string; planting_date?: string; growth_stage?: string }) {
   return [r.farm_name, r.location, r.crop_name, r.soil_type, r.planting_date, r.growth_stage].map((v) => (v || "").trim().toLowerCase()).join("|");
@@ -40,28 +41,32 @@ function Dash() {
   const [history, setHistory] = useState<HistoryReading[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [farmRecords, setFarmRecords] = useState<CropRecord[]>([]);
+  const [ml, setMl] = useState<MlPrediction | null>(null);
 
   const loadDashboard = useCallback(async (cancelledRef?: { current: boolean }, showLoading = false) => {
     if (showLoading) { setDataLoading(true); setHistoryLoading(true); }
     try {
-      const [meRes, sumRes, sensRes, histRes, cropRes] = await Promise.all([
+      const [meRes, sumRes, sensRes, histRes, cropRes, mlRes] = await Promise.all([
         fetch("/api/me", { cache: "no-store" }),
         fetch("/api/sensors/summary?range=24h", { cache: "no-store" }),
         fetch("/api/sensors", { cache: "no-store" }),
         fetch("/api/sensors/readings?limit=8", { cache: "no-store" }),
         fetch("/api/crop-history", { cache: "no-store" }),
+        fetch("/api/ml/predict", { cache: "no-store" }),
       ]);
       const d = await meRes.json().catch(() => null);
       const s = await sumRes.json().catch(() => null);
       const sr = await sensRes.json().catch(() => null);
       const h = await histRes.json().catch(() => null);
       const c = await cropRes.json().catch(() => null);
+      const m = await mlRes.json().catch(() => null);
       if (cancelledRef?.current) return;
       const sensors = Array.isArray(sr?.sensors) ? sr.sensors : (Array.isArray(d?.sensors) ? d.sensors : []);
       setData({ ...(d || {}), sensors, farm: d?.farm ?? null });
       setSummary(s?.ok ? s : null);
       setHistory(h?.ok && Array.isArray(h.readings) ? h.readings : []);
       setFarmRecords(c?.ok && Array.isArray(c.crops) ? c.crops : []);
+      setMl(m || null);
     } catch { if (!cancelledRef?.current) { setData(null); setHistory([]); setFarmRecords([]); } }
     finally { if (!cancelledRef?.current) { setDataLoading(false); setHistoryLoading(false); } }
   }, []);
@@ -103,6 +108,7 @@ function Dash() {
   const rec = summary?.level === "low" ? a.labels.recLow : summary?.level === "high" ? a.labels.recHigh : summary?.level === "ok" ? a.labels.recOk : "–";
   const moistureLevel = summary?.level === "low" ? a.labels.low : summary?.level === "ok" ? a.labels.good : summary?.level === "high" ? a.labels.high : "–";
   const waterReq = summary?.level === "low" ? a.labels.needsAttention : summary?.level === "ok" ? a.labels.adequate : summary?.level === "high" ? a.labels.reduce : "–";
+  const mlConf = ml?.prediction?.confidence != null ? Math.round(ml.prediction.confidence * 100) : null;
 
   return (
     <AppShell title={a.titles.dashboard}>
@@ -147,10 +153,21 @@ function Dash() {
 
           <div className="card p-6 lg:col-span-2">
             <h3 className="text-lg font-black text-[var(--forest)]">{a.dash.irrigationOverview}</h3>
-            <div className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
+            <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
               <Info label={a.dash.soilMoisture} value={moistureLevel} />
               <Info label={a.dash.waterReq} value={waterReq} />
               <div className="rounded-xl bg-[var(--leaf-light)] p-4"><div className="text-xs font-semibold text-[var(--forest)]/80">{a.dash.recommendation}</div><div className="mt-1 font-bold text-[var(--ink)]">{rec}</div></div>
+              <div className={`rounded-xl p-4 ${ml?.ok && ml.prediction ? (ml.prediction.irrigation_needed ? "bg-red-50" : "bg-green-50") : "bg-[var(--cream)]"}`}>
+                <div className="flex items-center gap-1 text-xs font-semibold text-[var(--forest)]/80"><BrainCircuit className="h-4 w-4" />ML prediction (provisional)</div>
+                {dataLoading ? <div className="mt-1 font-bold text-[var(--ink)]">…</div> : ml?.ok && ml.prediction ? (
+                  <>
+                    <div className="mt-1 font-bold text-[var(--ink)]">{ml.prediction.label || (ml.prediction.irrigation_needed ? "Irrigation needed" : "Irrigation not needed")}</div>
+                    <div className="mt-0.5 text-xs text-[var(--ink)]/70">Confidence: {mlConf == null ? "N/A" : `${mlConf}%`} · not scientifically validated</div>
+                  </>
+                ) : (
+                  <div className="mt-1 text-xs font-semibold text-[var(--ink)]/70">{ml?.error || "Unavailable (add readings/weather or start ML service)."}</div>
+                )}
+              </div>
             </div>
           </div>
         </section>
