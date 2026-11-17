@@ -147,14 +147,6 @@ function Page() {
                     {Object.entries(t.farm.stageOptions).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 </div>
-                <div className="sm:col-span-2 rounded-xl border border-[var(--leaf)]/20 bg-[var(--leaf-light)] p-4">
-                  <h3 className="text-sm font-bold text-[var(--forest)]">Location for weather (optional coordinates)</h3>
-                  <p className="mt-1 text-xs text-[var(--ink)]/70">Weather uses your farm location/state to detect coordinates automatically. If it fails, enter latitude and longitude (example: 11.2588, 75.7804 for Kozhikode).</p>
-                  <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                    <Field label="Latitude" value={f.latitude} onChange={(v) => set("latitude", v)} err={errors.latitude} />
-                    <Field label="Longitude" value={f.longitude} onChange={(v) => set("longitude", v)} />
-                  </div>
-                </div>
                 <div className="sm:col-span-2 mt-2 flex flex-wrap gap-3">
                   <button type="submit" disabled={busy} className="btn-primary flex-1 disabled:opacity-60">
                     {busy ? "..." : t.common.save}

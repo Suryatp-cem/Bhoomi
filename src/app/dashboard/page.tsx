@@ -142,7 +142,7 @@ function Dash() {
             <div className="mt-3">
               {dataLoading ? <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{a.dash.loading}</p> : farm ? (
                 <dl className="grid gap-2 text-sm sm:grid-cols-2">
-                  {([[a.labels.farm, farm.farm_name],[a.labels.crop, farm.crop_name],[a.labels.soilType, farm.soil_type],[a.labels.location, [farm.farm_location, farm.village, farm.district, farm.state].filter(Boolean).join(", ")],[a.labels.area, `${farm.farm_area || "–"} ${farm.area_unit || ""}`.trim()],[a.labels.growthStage, farm.growth_stage || "–"]] as [string,string][]).map(([k, v]) => (
+                  {([[a.labels.farm, farm.farm_name],[a.labels.crop, farm.crop_name],[a.labels.soilType, farm.soil_type],[a.labels.location, [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ")],[a.labels.area, `${farm.farm_area || "–"} ${farm.area_unit || ""}`.trim()],[a.labels.growthStage, farm.growth_stage || "–"]] as [string,string][]).map(([k, v]) => (
                     <div key={k} className="rounded-lg bg-[var(--cream)] p-3"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="text-[var(--ink)]/85">{String(v || "–")}</dd></div>
                   ))}
                 </dl>

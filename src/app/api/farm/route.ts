@@ -40,13 +40,20 @@ export async function POST(req: Request) {
 
     // If coordinates not provided, try geocoding from updated location so weather works immediately.
     if (latitude == null && longitude == null && isWeatherConfigured()) {
+      const raw = [farmLocation, village, district, state].map((p) => p.trim()).filter(Boolean);
+      const parts: string[] = [];
+      const sp = new Set<string>();
+      for (const p of raw) { const k = p.toLowerCase(); if (!sp.has(k)) { sp.add(k); parts.push(p); } }
+      const loc = parts[0] || farmLocation.trim();
       const queries = [
-        [farmLocation, village, district, state, "India"].filter(Boolean).join(", "),
-        [village, district, state, "India"].filter(Boolean).join(", "),
+        [...parts, "India"].join(", "),
+        [loc, district, state, "India"].filter(Boolean).join(", "),
+        [loc, district, "India"].filter(Boolean).join(", "),
         [district, state, "India"].filter(Boolean).join(", "),
-        [farmLocation, state, "India"].filter(Boolean).join(", "),
-        [state, "India"].filter(Boolean).join(", "),
-      ].filter((q, i, a) => q && a.indexOf(q) === i);
+        [loc, state, "India"].filter(Boolean).join(", "),
+        [loc, "India"].filter(Boolean).join(", "),
+        [district, "India"].filter(Boolean).join(", "),
+      ].filter((q, i, a) => q && q !== "India" && a.indexOf(q) === i);
       for (const q of queries) {
         try {
           const geo = await geocodeLocation(q);

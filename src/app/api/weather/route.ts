@@ -27,17 +27,31 @@ function isValidCoord(lat: unknown, lon: unknown): boolean {
 }
 
 function buildLocationQueries(farm: FarmRow): string[] {
-  const parts = [farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p ?? "").trim()).filter(Boolean);
+  const raw = [farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p ?? "").trim()).filter(Boolean);
+  const parts: string[] = [];
+  const seenPart = new Set<string>();
+  for (const p of raw) {
+    const k = p.toLowerCase();
+    if (!seenPart.has(k)) { seenPart.add(k); parts.push(p); }
+  }
+  const loc = parts[0];
+  const district = farm.district?.trim() || "";
+  const state = farm.state?.trim() || "";
   const queries: string[] = [];
   const seen = new Set<string>();
   const push = (q: string) => {
-    const k = q.toLowerCase();
-    if (q && !seen.has(k)) { seen.add(k); queries.push(q); }
+    const clean = q.replace(/\s*,\s*/g, ", ").replace(/^(, )+|(, )+$/g, "").trim();
+    const k = clean.toLowerCase();
+    if (clean && !seen.has(k)) { seen.add(k); queries.push(clean); }
   };
-  if (parts.length) push([...parts, "India"].join(", "));
-  if (farm.village || farm.district || farm.state) push([farm.village, farm.district, farm.state, "India"].filter(Boolean).join(", "));
-  if (farm.district || farm.state) push([farm.district, farm.state, "India"].filter(Boolean).join(", "));
-  if (farm.state) push([farm.state, "India"].filter(Boolean).join(", "));
+  push([...parts, "India"].join(", "));
+  push([loc, district, state, "India"].filter(Boolean).join(", "));
+  push([loc, district, "India"].filter(Boolean).join(", "));
+  push([district, state, "India"].filter(Boolean).join(", "));
+  push([loc, state, "India"].filter(Boolean).join(", "));
+  push([loc, "India"].filter(Boolean).join(", "));
+  push([district, "India"].filter(Boolean).join(", "));
+  push([state, "India"].filter(Boolean).join(", "));
   return queries;
 }
 

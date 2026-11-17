@@ -4,7 +4,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 
 type Farm = {
-  farm_name?: string; farm_location?: string; village?: string; district?: string;
+  farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string;
   farm_area?: string; area_unit?: string; soil_type?: string; crop_name?: string; planting_date?: string; growth_stage?: string;
 };
 type CropHistory = {
@@ -70,7 +70,7 @@ function Page() {
           <h2 className="text-xl font-black text-[var(--forest)]">Current crop details</h2>
           {loading ? <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p> : farm ? (
             <dl className="mt-4 grid gap-3 sm:grid-cols-2 text-sm">
-              {([["Farm name", val(farm.farm_name)],["Crop name", val(farm.crop_name)],["Planting date", val(farm.planting_date)],["Growth stage", val(farm.growth_stage)],["Soil type", val(farm.soil_type)],["Location", val([farm.farm_location, farm.village, farm.district].filter(Boolean).join(", ") || farm.farm_location)]] as [string,string][]).map(([k,v])=> (
+              {([["Farm name", val(farm.farm_name)],["Crop name", val(farm.crop_name)],["Planting date", val(farm.planting_date)],["Growth stage", val(farm.growth_stage)],["Soil type", val(farm.soil_type)],["Location", val([...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", "))]] as [string,string][]).map(([k,v])=> (
                 <div key={k} className="rounded-xl bg-[var(--cream)] p-4"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="mt-1 text-[var(--ink)]/85">{v}</dd></div>
               ))}
             </dl>

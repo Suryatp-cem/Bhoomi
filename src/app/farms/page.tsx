@@ -29,7 +29,7 @@ function Page() {
     }).finally(() => setLoading(false));
   }, []);
   const farm = data?.farm ?? null;
-  const rows: CropRecord[] = crops.length > 0 ? crops : (farm ? [{ id: 0, farm_name: farm.farm_name, crop_name: farm.crop_name, planting_date: farm.planting_date, growth_stage: farm.growth_stage, soil_type: farm.soil_type, location: [farm.farm_location, farm.village, farm.district, farm.state].filter(Boolean).join(", ") }] : []);
+  const rows: CropRecord[] = crops.length > 0 ? crops : (farm ? [{ id: 0, farm_name: farm.farm_name, crop_name: farm.crop_name, planting_date: farm.planting_date, growth_stage: farm.growth_stage, soil_type: farm.soil_type, location: [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ") }] : []);
   const copy = {
     en: { title: "My Farms", records: "Registered records", add: "Register / Add Farm Details", update: "Update", loading: "Loading...", none: 'No farm registered yet. Use "Register / Add Farm Details" to add your farm details.', farm: "Farm", location: "Location", crop: "Crop", soil: "Soil", planting: "Planting date", stage: "Stage", action: "Action", showing: "Showing", recordWord: "registered record(s)." },
     hi: { title: "मेरे खेत", records: "पंजीकृत रिकॉर्ड", add: "खेत विवरण जोड़ें/पंजीकृत करें", update: "अपडेट करें", loading: "लोड हो रहा है...", none: 'अभी कोई खेत पंजीकृत नहीं है। विवरण जोड़ने के लिए "खेत विवरण जोड़ें/पंजीकृत करें" का उपयोग करें।', farm: "खेत", location: "स्थान", crop: "फसल", soil: "मिट्टी", planting: "बुवाई तिथि", stage: "चरण", action: "क्रिया", showing: "दिखाए जा रहे", recordWord: "पंजीकृत रिकॉर्ड।" },
