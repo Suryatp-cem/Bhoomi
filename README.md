@@ -13,7 +13,7 @@ This README explains the **modules/pages**, **key fields and actions**, **how da
 3. The farmer **registers sensors** and can submit readings.
 4. Sensor readings are **validated, normalized, and appended as history** in PostgreSQL (not overwritten).
 5. The app fetches **weather for the farm location** from OpenWeatherMap when configured.
-6. **Dashboard and monitoring pages** show summaries, latest readings, charts, and status based on stored/API data. Some pages show clearly labeled example/demo data when no real data exists.
+6. **Dashboard and monitoring pages** show summaries, latest readings, charts, and status based on stored/API data. The dashboard includes farm/sensor counts, weather overview, and a sensor history preview (recent records or a labeled example when no readings exist). Some pages show clearly labeled example/demo data when no real data exists.
 
 **Languages:** English, Hindi (हिन्दी), Kannada (ಕನ್ನಡ). App navigation/titles and key labels support the selected language; content translation is not yet complete across every module page.
 
@@ -59,7 +59,7 @@ OPENWEATHER_API_KEY=<your_openweathermap_api_key>
 ```
 - `DATABASE_URL` (**required**): PostgreSQL connection for auth, farms, sensors, readings, weather, and history.
 - `AUTH_SECRET` (**required**, ≥32 chars): signs session cookies. Generate e.g. `openssl rand -base64 32`.
-- `OPENWEATHER_API_KEY`: needed for live current/forecast weather (server-side only). Placeholder/empty values are treated as not configured.
+- `OPENWEATHER_API_KEY`: needed for live current/forecast weather (server-side only). Placeholder/empty values are treated as not configured. After setting/changing the key, restart the dev server. Weather is shown on the Dashboard (weather overview) and Weather Information module when the farm location can be geocoded/has coordinates.
 
 ### Database
 ```bash
@@ -86,7 +86,7 @@ Other scripts: `npm run build`, `npm start`, `npm run lint`, `npm test`, `npm ru
 3. **Sensor Registration** → loads existing sensors for the farm and saves the full sensor set (`POST /api/sensors`). A current reading is optional for existing sensors and, when provided, is validated/stored via `/api/sensor-data`.
 4. **Sensor data ingestion** → readings are sent to `/api/sensor-data` or `/api/sensors/readings`, **validated and normalized** (`src/lib/sensorValidation.ts`), then **appended** to `sensor_readings` with timestamps (history is kept, not overwritten).
 5. **Weather** → `/api/weather` resolves farm coordinates/location, fetches current/forecast from OpenWeatherMap, and stores/caches results for reuse and resilience.
-6. **Viewing** → Dashboard, My Farms, Field Monitoring, Sensor History, Weather, etc. read from session-scoped APIs/DB so each farmer sees only their own data. The dashboard refetches on load and when returning (focus/tab visible) so counts reflect recent changes.
+6. **Viewing** → Dashboard, My Farms, Field Monitoring, Sensor History, Weather, etc. read from session-scoped APIs/DB so each farmer sees only their own data. The dashboard refetches on load and when returning (focus/tab visible) so counts reflect recent changes, and shows a recent sensor history preview (or labeled example records if none exist).
 
 ### Authentication & data isolation
 - Session cookie is **httpOnly**; APIs identify the farmer from the session (client-supplied farmer IDs are ignored for protected data).
@@ -234,12 +234,13 @@ Shows historical readings for your farm from PostgreSQL.
 ### 6.12 Weather Information (`/weather`)
 - **Purpose:** Weather for the registered farm location (server-side OpenWeatherMap integration).
 - **Shows:** Current temperature/condition, humidity, rainfall (if available), wind speed/pressure (if available), forecast details and trend charts, last updated/refreshed state, loading/error handling.
-- **Why:** Weather affects irrigation need; shown per farm context. If key/location/service unavailable, a neutral/unavailable state is shown.
+- **Why:** Weather affects irrigation need; shown per farm context. Requires a valid `OPENWEATHER_API_KEY` in `.env.local` (restart server), a registered farm with geocodable location/coordinates, and network access to OpenWeatherMap. If unavailable/misconfigured, clear error states are shown (or cached saved weather when available). Dashboard shows the same weather overview for the farm.
 
 ### 6.13 Dashboard (`/dashboard`)
 - **Purpose:** Single overview after login.
-- **Sections/cards:** overview counts (farm profile, total/active sensors), current key metrics (moisture/temperature/humidity when available), farm overview, weather overview, sensor monitoring summary, and irrigation/status summaries.
-- **Why:** Fast status check without opening every module. Uses actual API/DB data and refetches on load and on return (window focus/tab visible) so counts and latest values stay current after changes. Total farms reflects the single farm profile per account (0/1).
+- **Sections/cards:** overview counts (farm profile, total/active sensors), current key metrics (moisture/temperature/humidity when available), farm overview, weather overview (current weather + short forecast from OpenWeatherMap when configured), sensor monitoring summary, **sensor history** preview (recent stored readings table, or labeled example records when no readings exist), and irrigation/status summaries.
+- **Why:** Fast status check without opening every module. Uses actual API/DB data and refetches on load and on return (window focus/tab visible) so counts and latest values stay current after changes. Total farms reflects the single farm profile per account (0/1); sensor counts reflect registered sensors.
+- **Example (sensor history preview when empty):** shows sample rows such as `SENSOR-001 | moisture 42% | temp 29°C | humidity 68%` labeled as example data until real readings are submitted.
 
 ### 6.14 Irrigation modules
 | Module | What it shows / why |

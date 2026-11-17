@@ -13,6 +13,20 @@ type Sensor = { id: number | string; sensor_name?: string; sensor_id?: string; s
 type Farm = { id?: number; farm_name?: string; crop_name?: string; soil_type?: string; farm_location?: string; village?: string; district?: string; state?: string; farm_area?: string | number; area_unit?: string; growth_stage?: string };
 type MeData = { farmer?: { name?: string }; farm?: Farm | null; sensors?: Sensor[] } | null;
 type SummaryData = { latest?: { moisture?: { value?: number }; air_temperature?: { value?: number }; soil_temperature?: { value?: number }; humidity?: { value?: number } }; level?: string; counts?: { lastReadingAt?: string } } | null;
+type HistoryReading = { id: number | string; sensor_id?: string; moisture?: number | null; air_temperature?: number | null; temperature?: number | null; humidity?: number | null; recorded_at: string; source?: string };
+
+function exampleHistory(): HistoryReading[] {
+  const base = Date.now();
+  return [42, 39, 36, 41, 38].map((m, i) => ({
+    id: `ex-${i}`,
+    sensor_id: i % 2 === 0 ? "SENSOR-001" : "SENSOR-002",
+    moisture: m,
+    air_temperature: 28 + (i % 3),
+    humidity: 62 + i * 2,
+    recorded_at: new Date(base - (4 - i) * 60 * 60 * 1000).toISOString(),
+    source: "example",
+  }));
+}
 
 export default function DashboardPage() { return <SessionGuard><Dash /></SessionGuard>; }
 
@@ -27,6 +41,8 @@ function Dash() {
   const [weatherError, setWeatherError] = useState<string | null>(null);
   const [weatherSavedAt, setWeatherSavedAt] = useState<string | null>(null);
   const [summary, setSummary] = useState<SummaryData>(null);
+  const [history, setHistory] = useState<HistoryReading[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
 
   const fetchWeather = useCallback(async (force = false) => {
     setWeatherLoading(true); setWeatherError(null);
@@ -54,23 +70,26 @@ function Dash() {
   }, []);
 
   const loadDashboard = useCallback(async (cancelledRef?: { current: boolean }, showLoading = false) => {
-    if (showLoading) setDataLoading(true);
+    if (showLoading) { setDataLoading(true); setHistoryLoading(true); }
     try {
-      const [meRes, sumRes, sensRes] = await Promise.all([
+      const [meRes, sumRes, sensRes, histRes] = await Promise.all([
         fetch("/api/me", { cache: "no-store" }),
         fetch("/api/sensors/summary?range=24h", { cache: "no-store" }),
         fetch("/api/sensors", { cache: "no-store" }),
+        fetch("/api/sensors/readings?limit=8", { cache: "no-store" }),
       ]);
       const d = await meRes.json().catch(() => null);
       const s = await sumRes.json().catch(() => null);
       const sr = await sensRes.json().catch(() => null);
+      const h = await histRes.json().catch(() => null);
       if (cancelledRef?.current) return;
       const sensors = Array.isArray(sr?.sensors) ? sr.sensors : (Array.isArray(d?.sensors) ? d.sensors : []);
       setData({ ...(d || {}), sensors, farm: d?.farm ?? null });
       setSummary(s?.ok ? s : null);
+      setHistory(h?.ok && Array.isArray(h.readings) ? h.readings : []);
       if (d?.farm?.id) await fetchWeather();
-    } catch { if (!cancelledRef?.current) setData(null); }
-    finally { if (!cancelledRef?.current) setDataLoading(false); }
+    } catch { if (!cancelledRef?.current) { setData(null); setHistory([]); } }
+    finally { if (!cancelledRef?.current) { setDataLoading(false); setHistoryLoading(false); } }
   }, [fetchWeather]);
 
   useEffect(() => {
@@ -180,6 +199,32 @@ function Dash() {
             </div>
           </div>
         </section>
+
+        <div className="card p-6">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-lg font-black text-[var(--forest)]">Sensor history</h3>
+            <span className="text-xs font-semibold text-[var(--ink)]/60">Recent readings</span>
+          </div>
+          {historyLoading ? <p className="mt-3 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">{a.dash.loading}</p> : (() => {
+            const showExample = history.length === 0;
+            const rows = showExample ? exampleHistory() : history;
+            return (
+              <div className="mt-3">
+                {showExample && <p className="mb-3 rounded-lg border border-dashed border-[var(--leaf)]/40 bg-[var(--leaf-light)] p-3 text-xs font-semibold text-[var(--forest)]">Example sensor history (no stored readings yet). Submit readings from Sensor Data Input to see your real history here. Example: SENSOR-001 moisture 42%, temp 29°C, humidity 68%.</p>}
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-sm">
+                    <thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Sensor</th><th className="py-2 pr-3">Moisture</th><th className="py-2 pr-3">Temperature</th><th className="py-2 pr-3">Humidity</th></tr></thead>
+                    <tbody>{rows.map((r) => {
+                      const temp = r.air_temperature ?? r.temperature;
+                      return <tr key={String(r.id) + r.recorded_at} className="border-b"><td className="py-2 pr-3 whitespace-nowrap">{new Date(r.recorded_at).toLocaleString()}</td><td className="py-2 pr-3 font-medium">{r.sensor_id || "–"}</td><td className="py-2 pr-3">{r.moisture == null ? "–" : `${r.moisture}%`}</td><td className="py-2 pr-3">{temp == null ? "–" : `${temp}°C`}</td><td className="py-2 pr-3">{r.humidity == null ? "–" : `${r.humidity}%`}</td></tr>;
+                    })}</tbody>
+                  </table>
+                </div>
+                <p className="mt-2 text-xs text-[var(--ink)]/60">{showExample ? "Showing 5 example records." : `Showing ${rows.length} recent record(s). Farm: ${farm ? "1" : "0"} · Sensors: ${sensors.length}.`}</p>
+              </div>
+            );
+          })()}
+        </div>
 
         <DashboardExtras hasFarm={!dataLoading && !!farm} />
       </div>
