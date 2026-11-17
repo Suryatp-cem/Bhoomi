@@ -12,7 +12,8 @@ type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting
 type MeData = { farmer?: { name?: string }; farm?: Farm | null; sensors?: Sensor[] } | null;
 type SummaryData = { latest?: { moisture?: { value?: number }; air_temperature?: { value?: number }; soil_temperature?: { value?: number }; humidity?: { value?: number } }; level?: string; counts?: { lastReadingAt?: string } } | null;
 type HistoryReading = { id: number | string; sensor_id?: string; moisture?: number | null; air_temperature?: number | null; temperature?: number | null; humidity?: number | null; recorded_at: string; source?: string };
-type MlPrediction = { ok?: boolean; error?: string; prediction?: { label?: string; irrigation_needed?: boolean; confidence?: number | null } };
+type MlFarm = { farmName?: string; status?: string; prediction?: { label?: string; irrigation_needed?: boolean } | null; confidence?: number | null; error?: string | null };
+type MlPrediction = { ok?: boolean; farms?: MlFarm[]; error?: string };
 
 function farmKey(r: { farm_name?: string; location?: string; crop_name?: string; soil_type?: string; planting_date?: string; growth_stage?: string }) {
   return [r.farm_name, r.location, r.crop_name, r.soil_type, r.planting_date, r.growth_stage].map((v) => (v || "").trim().toLowerCase()).join("|");
@@ -108,7 +109,8 @@ function Dash() {
   const rec = summary?.level === "low" ? a.labels.recLow : summary?.level === "high" ? a.labels.recHigh : summary?.level === "ok" ? a.labels.recOk : "–";
   const moistureLevel = summary?.level === "low" ? a.labels.low : summary?.level === "ok" ? a.labels.good : summary?.level === "high" ? a.labels.high : "–";
   const waterReq = summary?.level === "low" ? a.labels.needsAttention : summary?.level === "ok" ? a.labels.adequate : summary?.level === "high" ? a.labels.reduce : "–";
-  const mlConf = ml?.prediction?.confidence != null ? Math.round(ml.prediction.confidence * 100) : null;
+  const mlFarms = ml?.farms || [];
+  const mlOkFarms = mlFarms.filter((f) => f.status === "ok" && f.prediction);
 
   return (
     <AppShell title={a.titles.dashboard}>
@@ -157,15 +159,19 @@ function Dash() {
               <Info label={a.dash.soilMoisture} value={moistureLevel} />
               <Info label={a.dash.waterReq} value={waterReq} />
               <div className="rounded-xl bg-[var(--leaf-light)] p-4"><div className="text-xs font-semibold text-[var(--forest)]/80">{a.dash.recommendation}</div><div className="mt-1 font-bold text-[var(--ink)]">{rec}</div></div>
-              <div className={`rounded-xl p-4 ${ml?.ok && ml.prediction ? (ml.prediction.irrigation_needed ? "bg-red-50" : "bg-green-50") : "bg-[var(--cream)]"}`}>
-                <div className="flex items-center gap-1 text-xs font-semibold text-[var(--forest)]/80"><BrainCircuit className="h-4 w-4" />ML prediction (provisional)</div>
-                {dataLoading ? <div className="mt-1 font-bold text-[var(--ink)]">…</div> : ml?.ok && ml.prediction ? (
-                  <>
-                    <div className="mt-1 font-bold text-[var(--ink)]">{ml.prediction.label || (ml.prediction.irrigation_needed ? "Irrigation needed" : "Irrigation not needed")}</div>
-                    <div className="mt-0.5 text-xs text-[var(--ink)]/70">Confidence: {mlConf == null ? "N/A" : `${mlConf}%`} · not scientifically validated</div>
-                  </>
+              <div className="rounded-xl bg-[var(--cream)] p-4">
+                <div className="flex items-center gap-1 text-xs font-semibold text-[var(--forest)]/80"><BrainCircuit className="h-4 w-4" />ML predictions (provisional)</div>
+                {dataLoading ? <div className="mt-1 font-bold text-[var(--ink)]">…</div> : mlOkFarms.length > 0 ? (
+                  <div className="mt-1 space-y-1">
+                    {mlOkFarms.slice(0, 3).map((f, i) => {
+                      const pct = f.confidence != null ? Math.round(f.confidence * 100) : null;
+                      return <div key={i} className="text-xs"><span className="font-bold text-[var(--ink)]">{f.farmName}:</span> {f.prediction?.label || "–"}{pct != null ? ` (${pct}%)` : ""}</div>;
+                    })}
+                    {mlFarms.length > mlOkFarms.length && <div className="text-xs text-[var(--ink)]/60">Some farms: data unavailable</div>}
+                    <div className="text-[11px] text-[var(--ink)]/60">Not scientifically validated</div>
+                  </div>
                 ) : (
-                  <div className="mt-1 text-xs font-semibold text-[var(--ink)]/70">{ml?.error || "Unavailable (add readings/weather or start ML service)."}</div>
+                  <div className="mt-1 text-xs font-semibold text-[var(--ink)]/70">{mlFarms.length > 0 ? "Data unavailable for farm predictions." : (ml?.error || "Unavailable (add readings/weather or start ML service).")} <span className="block font-normal mt-0.5">Provisional model, not scientifically validated.</span></div>
                 )}
               </div>
             </div>

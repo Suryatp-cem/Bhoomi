@@ -10,36 +10,34 @@ type Summary = {
   ideal?: { min: number; max: number };
   rain?: { chancePercent?: number } | null;
 };
-type MlPrediction = {
-  ok: boolean;
-  error?: string;
-  code?: string;
-  prediction?: {
-    value: number | string;
-    irrigation_needed: boolean;
-    label: string;
-    confidence: number | null;
-    probabilities: Record<string, number> | null;
-    provisional_label: boolean;
-    label_rule?: string;
-    note?: string;
-  };
-  inputs?: {
-    features_sent?: Record<string, number | null>;
-    missing_features?: string[];
-    sources?: Record<string, unknown>;
-  };
+type FarmPrediction = {
+  farmId: number;
+  farmRecordId?: number;
+  farmName: string;
+  cropName?: string | null;
+  location?: string | null;
+  status: "ok" | "unavailable" | "error";
+  dataAvailable: boolean;
+  prediction: { value: number | string; irrigation_needed: boolean; label: string; probabilities?: Record<string, number> | null; label_rule?: string } | null;
+  confidence: number | null;
+  missingFeatures: string[];
+  availableInputs?: Record<string, number | null>;
+  error?: string | null;
+  provisional_label?: boolean;
+  note?: string;
 };
+type MlResponse = { ok?: boolean; farms?: FarmPrediction[]; provisional_label?: boolean; note?: string; error?: string };
 type ScheduleItem = { id: string; farm: string; frequency: "daily" | "weekly"; timesPerDay: number; days: string[]; time: string; durationMin: number; quantity: string; notes: string; status: "planned" | "done" };
 
 const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 const empty = { frequency: "daily" as "daily"|"weekly", timesPerDay: 1, days: ["Mon","Wed","Thu","Fri"], time: "06:00", durationMin: 30, quantity: "", notes: "", status: "planned" as "planned"|"done" };
+const PROVISIONAL = "Uses a model trained with a provisional label (not scientifically validated). Predictions are decision support only.";
 
 export default function IrrigationAndSchedulePage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
   const [farm, setFarm] = useState<{ farm_name?: string } | null>(null);
   const [sum, setSum] = useState<Summary | null>(null);
-  const [ml, setMl] = useState<MlPrediction | null>(null);
+  const [ml, setMl] = useState<MlResponse | null>(null);
   const [mlLoading, setMlLoading] = useState(false);
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
   const [form, setForm] = useState(empty);
@@ -59,9 +57,9 @@ function Page() {
     try {
       const res = await fetch("/api/ml/predict", { cache: "no-store" });
       const j = await res.json().catch(() => ({}));
-      setMl({ ok: !!j?.ok, ...j });
+      setMl(j as MlResponse);
     } catch {
-      setMl({ ok: false, error: "Could not reach prediction service." });
+      setMl({ ok: false, farms: [], error: "Could not reach prediction service." });
     } finally {
       setMlLoading(false);
     }
@@ -90,9 +88,9 @@ function Page() {
   };
   const toggleDay = (d: string) => setForm(f => ({ ...f, days: f.days.includes(d) ? f.days.filter(x=>x!==d) : [...f.days, d] }));
   const remove = (id: string) => saveSchedule(schedule.filter(s=>s.id!==id));
-  const toggleStatus = (id: string) => saveSchedule(schedule.map(s=>s.id===id?{...s,status:s.status==="planned"?"done":"planned"}:s));
+  const toggleStatus = (id: string) => saveSchedule(schedule.map(s=>s.id===id?{...s,status:s.status==="done"?"planned":"done"}:s));
 
-  const confPct = ml?.prediction?.confidence != null ? Math.round(ml.prediction.confidence * 100) : null;
+  const farms = ml?.farms || [];
 
   return (
     <AppShell>
@@ -100,43 +98,31 @@ function Page() {
         <div className="card p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-xl font-black text-[var(--forest)]">ML irrigation prediction</h2>
-              <p className="mt-1 text-sm text-[var(--ink)]/70">Generated from your stored sensor and weather data via the local ML service. Uses a model with a <b>provisional label</b> (not scientifically validated).</p>
+              <h2 className="text-xl font-black text-[var(--forest)]">ML irrigation predictions (per farm)</h2>
+              <p className="mt-1 text-sm text-[var(--ink)]/70">Independent predictions for each registered farm record, generated from that farm’s available stored sensor/weather data via the ML service. No fake sensor data is used.</p>
+              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"><b>Provisional model warning:</b> {ml?.note || PROVISIONAL}</p>
             </div>
-            <button type="button" className="btn-outline text-sm" onClick={() => void loadMl()} disabled={mlLoading}>{mlLoading ? "Predicting..." : "Refresh prediction"}</button>
+            <button type="button" className="btn-outline text-sm" onClick={() => void loadMl()} disabled={mlLoading}>{mlLoading ? "Predicting..." : "Refresh predictions"}</button>
           </div>
 
-          {mlLoading && <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Generating prediction from available data...</p>}
-          {!mlLoading && ml && !ml.ok && (
-            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              <p className="font-semibold">Prediction unavailable</p>
-              <p className="mt-1">{ml.error || "Unable to generate prediction."}</p>
-              {ml.code === "ml_unavailable" && <p className="mt-1 text-xs">Start the FastAPI ML service (see README / <code>ml-service</code>) and ensure <code>ML_SERVICE_URL</code> points to it.</p>}
-              {ml.code === "no_data" && <p className="mt-1 text-xs">Add sensor readings and/or fetch weather for your farm, then refresh.</p>}
-            </div>
+          {mlLoading && <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Generating predictions from available data...</p>}
+          {!mlLoading && ml?.error && farms.length === 0 && (
+            <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">{ml.error}</p>
           )}
-          {!mlLoading && ml?.ok && ml.prediction && (
-            <div className="mt-4 space-y-3">
-              <div className={`rounded-xl p-4 ${ml.prediction.irrigation_needed ? "bg-red-50 text-red-800" : "bg-green-50 text-green-800"}`}>
-                <div className="text-sm font-semibold">Model output</div>
-                <div className="mt-1 text-lg font-black">{ml.prediction.label}</div>
-                <div className="mt-1 text-sm">Confidence: <b>{confPct == null ? "Not available" : `${confPct}%`}</b>{ml.prediction.probabilities ? <span className="ml-2 text-xs opacity-80">(probabilities: {Object.entries(ml.prediction.probabilities).map(([k,v])=>`${k}: ${Math.round(v*100)}%`).join(", ")})</span> : null}</div>
-              </div>
-              <p className="text-xs text-[var(--ink)]/70"><b>Note:</b> {ml.prediction.note || "Provisional label model; not scientifically validated."} {ml.prediction.label_rule ? `Label rule used in training: ${ml.prediction.label_rule}.` : ""}</p>
-              {Array.isArray(ml.inputs?.missing_features) && ml.inputs!.missing_features!.length > 0 && (
-                <details className="rounded-xl bg-[var(--cream)] p-3 text-sm">
-                  <summary className="cursor-pointer font-semibold text-[var(--forest)]">Input details & missing features</summary>
-                  <p className="mt-2 text-xs text-[var(--ink)]/70">Features not available from stored farm/sensor/weather data were sent as missing and may be imputed by the model pipeline. No fake sensor data was used.</p>
-                  <div className="mt-2 text-xs"><b>Missing/imputed:</b> {ml.inputs!.missing_features!.join(", ")}</div>
-                </details>
-              )}
-            </div>
+          {!mlLoading && farms.length === 0 && !ml?.error && (
+            <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">No registered farm records found. Add farm details to view predictions.</p>
           )}
+
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            {farms.map((f) => (
+              <FarmPredictionCard key={`${f.farmId}-${f.farmRecordId ?? f.farmName}`} farm={f} />
+            ))}
+          </div>
         </div>
 
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Irrigation guidance (rule-based)</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Based on available sensor readings and farm context (threshold rules), shown alongside the ML prediction for comparison.</p>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Based on available sensor readings and farm context (threshold rules), shown alongside ML predictions for comparison.</p>
           <div className={`mt-4 rounded-xl p-4 text-sm font-semibold ${needColor}`}>{need}{sum?.advisory?.code ? ` · ${String(sum.advisory.code).replace(/_/g," ")}` : ""}</div>
           <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
             {([
@@ -191,5 +177,44 @@ function Page() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+function FarmPredictionCard({ farm: f }: { farm: FarmPrediction }) {
+  const confPct = f.confidence != null ? Math.round(f.confidence * 100) : null;
+  return (
+    <div className="rounded-xl border border-[var(--leaf)]/20 bg-white p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-[var(--ink)]/60">Farm ID: {f.farmId}{f.farmRecordId ? ` · Record #${f.farmRecordId}` : ""}</div>
+          <h3 className="text-lg font-black text-[var(--forest)]">{f.farmName}</h3>
+          <p className="text-xs text-[var(--ink)]/70">{[f.cropName, f.location].filter(Boolean).join(" · ") || "No additional farm details"}</p>
+        </div>
+        {f.status === "ok" && f.prediction ? (
+          <span className={`rounded-full px-3 py-1 text-xs font-bold ${f.prediction.irrigation_needed ? "bg-red-100 text-red-800" : "bg-green-100 text-green-800"}`}>{f.prediction.irrigation_needed ? "Needs irrigation" : "No irrigation needed"}</span>
+        ) : (
+          <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">Data unavailable</span>
+        )}
+      </div>
+
+      {f.status === "ok" && f.prediction ? (
+        <div className={`mt-3 rounded-xl p-3 text-sm ${f.prediction.irrigation_needed ? "bg-red-50 text-red-800" : "bg-green-50 text-green-800"}`}>
+          <div className="font-bold">{f.prediction.label}</div>
+          <div className="mt-1">Confidence: <b>{confPct == null ? "Not available" : `${confPct}%`}</b></div>
+          {f.prediction.probabilities && <div className="mt-1 text-xs opacity-80">Probabilities: {Object.entries(f.prediction.probabilities).map(([k,v])=>`${k}: ${Math.round(v*100)}%`).join(", ")}</div>}
+        </div>
+      ) : (
+        <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-bold">Data unavailable</p>
+          <p className="mt-1">{f.error || "Insufficient sensor or weather data for this farm. No prediction generated."}</p>
+        </div>
+      )}
+
+      <div className="mt-3 rounded-xl bg-[var(--cream)] p-3 text-xs text-[var(--ink)]/80">
+        <div><b>Available inputs:</b> {f.availableInputs ? Object.entries(f.availableInputs).filter(([,v])=>v!=null).map(([k,v])=>`${k}=${v}`).join(", ") || "None" : "–"}</div>
+        <div className="mt-1"><b>Missing features:</b> {f.missingFeatures && f.missingFeatures.length ? f.missingFeatures.join(", ") : "None reported"}</div>
+      </div>
+      <p className="mt-2 text-[11px] text-[var(--ink)]/60"><b>Provisional model:</b> {f.note || PROVISIONAL}</p>
+    </div>
   );
 }
