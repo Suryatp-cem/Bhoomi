@@ -22,7 +22,8 @@ function Page() {
   const [forecast, setForecast] = useState<ForecastItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [initialized, setInitialized] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [nowMs] = useState(() => Date.now());
   const farmLocation = farm ? [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ") : "";
@@ -45,11 +46,12 @@ function Page() {
         setWeather(null);
         setError(typeof w?.error === "string" ? w.error : "Unable to load weather.");
         setErrorCode(typeof w?.code === "string" ? w.code : null);
+        setSavedAt(null);
       } else {
         setWeather(w.weather as WeatherNow);
         setError(w.stale && typeof w.staleReason === "string" ? w.staleReason : null);
         setErrorCode(null);
-        setSavedAt(w.savedAt ? (w.savedAt as string) : (w.stale ? (w.savedAt as string) : null));
+        setSavedAt(w.savedAt ? (w.savedAt as string) : null);
       }
       setForecast(f?.ok && Array.isArray(f?.forecast?.list) ? (f.forecast.list as ForecastItem[]) : []);
     } catch {
@@ -59,14 +61,17 @@ function Page() {
       setForecast([]);
     } finally {
       setLoading(false);
+      setInitialized(true);
     }
   }, []);
+
   useEffect(() => {
-    void load();
     const onFocus = () => { if (!document.hidden) void load(true); };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
+    const t = setTimeout(() => { void load(true); }, 0);
     return () => {
+      clearTimeout(t);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
@@ -78,7 +83,7 @@ function Page() {
   const to = tempPoints.length ? new Date(tempPoints[tempPoints.length - 1].t).getTime() : nowMs + 86400000;
 
   const forecastReason = error
-    ? "Forecast is unavailable because the weather request failed (same issue as current weather above). Fix the API key/configuration and refresh."
+    ? "Forecast is unavailable because the weather request failed. Update farm location and refresh."
     : "Forecast not available for this farm/location (no forecast data returned).";
 
   return (
@@ -88,28 +93,28 @@ function Page() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-black text-[var(--forest)]">Current weather</h2>
-              <p className="text-sm text-[var(--ink)]/70">Weather for the current farm location.</p>
+              <p className="text-sm text-[var(--ink)]/70">Weather for the current farm location. Update farm details if you change location.</p>
               {farm && <p className="mt-1 text-sm font-semibold text-[var(--forest)]">{farm.farm_name || "Farm"}{farmLocation ? ` · ${farmLocation}` : ""}</p>}
             </div>
             <button onClick={() => load(true)} disabled={loading} className="btn-outline"><RefreshCw size={16} className={loading ? "animate-spin" : ""} />Refresh</button>
           </div>
-          {!farm ? (
-            <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Register a farm to view weather.</p>
-          ) : loading && !weather ? (
+          {!initialized || loading ? (
             <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">Loading...</p>
+          ) : !farm ? (
+            <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Register a farm to view weather.</p>
           ) : error && !weather ? (
             <div className="mt-4 rounded-xl bg-red-50 p-4 text-sm text-red-800">
               <p className="font-semibold">{error}</p>
               <ul className="mt-2 list-disc pl-5 space-y-1 text-red-800/90">
-                {errorCode === "unauthorized" && <li><b>401 Unauthorized</b>: the API key in <code>.env.local</code> is invalid, inactive, or restricted. Use a valid key from your OpenWeatherMap account, save it as <code>OPENWEATHER_API_KEY</code>, then restart the dev server and refresh.</li>}
-                {errorCode === "missing_api_key" && <li>Add a real OpenWeatherMap API key to <code>OPENWEATHER_API_KEY</code> in <code>.env.local</code> and restart the dev server.</li>}
-                <li>Ensure the farm has a valid location (village/district/state or coordinates) so it can be geocoded.</li>
-                <li>Weather/forecast cannot be shown until a successful API response is received (or cached saved weather exists for this farm).</li>
+                {errorCode === "unauthorized" && <li>Check <code>OPENWEATHER_API_KEY</code> in <code>.env.local</code> and restart the dev server.</li>}
+                {errorCode === "missing_api_key" && <li>Add <code>OPENWEATHER_API_KEY</code> in <code>.env.local</code> and restart the dev server.</li>}
+                <li>Ensure the farm has a valid location (village/district/state). Update farm details and refresh.</li>
               </ul>
             </div>
           ) : weather ? (
             <div className="mt-4">
               {savedAt && <p className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-900">{fmt(x.weather.saved, { time: new Date(savedAt).toLocaleString() })}</p>}
+              {error && <p className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-900">{error}</p>}
               <div className="rounded-2xl bg-[var(--leaf-light)] p-5">
                 <div className="text-sm font-semibold text-[var(--forest)]/80">{weather.city}{weather.country ? `, ${weather.country}` : ""}</div>
                 <div className="mt-1 flex items-center gap-2 text-3xl font-black text-[var(--forest)]"><Thermometer className="h-7 w-7" />{Math.round(weather.temperature)}°C</div>

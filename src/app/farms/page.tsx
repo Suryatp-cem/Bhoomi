@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
@@ -19,20 +19,39 @@ function Page() {
   const [data, setData] = useState<{ farm?: Farm | null } | null>(null);
   const [crops, setCrops] = useState<CropRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    Promise.all([
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    const [me, ch] = await Promise.all([
       fetch("/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
-    ]).then(([me, ch]) => {
-      setData(me);
-      setCrops(ch?.ok && Array.isArray(ch.crops) ? ch.crops : []);
-    }).finally(() => setLoading(false));
+    ]);
+    setData(me);
+    setCrops(ch?.ok && Array.isArray(ch.crops) ? ch.crops : []);
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    const t = setTimeout(() => { void load(); }, 0);
+    const onFocus = () => { if (!document.hidden) void load(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => { clearTimeout(t); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
+  }, [load]);
+
   const farm = data?.farm ?? null;
   const currentLocation = [...new Set([farm?.farm_location, farm?.village, farm?.district, farm?.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ");
-  const rows: CropRecord[] = crops.length > 0
+  const baseRows: CropRecord[] = crops.length > 0
     ? crops.map((r, i) => i === 0 && farm ? { ...r, farm_name: farm.farm_name || r.farm_name, crop_name: farm.crop_name || r.crop_name, planting_date: farm.planting_date || r.planting_date, growth_stage: farm.growth_stage || r.growth_stage, soil_type: farm.soil_type || r.soil_type, location: currentLocation || r.location } : r)
     : (farm ? [{ id: 0, farm_name: farm.farm_name, crop_name: farm.crop_name, planting_date: farm.planting_date, growth_stage: farm.growth_stage, soil_type: farm.soil_type, location: currentLocation }] : []);
+  const seen = new Set<string>();
+  const rows = baseRows.filter((r) => {
+    const k = [r.farm_name, r.location, r.crop_name, r.soil_type, r.planting_date, r.growth_stage].map((v) => (v || "").trim().toLowerCase()).join("|");
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+
   const copy = {
     en: { title: "My Farms", records: "Registered records", add: "Register / Add Farm Details", update: "Update", loading: "Loading...", none: 'No farm registered yet. Use "Register / Add Farm Details" to add your farm details.', farm: "Farm", location: "Location", crop: "Crop", soil: "Soil", planting: "Planting date", stage: "Stage", action: "Action", showing: "Showing", recordWord: "registered record(s)." },
     hi: { title: "मेरे खेत", records: "पंजीकृत रिकॉर्ड", add: "खेत विवरण जोड़ें/पंजीकृत करें", update: "अपडेट करें", loading: "लोड हो रहा है...", none: 'अभी कोई खेत पंजीकृत नहीं है। विवरण जोड़ने के लिए "खेत विवरण जोड़ें/पंजीकृत करें" का उपयोग करें।', farm: "खेत", location: "स्थान", crop: "फसल", soil: "मिट्टी", planting: "बुवाई तिथि", stage: "चरण", action: "क्रिया", showing: "दिखाए जा रहे", recordWord: "पंजीकृत रिकॉर्ड।" },
