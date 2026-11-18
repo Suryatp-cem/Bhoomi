@@ -107,11 +107,17 @@ pip install -r requirements.txt
 
 ### Run locally (both services)
 
+**Recommended (saved):** run Next.js + ML service together (starts ML on `127.0.0.1:8000` if `ml-service/.venv` is set up and the port is free; Ctrl+C stops both):
+```bash
+npm run dev:all      # http://localhost:3000
+```
+
+**Or run separately:**
+
 Terminal 1 – **FastAPI ML service**:
 ```bash
-cd ml-service
-source .venv/bin/activate
-uvicorn main:app --reload --port 8000
+npm run ml           # or: npm run ml:dev  (auto-reload)
+# equivalent: cd ml-service && source .venv/bin/activate && uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 - Health: `http://127.0.0.1:8000/health`
 - Model info: `http://127.0.0.1:8000/model-info`
@@ -119,8 +125,10 @@ uvicorn main:app --reload --port 8000
 
 Terminal 2 – **Next.js app**:
 ```bash
-npm run dev      # http://localhost:3000
+npm run dev          # http://localhost:3000
 ```
+
+> **Note:** ML predictions require the FastAPI service to be running (`ML_SERVICE_URL`, default `http://127.0.0.1:8000`). If it is not running/reachable, `/irrigation-prediction` shows “Could not reach ML service…” and data unavailable—start it with `npm run ml` or use `npm run dev:all`. Keep the ML process running while using the app.
 
 Other checks:
 ```bash
@@ -211,7 +219,7 @@ Run `npm run migrate` after schema changes or on new environments.
 
 ## 10. Troubleshooting
 
-- **ML prediction unavailable:** start FastAPI (`uvicorn main:app --port 8000` in `ml-service`), confirm `ML_SERVICE_URL`, and check `GET /health`/`/model-info`. Current website integration expects the **v1 17-feature** service/model contract.
+- **ML prediction unavailable:** start the FastAPI service (`npm run ml`, or `npm run dev:all` to run it with Next.js), confirm `ML_SERVICE_URL` (default `http://127.0.0.1:8000`), and check `GET /health`/`/model-info`. Current website integration expects the **v1 17-feature** service/model contract. If predictions appear then disappear later, the ML process likely stopped—restart it (or use `npm run dev:all`, which keeps it running with the dev server).
 - **ML prediction no data:** submit valid sensor readings and ensure required stored sensor/weather data is available for the selected farm record.
 - **Water requirement unavailable/partial:** ensure the selected farm/crop record has crop, growth stage, and **its own** farm area/unit saved (edit via My Farms → that record), and that the farm has resolvable coordinates/location for Open-Meteo ET0/rainfall. Missing/unsupported crops/stages or unconfigured efficiency are reported explicitly (gross irrigation remains unavailable until efficiency is configured).
 - **Water requirement shows old area:** save the area on the **specific record** (My Farms → Update for that row, `?recordId=<id>`), then reload Water Requirement for that same record.

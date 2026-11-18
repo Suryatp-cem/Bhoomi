@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:all": "bash scripts/dev-all.sh",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -12,7 +13,9 @@
     "generate:sample": "tsx scripts/generate-sample-dataset.ts",
     "import:dataset": "tsx scripts/import-dataset.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "simulate": "tsx scripts/simulate-sensors.ts"
+    "simulate": "tsx scripts/simulate-sensors.ts",
+    "ml": "cd ml-service && ./.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000",
+    "ml:dev": "cd ml-service && ./.venv/bin/uvicorn main:app --reload --host 127.0.0.1 --port 8000"
   },
   "dependencies": {
     "jose": "^6.2.17",
