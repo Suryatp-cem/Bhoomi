@@ -13,6 +13,7 @@
  *
  * Options (environment variables):
  *   SIM_SENSOR_ID   sensor code to use            (default SIM-SENSOR-1)
+ *   SIM_FARM_RECORD_ID  crop_history record id to store readings under (optional)
  *   SIM_HOURS       hours of history to create    (default 48)
  *   SIM_STEP_MIN    minutes between readings      (default 30)
  *   SIM_BAD         true = also send a few bad readings to show validation (default true)
@@ -22,6 +23,7 @@ const BASE_URL = process.env.BASE_URL || "http://localhost:3000";
 const MOBILE = process.env.SIM_MOBILE;
 const PASSWORD = process.env.SIM_PASSWORD;
 const SENSOR_ID = process.env.SIM_SENSOR_ID || "SIM-SENSOR-1";
+const FARM_RECORD_ID = process.env.SIM_FARM_RECORD_ID ? Number(process.env.SIM_FARM_RECORD_ID) : undefined;
 const HOURS = Number(process.env.SIM_HOURS || 48);
 const STEP_MIN = Number(process.env.SIM_STEP_MIN || 30);
 const SEND_BAD = (process.env.SIM_BAD ?? "true") !== "false";
@@ -51,7 +53,7 @@ async function post(cookie: string, body: Record<string, unknown>) {
   const res = await fetch(`${BASE_URL}/api/sensors/readings`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookie },
-    body: JSON.stringify({ sensor_id: SENSOR_ID, source: "simulator", ...body }),
+    body: JSON.stringify({ sensor_id: SENSOR_ID, source: "simulator", ...(FARM_RECORD_ID ? { farmRecordId: FARM_RECORD_ID } : {}), ...body }),
   });
   const json = await res.json().catch(() => ({}));
   return { status: res.status, json };

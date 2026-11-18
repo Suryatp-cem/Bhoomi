@@ -1,9 +1,10 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
-import { execute, query } from "@/lib/db";
+import { execute, query, queryOne } from "@/lib/db";
 import { validateAndNormalizeReading, type ValidatedReading } from "@/lib/sensorValidation";
 import { getSessionFarmer } from "@/lib/auth";
+import { isInvalidFarmRecord, resolveFarmRecordId } from "@/lib/farmRecord";
 
 function valueColumns(sensorType: string, value: number | null) {
   const t = sensorType.toLowerCase();
@@ -29,6 +30,14 @@ export async function POST(req: Request) {
     if (!Array.isArray(readings) || readings.length === 0) {
       return NextResponse.json({ ok: false, error: "readings array are required" }, { status: 400 });
     }
+    const rawFr = body.farmRecordId ?? new URL(req.url).searchParams.get("farmRecordId");
+    const farmRecordId = await resolveFarmRecordId(farmer.farmerId, rawFr);
+    if (isInvalidFarmRecord(farmRecordId)) return NextResponse.json({ ok: false, error: "Invalid farm record." }, { status: 400 });
+    if (farmRecordId == null) {
+      const { queryOne } = await import("@/lib/db");
+      const n = await queryOne<{ c: string }>("SELECT COUNT(*)::text AS c FROM crop_history WHERE farm_id=$1", [farmer.farmerId]);
+      if (Number(n?.c ?? 0) > 1) return NextResponse.json({ ok: false, error: "Select a farm record before submitting readings." }, { status: 400 });
+    }
 
     const now = new Date().toISOString();
     const summary: Array<{ sensorId: string; status: string; value: number | null; unit: string; error?: string }> = [];
@@ -38,11 +47,12 @@ export async function POST(req: Request) {
       const cols = valueColumns(reading.sensorType, reading.value);
       await execute(
         `INSERT INTO sensor_readings
-          (farm_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status, recorded_at,
+          (farm_id, farm_record_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status, recorded_at,
            soil_temperature, air_temperature, water_level, rainfall, source, quality_flag, raw_payload)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'manual',$15,$16::jsonb)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'manual',$16,$17::jsonb)`,
         [
           farmer.farmerId,
+          farmRecordId,
           r.sensorId,
           reading.sensorType,
           cols.moisture,
@@ -72,6 +82,7 @@ export async function POST(req: Request) {
       valid: validCount,
       rejected: invalidCount,
       readings: summary,
+      farmRecordId,
     });
   } catch {
     return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
@@ -84,6 +95,9 @@ export async function GET(req: Request) {
     if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
 
     const { searchParams } = new URL(req.url);
+    const farmRecordId = await resolveFarmRecordId(farmer.farmerId, searchParams.get("farmRecordId") ?? undefined);
+    if (isInvalidFarmRecord(farmRecordId)) return NextResponse.json({ ok: false, error: "Invalid farm record." }, { status: 400 });
+
     const sensorId = searchParams.get("sensorId");
     const sensorType = searchParams.get("sensorType");
     const limit = Number(searchParams.get("limit") ?? "50");
@@ -91,6 +105,11 @@ export async function GET(req: Request) {
     const conditions = ["farm_id=$1"];
     const params: Array<string | number> = [farmer.farmerId];
     let idx = 2;
+    if (farmRecordId != null) {
+      conditions.push(`farm_record_id=$${idx++}`);
+      params.push(farmRecordId);
+    }
+    // no farmRecordId filter: return all readings for this account (legacy/compat) so existing views keep working
 
     if (sensorId) {
       conditions.push(`sensor_id=$${idx++}`);
@@ -106,7 +125,7 @@ export async function GET(req: Request) {
       `SELECT * FROM sensor_readings WHERE ${conditions.join(" AND ")} ORDER BY recorded_at DESC LIMIT $${idx}`,
       params
     );
-    return NextResponse.json({ ok: true, readings: rows, count: rows.length });
+    return NextResponse.json({ ok: true, readings: rows, count: rows.length, farmRecordId });
   } catch {
     return NextResponse.json({ ok: false, error: "server" }, { status: 500 });
   }

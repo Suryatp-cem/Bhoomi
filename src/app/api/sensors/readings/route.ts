@@ -8,16 +8,14 @@ import {
   type ReadingSource,
 } from "@/lib/sensorValidation";
 import { getSessionFarmer } from "@/lib/auth";
+import { isInvalidFarmRecord, resolveFarmRecordId } from "@/lib/farmRecord";
 
-/**
- * POST /api/sensors/readings
- * Body: { sensor_id, soil_moisture?, soil_temperature?, air_temperature?, temperature?,
- *         humidity?, water_level?, rainfall?, recorded_at?, notes?, source? }
- * Each measurement may be a number or { value, unit } (°F, K, inch, cm are converted).
- *
- * Every attempt that passes the basic checks is stored (history is append-only),
- * together with its quality flag and the original payload. Duplicates are refused.
- */
+function csvCell(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  const s = v instanceof Date ? v.toISOString() : String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 export async function POST(req: Request) {
   try {
     const farmer = await getSessionFarmer();
@@ -31,6 +29,14 @@ export async function POST(req: Request) {
     if (!sensorId) {
       return NextResponse.json({ ok: false, error: "sensor_id is required" }, { status: 400 });
     }
+    const rawFr = (body as { farmRecordId?: unknown }).farmRecordId ?? new URL(req.url).searchParams.get("farmRecordId");
+    const farmRecordId = await resolveFarmRecordId(farmer.farmerId, rawFr);
+    if (isInvalidFarmRecord(farmRecordId)) return NextResponse.json({ ok: false, error: "Invalid farm record." }, { status: 400 });
+    if (farmRecordId == null) {
+      const n = await queryOne<{ c: string }>("SELECT COUNT(*)::text AS c FROM crop_history WHERE farm_id=$1", [farmer.farmerId]);
+      if (Number(n?.c ?? 0) > 1) return NextResponse.json({ ok: false, error: "Select a farm record before submitting readings." }, { status: 400 });
+    }
+
     const source: ReadingSource = body.source ?? "iot_gateway_rest";
     if (!READING_SOURCES.includes(source)) {
       return NextResponse.json(
@@ -39,26 +45,26 @@ export async function POST(req: Request) {
       );
     }
 
-    // Previous reading of this sensor, used for the spike check.
+    const scopeSql = farmRecordId == null ? "farm_id=$1 AND farm_record_id IS NULL" : "farm_id=$1 AND farm_record_id=$2";
+    const scopeParams = farmRecordId == null ? [farmer.farmerId] : [farmer.farmerId, farmRecordId];
     const prev = await queryOne<{ moisture: number | null; recorded_at: string }>(
       `SELECT moisture, recorded_at FROM sensor_readings
-        WHERE farm_id=$1 AND sensor_id=$2 AND status='valid' AND moisture IS NOT NULL
+        WHERE ${scopeSql} AND sensor_id=$${scopeParams.length + 1} AND status='valid' AND moisture IS NOT NULL
         ORDER BY recorded_at DESC LIMIT 1`,
-      [farmer.farmerId, sensorId],
+      [...scopeParams, sensorId],
     );
 
     const v = validateReadingRecord(body, {
       previous: prev ? { moisture: prev.moisture, recordedAt: new Date(prev.recorded_at) } : null,
     });
 
-    // Invalid timestamps cannot be stored, so those are refused outright.
     if (!v.recordedAt) {
       return NextResponse.json({ ok: false, status: "invalid", errors: v.errors, warnings: v.warnings }, { status: 422 });
     }
 
     const dup = await queryOne(
-      "SELECT id FROM sensor_readings WHERE farm_id=$1 AND sensor_id=$2 AND recorded_at=$3 LIMIT 1",
-      [farmer.farmerId, sensorId, v.recordedAt],
+      `SELECT id FROM sensor_readings WHERE ${scopeSql} AND sensor_id=$${scopeParams.length + 1} AND recorded_at=$${scopeParams.length + 2} LIMIT 1`,
+      [...scopeParams, sensorId, v.recordedAt],
     );
     if (dup) {
       return NextResponse.json(
@@ -79,11 +85,12 @@ export async function POST(req: Request) {
 
     await execute(
       `INSERT INTO sensor_readings
-        (farm_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status,
+        (farm_id, farm_record_id, sensor_id, sensor_type, moisture, temperature, humidity, value, unit, status,
          soil_temperature, air_temperature, water_level, rainfall, source, quality_flag, warnings, raw_payload, recorded_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17::jsonb,$18)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18::jsonb,$19)`,
       [
         farmer.farmerId,
+        farmRecordId,
         sensorId,
         primary.type,
         n.moisture,
@@ -108,6 +115,7 @@ export async function POST(req: Request) {
       {
         ok: v.status === "valid",
         farm_id: farmer.farmerId,
+        farm_record_id: farmRecordId,
         sensor_id: sensorId,
         status: v.status,
         quality_flag: v.qualityFlag,
@@ -124,25 +132,30 @@ export async function POST(req: Request) {
   }
 }
 
-function csvCell(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  const s = v instanceof Date ? v.toISOString() : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-/**
- * GET /api/sensors/readings
- * Filters: sensorId, from, to (ISO dates), status (valid|invalid), quality (ok|warning|invalid),
- *          source, limit (max 500), offset, format=csv
- */
 export async function GET(req: Request) {
   try {
     const farmer = await getSessionFarmer();
     if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
 
     const { searchParams } = new URL(req.url);
+    const farmRecordId = await resolveFarmRecordId(farmer.farmerId, searchParams.get("farmRecordId") ?? undefined);
+    if (isInvalidFarmRecord(farmRecordId)) return NextResponse.json({ ok: false, error: "Invalid farm record." }, { status: 400 });
+
     const conditions = ["farm_id=$1"];
     const params: Array<string | number> = [farmer.farmerId];
+    if (farmRecordId != null) {
+      params.push(farmRecordId);
+      conditions.push(`farm_record_id=$${params.length}`);
+    } else {
+      // no specific record: if multiple exist, caller should specify; but for legacy/single include all account rows
+      const n = await queryOne<{ c: string }>("SELECT COUNT(*)::text AS c FROM crop_history WHERE farm_id=$1", [farmer.farmerId]);
+      if (Number(n?.c ?? 0) <= 1) {
+        conditions.push("(farm_record_id IS NULL OR farm_record_id IS NOT NULL)");
+      } else {
+        // multiple records: prefer showing legacy-unassigned only? safer to require selection - but keep existing behavior by returning all
+        conditions.push("(farm_record_id IS NULL OR farm_record_id IS NOT NULL)");
+      }
+    }
     const add = (sql: string, value: string | number) => {
       params.push(value);
       conditions.push(sql.replace("?", `$${params.length}`));
@@ -178,7 +191,7 @@ export async function GET(req: Request) {
 
     if (isCsv) {
       const cols = [
-        "recorded_at", "sensor_id", "moisture", "soil_temperature", "air_temperature", "humidity",
+        "recorded_at", "sensor_id", "farm_record_id", "moisture", "soil_temperature", "air_temperature", "humidity",
         "water_level", "rainfall", "status", "quality_flag", "source",
       ];
       const csv = [cols.join(",")]
@@ -203,6 +216,7 @@ export async function GET(req: Request) {
       total: Number(totalRow?.count ?? 0),
       limit,
       offset,
+      farmRecordId,
     });
   } catch {
     return NextResponse.json({ ok: false, error: "server" }, { status: 500 });

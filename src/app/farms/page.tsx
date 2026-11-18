@@ -12,7 +12,7 @@ type Farm = {
   farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string;
   soil_type?: string; crop_name?: string; farm_area?: string; area_unit?: string; growth_stage?: string; planting_date?: string;
 };
-type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting_date?: string; growth_stage?: string; soil_type?: string; location?: string; created_at?: string };
+type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting_date?: string; growth_stage?: string; soil_type?: string; farm_area?: string; area_unit?: string; location?: string; created_at?: string };
 
 function keyOf(r: CropRecord) {
   return [r.farm_name, r.location, r.crop_name, r.soil_type, r.planting_date, r.growth_stage].map((v) => (v || "").trim().toLowerCase()).join("|");
@@ -52,6 +52,8 @@ function Page() {
     planting_date: farm.planting_date,
     growth_stage: farm.growth_stage,
     soil_type: farm.soil_type,
+    farm_area: farm.farm_area,
+    area_unit: farm.area_unit,
     location: currentLocation,
   } : null;
 
@@ -87,8 +89,8 @@ function Page() {
         ) : (
           <div className="mt-4 overflow-x-auto">
             <table className="min-w-full text-sm">
-              <thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">{copy.farm}</th><th className="py-2 pr-3">{copy.location}</th><th className="py-2 pr-3">{copy.crop}</th><th className="py-2 pr-3">{copy.soil}</th><th className="py-2 pr-3">{copy.planting}</th><th className="py-2 pr-3">{copy.stage}</th><th className="py-2 pr-3">{copy.action}</th></tr></thead>
-              <tbody>{rows.map((r, i) => (<tr key={`${r.id}-${i}`} className="border-b"><td className="py-2 pr-3 font-semibold">{r.farm_name || "–"}</td><td className="py-2 pr-3">{r.location || "–"}</td><td className="py-2 pr-3">{r.crop_name || "–"}</td><td className="py-2 pr-3">{r.soil_type || "–"}</td><td className="py-2 pr-3">{r.planting_date || "–"}</td><td className="py-2 pr-3">{r.growth_stage || "–"}</td><td className="py-2 pr-3"><Link href="/farm-registration" className="btn-primary inline-flex min-h-9 px-3 py-1.5 text-xs">{copy.update}</Link></td></tr>))}</tbody>
+              <thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">{copy.farm}</th><th className="py-2 pr-3">{copy.location}</th><th className="py-2 pr-3">{copy.crop}</th><th className="py-2 pr-3">{copy.soil}</th><th className="py-2 pr-3">Area</th><th className="py-2 pr-3">{copy.planting}</th><th className="py-2 pr-3">{copy.stage}</th><th className="py-2 pr-3">{copy.action}</th></tr></thead>
+              <tbody>{rows.map((r, i) => (<tr key={`${r.id}-${i}`} className="border-b"><td className="py-2 pr-3 font-semibold">{r.farm_name || "–"}</td><td className="py-2 pr-3">{r.location || "–"}</td><td className="py-2 pr-3">{r.crop_name || "–"}</td><td className="py-2 pr-3">{r.soil_type || "–"}</td><td className="py-2 pr-3">{r.farm_area ? `${r.farm_area} ${r.area_unit || ""}`.trim() : "–"}</td><td className="py-2 pr-3">{r.planting_date || "–"}</td><td className="py-2 pr-3">{r.growth_stage || "–"}</td><td className="py-2 pr-3"><Link href={r.id > 0 ? `/farm-registration?recordId=${r.id}` : "/farm-registration"} className="btn-primary inline-flex min-h-9 px-3 py-1.5 text-xs">{copy.update}</Link></td></tr>))}</tbody>
             </table>
           </div>
         )}

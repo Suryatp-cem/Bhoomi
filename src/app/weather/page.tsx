@@ -43,7 +43,7 @@ function Page() {
     const currentLocation = farm ? normLoc([farm.farm_location, farm.village, farm.district, farm.state]) : "";
     const recordSig = (r: { farm_name?: string; location?: string; crop_name?: string; planting_date?: string }) =>
       [r.farm_name, r.location, r.crop_name, r.planting_date].map((v) => (v || "").trim().toLowerCase()).join("||");
-    const list: Array<{ key: string; title: string; location: string; subtitle: string; isCurrent: boolean }> = [];
+    const list: Array<{ key: string; title: string; location: string; subtitle: string; isCurrent: boolean; recordId?: number }> = [];
     const currentSig = farm ? recordSig({ farm_name: farm.farm_name, location: currentLocation, crop_name: farm.crop_name, planting_date: farm.planting_date }) : "";
     if (farm) {
       list.push({
@@ -66,6 +66,7 @@ function Page() {
         location: loc,
         subtitle: [r.crop_name, r.planting_date, r.growth_stage].filter(Boolean).join(" · ") + (loc ? " · Saved record location" : ""),
         isCurrent: false,
+        recordId: r.id,
       });
     }
     const seen = new Set<string>();
@@ -76,13 +77,18 @@ function Page() {
     });
   }, [farm, crops]);
 
-  const loadWeather = useCallback(async (key: string, location: string, isCurrent: boolean, refresh = false) => {
+  const loadWeather = useCallback(async (key: string, location: string, isCurrent: boolean, refresh = false, recordId?: number) => {
     setRequested((p) => ({ ...p, [key]: true }));
     setStates((p) => ({ ...p, [key]: { ...(p[key] || { weather: null, forecast: [], error: null, stale: false, savedAt: null }), loading: true } }));
     try {
       let wUrl: string; let fUrl: string;
       if (isCurrent) {
         const q = refresh ? "refresh=true" : "";
+        wUrl = `/api/weather?${q}`; fUrl = `/api/weather?forecast=true&${q}`;
+      } else if (recordId != null) {
+        // Farm record: the API resolves the record's saved location, caches the forecast
+        // per record, and stores fetched weather with this farm_record_id.
+        const q = `farmRecordId=${recordId}${refresh ? "&refresh=true" : ""}`;
         wUrl = `/api/weather?${q}`; fUrl = `/api/weather?forecast=true&${q}`;
       } else {
         const loc = encodeURIComponent(location || "");
@@ -127,7 +133,7 @@ function Page() {
     if (!activeOpenId) return;
     const sec = sections.find((s) => s.key === activeOpenId);
     if (!sec || requested[activeOpenId]) return;
-    const t = setTimeout(() => { void loadWeather(sec.key, sec.location, sec.isCurrent, sec.isCurrent); }, 0);
+    const t = setTimeout(() => { void loadWeather(sec.key, sec.location, sec.isCurrent, sec.isCurrent, sec.recordId); }, 0);
     return () => clearTimeout(t);
   }, [activeOpenId, sections, requested, loadWeather]);
 
@@ -159,7 +165,7 @@ function Page() {
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <span
-                    onClick={(e) => { e.stopPropagation(); void loadWeather(sec.key, sec.location, sec.isCurrent, true); }}
+                    onClick={(e) => { e.stopPropagation(); void loadWeather(sec.key, sec.location, sec.isCurrent, true, sec.recordId); }}
                     className="btn-outline inline-flex min-h-9 cursor-pointer items-center gap-1 px-3 py-1.5 text-xs"
                     role="button"
                     tabIndex={0}

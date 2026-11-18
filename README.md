@@ -2,25 +2,27 @@
 
 BHOOMI is a web application for farmers to manage farm/crop records, register sensors, submit and review sensor readings, view weather information by farm location, and get irrigation guidance. It is built with **Next.js (App Router)**, **React**, **TypeScript**, **Tailwind CSS**, **PostgreSQL**, and a separate **Python FastAPI ML service** for irrigation prediction.
 
-> **Data integrity:** The app displays stored/API-backed data. It does not fabricate sensor readings. The integrated ML irrigation model uses a **provisional label** (`soil_moisture <= 30` from its training setup) and is **not scientifically validated**; predictions are decision support only. Rule-based guidance and clearly labeled example/empty states are used where appropriate.
+> **Data integrity:** The app displays stored/API-backed data and does not fabricate sensor readings. ML irrigation outputs are **provisional (not scientifically validated)** and are decision support only. Rule-based guidance and clearly labeled empty/example states are used where appropriate.
 
 ---
 
 ## 1. Features (current)
 
 - **Authentication:** farmer registration/login/logout with secure session cookie (`bhoomi_session`, JWT via `jose`), session-scoped APIs, and protected routes.
-- **Farm & crop records:** one farm profile per account with saved crop/farm history records (`crop_history`). Farm updates can preserve history, update the latest matching snapshot, or append a new record when crop/planting details change.
-- **My Farms:** lists all saved farm/crop records for the account (deduplicated), shows current/latest details, and provides per-row **Update** to farm registration.
-- **Dashboard:** overview of farm records count, sensor counts/status, latest field metrics, irrigation overview (rule-based + ML prediction summary when available), recent sensor history (or labeled example preview when no readings exist), and data readiness.
+- **Farm & crop records (per-record):** farm profile with saved crop/farm history records (`crop_history`). Each record stores its own crop/stage/soil/location and **farm area/unit** (`farm_area`, `area_unit`, migration 006) so records can have different areas; sensor readings, weather records/cache, and monitoring views are scoped per farm record (with safe handling of legacy data).
+- **My Farms:** lists saved farm/crop records for the account (deduplicated) with area, and provides **Update** per record (`/farm-registration?recordId=<id>`) to edit that specific record’s details (including area) used by calculations; a generic add/update path is also available.
+- **Dashboard:** overview of farm records count, sensor counts/status, latest field metrics (per selected record where applicable), irrigation overview (rule-based + ML prediction summary when available), recent sensor history, and data readiness.
 - **Sensors:**
-  - Sensor registration preloads existing sensors and saves the full sensor set for the farm.
-  - Sensor Management shows currently registered sensors **and** sensors with previous recorded readings (marked previously recorded), with last reading time/count.
+  - Sensor registration preloads existing sensors and saves the sensor set per farm record.
+  - Sensor Management shows registered sensors and sensors with previous recorded readings, with last reading time/count.
   - Sensor Data Input submits only filled measurements (`soil_moisture`, `soil_temperature`, `air_temperature`, `humidity`, `water_level`, `rainfall`) with validation/error feedback.
   - Sensor History and Field Monitoring display stored readings/charts and clear empty states when metrics/readings are not recorded (`–` means not recorded).
-- **Weather:** OpenWeatherMap-based current weather and forecast per farm/location. Weather Information shows sections for the **current farm** and saved farm/crop record locations, fetches per-section on demand/refresh, and distinguishes saved location from provider-resolved area when different.
-- **Irrigation prediction:** `/irrigation-prediction` shows an **ML prediction** (from the FastAPI service, using available stored sensor/weather/farm-context inputs for the logged-in farmer) with confidence, missing-feature details, and provisional-label notice; plus existing **rule-based guidance** and **irrigation schedule** (saved on device). No fake sensor data is used for predictions.
+- **Weather (per farm/location):** OpenWeatherMap-based current weather and forecast. Weather Information shows sections per farm record/saved location, fetches per-section on demand/refresh, caches and stores results per farm record, and distinguishes saved location from provider-resolved area when different.
+- **Irrigation prediction (ML):** `/irrigation-prediction` shows ML predictions per farm record (from available stored data via the FastAPI service) with confidence, probabilities, input/missing-feature details, and a provisional-model notice; plus rule-based guidance and irrigation schedule (saved on device). No fake sensor data is used.
+- **Irrigation recommendations:** `/irrigation-recommendations` shows, per selected farm record, **rule-based advice** (sensor/weather thresholds from `/api/sensors/summary`, not ML) alongside the **separate ML prediction** (provisional) when available—clearly distinguished as independent decision-support signals.
+- **Water requirement analysis (FAO-56):** `/water-requirement` calls `GET /api/water-requirement?farmRecordId=<id>` to compute a server-side FAO-56-based estimate for the selected farm/crop record (`ETc = ET0 × Kc`, effective rainfall approximation, net irrigation, and volume in litres from record area). ET0/rainfall are fetched from **Open-Meteo** (`et0_fao_evapotranspiration`, `precipitation_sum`) using stored/geocoded coordinates when available. Returns `ok|partial|unavailable` with explicit missing inputs/assumptions/notes; never fabricates ET0, rainfall, Kc, or efficiency. Gross irrigation/volume is shown only if a real irrigation efficiency is configured (currently not configured). Crop/stage Kc mappings are configurable (reference/provisional, with stage normalization and provenance); estimates may be marked provisional.
 - **I18n:** English, Hindi (हिन्दी), Kannada (ಕನ್ನಡ) for app navigation/titles and key labels; full content translation across every page is partial.
-- **Other modules:** Crop Information, Field Monitoring, Water Requirement Analysis, Irrigation Recommendations (rule-based), Farmer Profile, Language Settings.
+- **Other modules:** Crop Information, Field Monitoring, Farmer Profile, Language Settings.
 
 ---
 
@@ -30,18 +32,33 @@ BHOOMI is a web application for farmers to manage farm/crop records, register se
 |---|---|
 | Frontend | Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS, lucide-react |
 | Backend (web) | Next.js Route Handlers (`src/app/api/**/route.ts`) |
-| ML service | Python FastAPI (`ml-service/`) loading `ml-model/bhoomi_irrigation_model.pkl` (joblib/scikit-learn) |
+| ML service | Python FastAPI (`ml-service/`) loading a joblib/scikit-learn model from `ml-model/` |
 | Database | PostgreSQL via `pg` (`src/lib/db.ts`) |
 | Auth | `jose` JWT in httpOnly cookie (`src/lib/auth.ts`) |
-| Weather | OpenWeatherMap server-side (`src/lib/weather.ts`, `/api/weather`) |
+| Weather | OpenWeatherMap server-side (`src/lib/weather.ts`, `/api/weather`) for app weather; Open-Meteo for FAO-56 ET0/rainfall in water requirement (`src/lib/waterRequirement.ts`) |
 | Validation | Sensor validation/normalization (`src/lib/sensorValidation.ts`) |
 | i18n | `src/lib/i18n.tsx`, `src/translations/{en,hi,kn}.ts` |
 
-**Key folders:** `src/app` (pages + APIs), `src/components`, `src/lib`, `src/translations`, `db/migrations`, `ml-model` (saved model), `ml-service` (FastAPI).
+**Key folders:** `src/app` (pages + APIs), `src/components`, `src/lib`, `src/translations`, `db/migrations`, `ml-model` (saved models), `ml-service` (FastAPI).
 
 ---
 
-## 3. Setup
+## 3. ML models & services (current state)
+
+Two model artifacts exist in `ml-model/`:
+
+| File | Contract | Features | Notes |
+|---|---|---|---|
+| `bhoomi_irrigation_model.pkl` | **Active (v1)** — used by `ml-service` and Next.js integration | 17 features (`soil_temperature_0-7cm`, `soil_temperature_7-18cm`, `ec`, `ph`, `weather_temp`, `weather_humidity`, `weather_rain`, `weather_pressure`, `weather_wind_speed`, `weather_radiation`, `water_vol_past_4h`, `hour`, `month`, `day_of_year`, `zone_id_Zone 1/2/4`) | Provisional label (e.g. `soil_moisture <= 30`), not scientifically validated. |
+| `bhoomi_irrigation_model_v3.pkl` | **Artifact present (not website-integrated)** | 5 features: `crop type` (int 1–2), `Temperature` (air), `Humidity` (0–100), `Soil Moisture` (0–100), `Soil Tempertuer` (soil) | Random Forest v3, target `irrigation`, provisional (not scientifically validated). |
+
+- **FastAPI service (`ml-service/main.py`)** currently loads the **v1** model by default (`../ml-model/bhoomi_irrigation_model.pkl`, override with `BHOOMI_MODEL_PATH`) and exposes: `GET /health`, `GET /model-info`, `POST /predict` for the 17-feature contract (returns prediction/label, irrigation decision, confidence/probabilities, missing-feature info as applicable).
+- **Next.js website integration** (`GET /api/ml/predict` → `ml-service /predict`, and irrigation/dashboard UI) is aligned to the **v1 17-feature contract** and shows provisional predictions from available stored sensor/weather data (no fake data).
+- **v3 integration is pending:** adopting `bhoomi_irrigation_model_v3.pkl` on the website requires verified mapping of its 5 inputs from existing data (notably `crop type` 1/2 is undocumented/unverified in the app) and updated request/response handling. Do not invent crop-type mappings or fabricate inputs; unsupported predictions must be refused until verified. No embedded evaluation metrics/baseline are documented in the artifacts; no irrigation-duration regression model was found.
+
+---
+
+## 4. Setup
 
 ### Prerequisites
 - Node.js 18+
@@ -75,6 +92,7 @@ ML_SERVICE_URL=http://127.0.0.1:8000
 createdb bhoomi
 npm run migrate
 ```
+Runs migrations in `db/migrations/` (including per-farm-record scoping `005_farm_record_scoping.sql` and per-record farm area `006_crop_history_area.sql`).
 
 ### ML service setup (`ml-service/`)
 ```bash
@@ -84,7 +102,8 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Model used: `ml-model/bhoomi_irrigation_model.pkl` (loaded via `joblib`). Optional env: `BHOOMI_MODEL_PATH` to override the model path.
+- Default model (current): `ml-model/bhoomi_irrigation_model.pkl` (v1, 17 features), matching the current website integration.
+- Optional env: `BHOOMI_MODEL_PATH` to override the model path (e.g. to point to `ml-model/bhoomi_irrigation_model_v3.pkl` for the 5-feature artifact; **website v3 integration/mapping is not yet implemented**).
 
 ### Run locally (both services)
 
@@ -112,84 +131,90 @@ npm test
 
 ---
 
-## 4. How it works
+## 5. How it works
 
 1. **Register/Login:** creates/validates farmer account and sets session cookie.
-2. **Farm registration/update:** saves farm profile (`farms`) and records crop/farm history (`crop_history`). Location/state/coordinates can be stored; if coordinates are missing, the API attempts geocoding. Weather caches/records are cleared on farm updates.
-3. **Sensor registration:** stores the current sensor set for the farm (`POST /api/sensors` replaces farm sensors). Previously recorded sensor IDs remain visible in Sensor Management via reading history.
-4. **Sensor ingestion:** readings posted to `/api/sensors/readings` (or supported endpoints) are validated/normalized and appended to `sensor_readings`. Missing metrics are stored as null/`–` in UI.
-5. **Weather:** `/api/weather` resolves coordinates from farm/location, fetches current/forecast from OpenWeatherMap, caches/stores results.
-6. **ML irrigation prediction:** `GET /api/ml/predict` (session-scoped) collects the logged-in farmer’s latest stored sensor/weather/farm-available inputs, maps them to the model’s training features (no fake sensor data; unavailable features sent as null and may be imputed by the pipeline), calls the FastAPI `/predict` service, and returns prediction, confidence/probabilities, missing-feature/source details, and a provisional-label notice. UI shows this on `/irrigation-prediction` and dashboard.
-7. **Views:** Dashboard, My Farms, Field/Sensor/Weather/Irrigation pages read session-scoped data for the logged-in farmer.
+2. **Farm registration/update:** saves farm profile (`farms`) and records crop/farm history (`crop_history`) per record. Use **My Farms → Update** on a specific row (`/farm-registration?recordId=<id>`, `GET/POST /api/farm?farmRecordId=<id>`) to edit that record’s crop/area/stage; its `farm_area/area_unit` is stored per record and used by calculations (e.g. water requirement).
+3. **Sensor registration:** stores the sensor set per farm record. Previously recorded sensor IDs remain visible via reading history.
+4. **Sensor ingestion:** readings posted to `/api/sensors/readings` (or supported endpoints) are validated/normalized and appended to `sensor_readings` (scoped per farm record). Missing metrics are stored as null/`–` in UI.
+5. **Weather (app):** `/api/weather` resolves coordinates from the farm/record location, fetches current/forecast from OpenWeatherMap, and caches/stores results per farm record.
+6. **ML irrigation prediction:** `GET /api/ml/predict` (session-scoped) gathers each farm record’s latest stored sensor/weather inputs, calls the FastAPI `/predict` service, and returns per-farm prediction, confidence/probabilities, and input/missing-feature details with a provisional notice (v1 17-feature contract; v3 website integration pending — see section 3).
+7. **Water requirement (FAO-56):** `GET /api/water-requirement?farmRecordId=<id>` reads the selected record’s crop/stage/area (and coordinates/location), fetches daily ET0 and rainfall from Open-Meteo, applies configured/validated Kc and effective-rainfall logic to compute `ETc`, net irrigation, and volume (litres). Returns `ok|partial|unavailable` with explicit missing items/assumptions/provenance; does not compute gross irrigation without configured efficiency and does not fabricate missing values.
+8. **Views:** Dashboard, My Farms, Field/Sensor/Weather/Irrigation pages read session-scoped data for the logged-in farmer.
 
 ### Auth & isolation
-- APIs resolve the farmer from the verified session (JWT cookie), not frontend-supplied user IDs; protected data is scoped to that farmer.
+- APIs resolve the farmer from the verified session (JWT cookie), not frontend-supplied user IDs; protected data is scoped to that farmer and, where applicable, to the selected farm record.
 
 ---
 
-## 5. Main modules & routes
+## 6. Main modules & routes
 
 | Area | Route | Purpose |
 |---|---|---|
 | Public | `/`, `/register`, `/login` | Landing, account creation, login |
-| Main | `/dashboard` | Overview, counts, latest metrics, irrigation overview (rule-based + ML), sensor history preview |
-| Farm | `/farms`, `/farm-registration`, `/crop-information` | Saved farm/crop records, add/update farm details, crop info/history |
-| Monitoring | `/field-monitoring`, `/sensor-management`, `/sensor-history`, `/sensor-data-input`, `/weather` | Field conditions, sensors, historical readings, manual input, weather by location |
-| Irrigation | `/irrigation-prediction`, `/water-requirement`, `/irrigation-recommendations` | ML prediction (provisional) + rule-based guidance, schedule planning, water/recommendations |
+| Main | `/dashboard` | Overview, counts, latest metrics, irrigation overview (rule-based + ML), sensor history |
+| Farm | `/farms`, `/farm-registration` (`?recordId=<id>` to edit a specific record), `/crop-information` | Saved farm/crop records (with per-record area), add/update details, crop info/history |
+| Monitoring | `/field-monitoring`, `/sensor-management`, `/sensor-history`, `/sensor-data-input`, `/weather` | Field conditions, sensors, historical readings, manual input, weather by location/record |
+| Irrigation | `/irrigation-prediction`, `/water-requirement`, `/irrigation-recommendations` | ML prediction (provisional), FAO-56 water requirement estimate (per record), and rule-based/ML recommendations shown separately; schedule planning |
 | Account | `/profile`, `/language-settings` | Farmer details and language selection |
 
 ---
 
-## 6. API overview (main endpoints)
+## 7. API overview (main endpoints)
 
 | Method | Endpoint | Purpose |
 |---|---|---|
 | POST | `/api/register`, `/api/login`, `/api/logout` | Auth/session |
 | GET | `/api/me` | Session farmer, farm profile, sensors |
-| GET/POST | `/api/farm` | Get/update farm profile; manage weather cache/history side effects |
-| GET | `/api/crop-history` | Saved crop/farm history records |
-| GET/POST | `/api/sensors` | List sensors + reading-history summary / replace farm sensor set |
-| GET/POST | `/api/sensors/readings` | Store readings / fetch historical readings (filters/export supported) |
+| GET/POST | `/api/farm` | Get/update farm profile and crop-history records; supports `?farmRecordId=<id>` / `farmRecordId` to load/update a specific farm/crop record (including per-record area) |
+| GET | `/api/crop-history` | Saved crop/farm history records (including per-record `farm_area`/`area_unit`) |
+| GET/POST | `/api/sensors` | List/register sensors per farm record |
+| GET/POST | `/api/sensors/readings` | Store readings / fetch historical readings (filters/export) |
 | GET/POST | `/api/sensor-data` | Sensor data ingestion (validated) |
 | GET | `/api/sensors/summary` | Aggregated latest/counts/series/insights (rule-based) |
-| GET | `/api/weather` | Current/forecast weather for current farm or specified location |
-| GET | `/api/ml/predict` | Session-scoped ML irrigation prediction via FastAPI service (uses stored sensor/weather data) |
+| GET | `/api/weather` | Current/forecast weather (per farm record or location) |
+| GET | `/api/ml/predict` | Session-scoped ML irrigation prediction via FastAPI service (v1 contract) |
+| GET | `/api/water-requirement` | FAO-56 water requirement estimate per farm record (`?farmRecordId=<id>`, Open-Meteo ET0/rainfall, explicit ok/partial/unavailable) |
 | GET | `/api/ml/dataset-summary` | ML dataset/training-data availability summary |
 
-FastAPI ML service (`ml-service`, default `http://127.0.0.1:8000`): `GET /health`, `GET /model-info`, `POST /predict`.
+**FastAPI ML service** (default `http://127.0.0.1:8000`): `GET /health`, `GET /model-info`, `POST /predict`.
 
 ---
 
-## 7. Database (high level)
+## 8. Database (high level)
 
-- `farms` – farmer account/profile, location, crop/farm details, coordinates, language.
-- `crop_history` – saved farm/crop records.
-- `sensors` – currently registered sensors per farm.
-- `sensor_readings` – append-only readings (metrics, status/quality, source, timestamps).
-- `weather_records`, `weather_forecast_cache` – stored weather snapshots and forecast cache.
+- `farms` – farmer account/profile, location, crop/farm details (profile-level area), coordinates, language.
+- `crop_history` – saved farm/crop records (scoped via `farm_record_id` associations in migration 005) including per-record `farm_area`/`area_unit` (migration 006).
+- `sensors` – registered sensors per farm/record.
+- `sensor_readings` – append-only readings (metrics, status/quality, source, timestamps), scoped per farm record.
+- `weather_records`, `weather_forecast_cache` – stored weather snapshots and forecast cache (per farm record).
 - Additional migration tables/views support ML/dataset/irrigation features where enabled.
 
 Run `npm run migrate` after schema changes or on new environments.
 
 ---
 
-## 8. Notes & limitations
+## 9. Notes & limitations
 
-- **ML model:** trained with a **provisional label** (e.g. `soil_moisture <= 30` per model metadata) and **not scientifically validated**. Predictions depend on available stored inputs; missing features may be imputed by the pipeline and are reported. No fake sensor data is used.
-- **ML service availability:** if `ml-service` is not running or unreachable, `/api/ml/predict` and UI show a clear unavailable/no-data state (rule-based guidance remains available).
-- **Farm model:** one farm profile per account; dashboard “total farms” reflects saved/unique farm-crop records for that account.
+- **ML (provisional):** model outputs are **not scientifically validated** and depend on available stored inputs; missing features may be reported/handled by the service. No fake sensor data is used.
+- **v3 integration status:** `ml-service`/website currently use the **v1 (17-feature)** model contract; `bhoomi_irrigation_model_v3.pkl` (5-feature) is present but **not integrated** into the website. Full v3 integration requires a verified `crop type` (1/2) mapping and updated handling—do not guess mappings or fabricate inputs. No embedded evaluation metrics/baseline are documented in artifacts; no irrigation-duration regression model was found.
+- **ML service availability:** if `ml-service` is not running/reachable or inputs are unavailable, prediction endpoints/UI show a clear unavailable/no-data state (rule-based guidance remains available).
+- **Water requirement:** FAO-56 estimate only; **gross irrigation depth/volume unavailable** until a real irrigation efficiency is configured (`CONFIGURED_IRRIGATION_EFFICIENCY` is null by design). ET0/rainfall come from Open-Meteo and require resolvable coordinates (missing/unavailable values are never treated as zero). Kc/stage mappings and effective-rainfall approximation are configurable reference/provisional (not site-validated); some crops/stages may be `provisional_unvalidated` or unavailable—shown explicitly. Crop `vegetables` uses a generic mapping.
+- **Per-record area:** water requirement uses the **selected crop_history record’s** `farm_area/area_unit`; update it via **My Farms → Update** on that record (`?recordId=<id>`). Changes made only to the profile/generic path may not update a different record until saved for that record.
 - **Sensor history:** only metrics actually recorded are shown; blank fields indicate missing/not-submitted values.
 - **Weather:** depends on valid `OPENWEATHER_API_KEY`, server restart after env changes, network access, and a geocodable/specific location or saved coordinates.
 - **i18n:** navigation and key UI labels are localized; not all page content is fully translated.
-- **Known project warnings:** Next.js reports `middleware` file convention deprecation (`proxy` migration pending).
-- **Build status:** `npx tsc --noEmit` and `npm run build` pass in the current state (middleware deprecation warning only).
+- **Known warnings:** Next.js may report `middleware` file convention deprecation (`proxy` migration pending).
+- **Build:** `npx tsc --noEmit` and `npm run build` pass in the current state (warnings may remain).
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
-- **ML prediction unavailable:** start FastAPI (`uvicorn main:app --port 8000` in `ml-service`), confirm `ML_SERVICE_URL`, and check `GET /health`/`/model-info`.
-- **ML prediction no data:** submit valid sensor readings and ensure weather data is available for the farm (no fake data is generated).
+- **ML prediction unavailable:** start FastAPI (`uvicorn main:app --port 8000` in `ml-service`), confirm `ML_SERVICE_URL`, and check `GET /health`/`/model-info`. Current website integration expects the **v1 17-feature** service/model contract.
+- **ML prediction no data:** submit valid sensor readings and ensure required stored sensor/weather data is available for the selected farm record.
+- **Water requirement unavailable/partial:** ensure the selected farm/crop record has crop, growth stage, and **its own** farm area/unit saved (edit via My Farms → that record), and that the farm has resolvable coordinates/location for Open-Meteo ET0/rainfall. Missing/unsupported crops/stages or unconfigured efficiency are reported explicitly (gross irrigation remains unavailable until efficiency is configured).
+- **Water requirement shows old area:** save the area on the **specific record** (My Farms → Update for that row, `?recordId=<id>`), then reload Water Requirement for that same record.
 - **Weather unavailable/unauthorized:** verify `OPENWEATHER_API_KEY` in `.env.local`, restart dev server, ensure farm location is specific/geocodable, then refresh Weather.
 - **Missing sensor values (`–`):** submit a new reading including that metric in Sensor Data Input.
 - **DB errors/missing tables/columns:** run `npm run migrate` and confirm `DATABASE_URL`.

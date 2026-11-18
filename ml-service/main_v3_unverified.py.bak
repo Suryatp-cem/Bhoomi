@@ -1,0 +1,192 @@
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import joblib
+import numpy as np
+import pandas as pd
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, ConfigDict, Field
+
+BASE_DIR = Path(__file__).resolve().parent
+
+MODEL_PATH = Path(
+    os.getenv(
+        "BHOOMI_MODEL_PATH",
+        str(BASE_DIR.parent / "ml-model" / "bhoomi_irrigation_model_v3.pkl")
+    )
+)
+
+app = FastAPI(title="Bhoomi ML Service", version="2.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+MODEL_BUNDLE: Dict[str, Any] | None = None
+LOAD_ERROR: Optional[str] = None
+
+
+def load_model_bundle() -> Dict[str, Any]:
+    global MODEL_BUNDLE, LOAD_ERROR
+
+    if MODEL_BUNDLE is not None:
+        return MODEL_BUNDLE
+
+    try:
+        bundle = joblib.load(MODEL_PATH)
+
+        if (
+            not isinstance(bundle, dict)
+            or "model" not in bundle
+            or "feature_columns" not in bundle
+        ):
+            raise ValueError("Invalid model bundle format.")
+
+        expected_features = [
+            "crop type",
+            "Temperature",
+            "Humidity",
+            "Soil Moisture",
+            "Soil Tempertuer",
+        ]
+
+        if bundle["feature_columns"] != expected_features:
+            raise ValueError("Model feature columns do not match the expected inputs.")
+
+        MODEL_BUNDLE = bundle
+        LOAD_ERROR = None
+
+        return bundle
+
+    except Exception as e:
+        LOAD_ERROR = str(e)
+        raise
+
+
+class PredictRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    crop_type: int = Field(..., alias="crop type", ge=1, le=2)
+    temperature: float = Field(..., alias="Temperature")
+    humidity: float = Field(..., alias="Humidity", ge=0, le=100)
+    soil_moisture: float = Field(..., alias="Soil Moisture", ge=0, le=100)
+    soil_temperature: float = Field(..., alias="Soil Tempertuer")
+
+
+@app.on_event("startup")
+def startup():
+    try:
+        load_model_bundle()
+    except Exception:
+        pass
+
+
+@app.get("/health")
+def health():
+    try:
+        load_model_bundle()
+        return {
+            "ok": True,
+            "status": "healthy",
+            "model_loaded": True,
+            "model_path": str(MODEL_PATH),
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "status": "degraded",
+            "model_loaded": False,
+            "model_path": str(MODEL_PATH),
+            "error": str(e),
+        }
+
+
+@app.get("/model-info")
+def model_info():
+    try:
+        bundle = load_model_bundle()
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Model not available: {e}")
+
+    model = bundle["model"]
+
+    return {
+        "ok": True,
+        "model_name": bundle.get("model_name"),
+        "version": bundle.get("version"),
+        "feature_columns": bundle["feature_columns"],
+        "target_column": bundle.get("target_column"),
+        "records_used": bundle.get("records_used"),
+        "provisional_label": True,
+        "note": "Research model. Validate using independent real-farm data before operational use.",
+    }
+
+
+@app.post("/predict")
+def predict(payload: PredictRequest):
+    try:
+        bundle = load_model_bundle()
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Model not available: {e}")
+
+    features = bundle["feature_columns"]
+
+    values = {
+        "crop type": payload.crop_type,
+        "Temperature": payload.temperature,
+        "Humidity": payload.humidity,
+        "Soil Moisture": payload.soil_moisture,
+        "Soil Tempertuer": payload.soil_temperature,
+    }
+
+    X = pd.DataFrame([[values[f] for f in features]], columns=features)
+
+    model = bundle["model"]
+
+    try:
+        prediction = int(model.predict(X)[0])
+        probabilities = model.predict_proba(X)[0]
+
+        estimator = model
+        if hasattr(model, "named_steps"):
+            estimator = list(model.named_steps.values())[-1]
+
+        classes = list(estimator.classes_)
+
+        probability_result = {
+            str(int(c)): float(p)
+            for c, p in zip(classes, probabilities)
+        }
+
+        confidence = float(max(probabilities))
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Prediction failed: {e}")
+
+    irrigation_needed = prediction == 1
+
+    return {
+        "ok": True,
+        "prediction": prediction,
+        "irrigation_needed": irrigation_needed,
+        "prediction_label": (
+            "Irrigation needed"
+            if irrigation_needed
+            else "Irrigation not needed"
+        ),
+        "confidence": confidence,
+        "probabilities": probability_result,
+        "features_used": values,
+        "provisional_label": True,
+        "note": "Research model trained on the supplied dataset. Predictions require real-world validation.",
+    }

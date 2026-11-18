@@ -20,6 +20,8 @@ function Page() {
   const { t } = useI18n();
   const searchParams = useSearchParams();
   const isNew = searchParams.get("new") === "1";
+  const recordIdParam = searchParams.get("recordId") || "";
+  const recordId = recordIdParam && /^\d+$/.test(recordIdParam) ? recordIdParam : "";
   const [loading, setLoading] = useState(true);
   const [f, setF] = useState({
     farmName: "", farmLocation: "", village: "", district: "", state: "",
@@ -40,7 +42,8 @@ function Page() {
     (async () => {
       try {
         if (!isNew) {
-          const res = await fetch("/api/farm", { cache: "no-store" });
+          const q = recordId ? `?farmRecordId=${recordId}` : "";
+          const res = await fetch(`/api/farm${q}`, { cache: "no-store" });
           const data = await res.json().catch(() => null);
           const farm = data?.farm;
           if (farm) {
@@ -65,7 +68,7 @@ function Page() {
         setLoading(false);
       }
     })();
-  }, [isNew]);
+  }, [isNew, recordId]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,7 +89,7 @@ function Page() {
       const res = await fetch("/api/farm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...f, state: f.state || f.district || "" }),
+        body: JSON.stringify({ ...f, state: f.state || f.district || "", ...(recordId ? { farmRecordId: recordId } : {}) }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -102,11 +105,11 @@ function Page() {
   };
 
   return (
-    <AppShell title={isNew ? "Register Farm" : "Update Farm Details"}>
+    <AppShell title={isNew ? "Register Farm" : recordId ? "Update Farm/Crop Record" : "Update Farm Details"}>
       <div className="mx-auto max-w-3xl">
         <div className="card p-6 sm:p-8">
-          <h2 className="text-xl font-black text-[var(--forest)]">{isNew ? "Register Farm" : t.farm.title}</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">{isNew ? "Enter your farm details below." : t.farm.intro}</p>
+          <h2 className="text-xl font-black text-[var(--forest)]">{isNew ? "Register Farm" : recordId ? "Update Farm/Crop Record" : t.farm.title}</h2>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">{isNew ? "Enter your farm details below." : recordId ? "Update details (including farm area) for this selected farm/crop record. Changes are saved to this record and used in calculations." : t.farm.intro}</p>
           {loading ? (
             <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading farm details...</p>
           ) : (

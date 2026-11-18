@@ -42,35 +42,42 @@ function Dash() {
   const [history, setHistory] = useState<HistoryReading[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [farmRecords, setFarmRecords] = useState<CropRecord[]>([]);
+  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [ml, setMl] = useState<MlPrediction | null>(null);
+
+  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
 
   const loadDashboard = useCallback(async (cancelledRef?: { current: boolean }, showLoading = false) => {
     if (showLoading) { setDataLoading(true); setHistoryLoading(true); }
     try {
+      const qp = selectedRecordId !== "" ? `?farmRecordId=${selectedRecordId}` : "";
+      const q = selectedRecordId !== "" ? `&farmRecordId=${selectedRecordId}` : "";
       const [meRes, sumRes, sensRes, histRes, cropRes, mlRes] = await Promise.all([
         fetch("/api/me", { cache: "no-store" }),
-        fetch("/api/sensors/summary?range=24h", { cache: "no-store" }),
-        fetch("/api/sensors", { cache: "no-store" }),
-        fetch("/api/sensors/readings?limit=8", { cache: "no-store" }),
+        needsSelection ? Promise.resolve(null) : fetch(`/api/sensors/summary?range=24h${q}`, { cache: "no-store" }),
+        needsSelection ? Promise.resolve(null) : fetch(`/api/sensors${qp}`, { cache: "no-store" }),
+        needsSelection ? Promise.resolve(null) : fetch(`/api/sensors/readings?limit=8${qp}`, { cache: "no-store" }),
         fetch("/api/crop-history", { cache: "no-store" }),
         fetch("/api/ml/predict", { cache: "no-store" }),
       ]);
       const d = await meRes.json().catch(() => null);
-      const s = await sumRes.json().catch(() => null);
-      const sr = await sensRes.json().catch(() => null);
-      const h = await histRes.json().catch(() => null);
+      const s = await sumRes?.json().catch(() => null);
+      const sr = await sensRes?.json().catch(() => null);
+      const h = await histRes?.json().catch(() => null);
       const c = await cropRes.json().catch(() => null);
       const m = await mlRes.json().catch(() => null);
       if (cancelledRef?.current) return;
       const sensors = Array.isArray(sr?.sensors) ? sr.sensors : (Array.isArray(d?.sensors) ? d.sensors : []);
       setData({ ...(d || {}), sensors, farm: d?.farm ?? null });
+      const recs: CropRecord[] = c?.ok && Array.isArray(c.crops) ? c.crops : [];
+      setFarmRecords(recs);
+      setSelectedRecordId((prev) => (prev === "" && recs.length === 1 ? recs[0].id : prev));
       setSummary(s?.ok ? s : null);
       setHistory(h?.ok && Array.isArray(h.readings) ? h.readings : []);
-      setFarmRecords(c?.ok && Array.isArray(c.crops) ? c.crops : []);
       setMl(m || null);
     } catch { if (!cancelledRef?.current) { setData(null); setHistory([]); setFarmRecords([]); } }
     finally { if (!cancelledRef?.current) { setDataLoading(false); setHistoryLoading(false); } }
-  }, []);
+  }, [selectedRecordId, needsSelection, farmRecords.length]);
 
   useEffect(() => {
     const cancelledRef = { current: false };
@@ -127,6 +134,18 @@ function Dash() {
             <Stat label={a.dash.humidity} value={dataLoading ? "…" : humidityNow == null ? "–" : `${humidityNow}%`} icon={<Cloud className="h-5 w-5" />} />
           </div>
         </div>
+
+        {farmRecords.length > 1 && (
+          <div className="card p-5">
+            <label className="label">Farm record</label>
+            <select className="field max-w-md" value={selectedRecordId} onChange={(e) => setSelectedRecordId(e.target.value ? Number(e.target.value) : "")}>
+              <option value="">Select farm record...</option>
+              {farmRecords.map((r) => <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>)}
+            </select>
+            <p className="mt-2 text-sm text-[var(--ink)]/70">Sensor readings, moisture and sensor counts below are shown for the selected farm record.</p>
+          </div>
+        )}
+        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm record to view its dashboard data.</p>}
 
         <section className="grid gap-6 lg:grid-cols-2">
           <div className="card p-6">

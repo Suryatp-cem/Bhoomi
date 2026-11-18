@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { TrendChart } from "@/components/TrendChart";
 
+type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type Reading = {
   id: number;
   sensor_id: string;
@@ -31,7 +32,8 @@ export default function SensorHistoryPage() {
 }
 
 function History() {
-  const [farm, setFarm] = useState<{ farm_name?: string; name?: string } | null>(null);
+  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
+  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [readings, setReadings] = useState<Reading[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,18 +43,17 @@ function History() {
   const [chartMetric, setChartMetric] = useState<"moisture" | "air_temperature" | "humidity" | "rainfall">("air_temperature");
 
   useEffect(() => {
-    (async () => {
-      try {
-        const meRes = await fetch("/api/me", { cache: "no-store" });
-        const me = await meRes.json().catch(() => null);
-        setFarm(me?.farm || null);
-      } catch {
-        // ignore
-      }
-    })();
+    fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).then((j) => {
+      const recs: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
+      setFarmRecords(recs);
+      if (recs.length === 1) setSelectedRecordId(recs[0].id);
+    }).catch(() => {});
   }, []);
 
+  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
+
   useEffect(() => {
+    if (needsSelection) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -61,6 +62,7 @@ function History() {
         const params = new URLSearchParams();
         params.set("limit", String(limit));
         params.set("offset", String((page - 1) * limit));
+        if (selectedRecordId !== "") params.set("farmRecordId", String(selectedRecordId));
         const res = await fetch(`/api/sensors/readings?${params.toString()}`, { cache: "no-store" });
         const j = await res.json().catch(() => null);
         if (cancelled) return;
@@ -82,20 +84,24 @@ function History() {
         if (!cancelled) setLoading(false);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [page]);
+    return () => { cancelled = true; };
+  }, [page, selectedRecordId, needsSelection]);
 
-  const farmName = farm?.farm_name || farm?.name || "Farm";
+  const selected = farmRecords.find((r) => r.id === selectedRecordId) || farmRecords[0] || null;
+  const farmName = selected?.farm_name || "Farm";
+
+  const displayReadings = needsSelection ? [] : readings;
+  const displayTotal = needsSelection ? 0 : total;
+  const displayLoading = needsSelection ? false : loading;
+  const displayError = needsSelection ? null : error;
 
   const moisturePoints = useMemo(() => {
-    const asc = [...readings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
+    const asc = [...displayReadings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
     return asc.map((r) => ({ t: r.recorded_at, value: r.moisture == null ? null : Number(r.moisture) }));
-  }, [readings]);
+  }, [displayReadings]);
 
   const trendPoints = useMemo(() => {
-    const asc = [...readings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
+    const asc = [...displayReadings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
     return asc.map((r) => {
       const v =
         chartMetric === "air_temperature"
@@ -103,7 +109,7 @@ function History() {
           : (r as unknown as Record<string, number | null>)[chartMetric];
       return { t: r.recorded_at, value: v == null ? null : Number(v) };
     });
-  }, [readings, chartMetric]);
+  }, [displayReadings, chartMetric]);
 
   const [nowMs] = useState(() => Date.now());
   const rangeFrom = moisturePoints.length ? new Date(moisturePoints[0].t).getTime() : nowMs - 86400000;
@@ -115,60 +121,61 @@ function History() {
     rainfall: { label: "Rainfall", unit: " mm", color: "#2563eb", yMin: 0 as number | undefined, yMax: undefined as number | undefined },
   } as const;
   const cfg = metricCfg[chartMetric];
-  const pages = Math.max(1, Math.ceil(total / limit));
-  const exportHref = "/api/sensors/readings?format=csv&limit=5000";
-  const hasReadings = readings.length > 0;
+  const pages = Math.max(1, Math.ceil(displayTotal / limit));
+  const exportHref = `/api/sensors/readings?format=csv&limit=5000${selectedRecordId !== "" ? `&farmRecordId=${selectedRecordId}` : ""}`;
+  const hasReadings = displayReadings.length > 0;
 
   return (
     <AppShell>
       <div className="space-y-6">
         <div className="card p-5">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-            <div>
+            <div className="flex-1">
               <h2 className="text-xl font-black text-[var(--forest)]">Historical sensor readings</h2>
-              <p className="mt-1 text-sm text-[var(--ink)]/70">Stored sensor data for {farmName}. A “–” value means that measurement was not recorded for that reading.</p>
+              <p className="mt-1 text-sm text-[var(--ink)]/70">Stored sensor data for the selected farm record. A “–” value means that measurement was not recorded.</p>
+              {farmRecords.length > 1 && (
+                <div className="mt-3 max-w-md">
+                  <label className="label">Farm record</label>
+                  <select className="field" value={selectedRecordId} onChange={(e) => { setSelectedRecordId(e.target.value ? Number(e.target.value) : ""); setPage(1); }}>
+                    <option value="">Select farm record...</option>
+                    {farmRecords.map((r) => <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>)}
+                  </select>
+                </div>
+              )}
             </div>
-            <a href={exportHref} className="btn-outline">
+            <a href={exportHref} className={`btn-outline ${needsSelection ? "pointer-events-none opacity-50" : ""}`}>
               <Download size={16} />
               Export CSV
             </a>
           </div>
         </div>
 
-        {error && <p className="rounded-xl bg-red-50 p-4 text-sm font-semibold text-red-800">{error}</p>}
-        {loading && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading historical readings...</p>}
+        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm record to view its sensor history.</p>}
+        {displayError && !needsSelection && <p className="rounded-xl bg-red-50 p-4 text-sm font-semibold text-red-800">{displayError}</p>}
+        {displayLoading && !needsSelection && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading historical readings...</p>}
 
-        {!loading && !error && !hasReadings && (
+        {!displayLoading && !displayError && !hasReadings && !needsSelection && (
           <div className="card p-6">
-            <p className="text-sm font-semibold text-[var(--forest)]">No sensor readings recorded yet.</p>
-            <p className="mt-1 text-sm text-[var(--ink)]/70">Submit readings from <span className="font-semibold">Sensor Data Input</span> with the values you measured (soil moisture, soil/air temperature, humidity, rainfall, water level). Stored readings and trends will appear here after submission.</p>
+            <p className="text-sm font-semibold text-[var(--forest)]">No sensor readings recorded yet for this farm record.</p>
+            <p className="mt-1 text-sm text-[var(--ink)]/70">Submit readings from <span className="font-semibold">Sensor Data Input</span> for the selected farm record. Stored readings and trends will appear here after submission.</p>
           </div>
         )}
 
-        {!loading && hasReadings && (
+        {!displayLoading && hasReadings && !needsSelection && (
           <>
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="card p-5 overflow-hidden">
                 <div className="flex items-center justify-between gap-3 mb-3">
-                  <h3 className="text-lg font-black text-[var(--forest)]">Readings summary</h3>
-                  <div className="text-sm text-[var(--ink)]/70">Latest first · {total} total</div>
+                  <h3 className="text-lg font-black text-[var(--forest)]">Readings summary — {farmName}</h3>
+                  <div className="text-sm text-[var(--ink)]/70">Latest first · {displayTotal} total</div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="min-w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-[var(--forest)]/10 text-left text-[var(--forest)]">
-                        <th className="py-2 pr-4 font-bold">Timestamp</th>
-                        <th className="py-2 pr-4 font-bold">Sensor</th>
-                        <th className="py-2 pr-4 font-bold">Moisture</th>
-                        <th className="py-2 pr-4 font-bold">Humidity</th>
-                      </tr>
-                    </thead>
+                    <thead><tr className="border-b border-[var(--forest)]/10 text-left text-[var(--forest)]"><th className="py-2 pr-4 font-bold">Timestamp</th><th className="py-2 pr-4 font-bold">Sensor</th><th className="py-2 pr-4 font-bold">Moisture</th><th className="py-2 pr-4 font-bold">Humidity</th></tr></thead>
                     <tbody>
-                      {readings.slice(0, 10).map((r) => (
+                      {displayReadings.slice(0, 10).map((r) => (
                         <tr key={`${r.id}-${r.recorded_at}`} className="border-b border-[var(--forest)]/5">
-                          <td className="py-2 pr-4 whitespace-nowrap">
-                            {new Date(r.recorded_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-                          </td>
+                          <td className="py-2 pr-4 whitespace-nowrap">{new Date(r.recorded_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td>
                           <td className="py-2 pr-4 font-medium">{r.sensor_id || "–"}</td>
                           <td className="py-2 pr-4">{r.moisture == null ? "–" : `${r.moisture}%`}</td>
                           <td className="py-2 pr-4">{r.humidity == null ? "–" : `${r.humidity}%`}</td>
@@ -179,16 +186,10 @@ function History() {
                 </div>
                 {pages > 1 && (
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <div>
-                      Page {page} of {pages}
-                    </div>
+                    <div>Page {page} of {pages}</div>
                     <div className="flex gap-2">
-                      <button className="btn-outline min-h-10 px-3 py-2" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-                        Previous
-                      </button>
-                      <button className="btn-outline min-h-10 px-3 py-2" disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>
-                        Next
-                      </button>
+                      <button className="btn-outline min-h-10 px-3 py-2" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+                      <button className="btn-outline min-h-10 px-3 py-2" disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>Next</button>
                     </div>
                   </div>
                 )}
@@ -197,18 +198,7 @@ function History() {
               <div className="card p-5">
                 <h3 className="text-lg font-black text-[var(--forest)]">Soil moisture trend</h3>
                 <div className="mt-4">
-                  <TrendChart
-                    points={moisturePoints}
-                    from={rangeFrom}
-                    to={rangeTo}
-                    unit="%"
-                    label="Soil moisture"
-                    color="#3d8b40"
-                    yMin={0}
-                    yMax={100}
-                    dateOnly={rangeTo - rangeFrom > 2 * 86400000}
-                    emptyText="No stored soil moisture values to plot. Submit readings that include soil moisture."
-                  />
+                  <TrendChart points={moisturePoints} from={rangeFrom} to={rangeTo} unit="%" label="Soil moisture" color="#3d8b40" yMin={0} yMax={100} dateOnly={rangeTo - rangeFrom > 2 * 86400000} emptyText="No stored soil moisture values to plot for this farm record." />
                 </div>
               </div>
             </div>
@@ -216,11 +206,7 @@ function History() {
             <div className="card p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-lg font-black text-[var(--forest)]">Sensor metric trends</h3>
-                <select
-                  className="field max-w-xs"
-                  value={chartMetric}
-                  onChange={(e) => setChartMetric(e.target.value as "moisture" | "air_temperature" | "humidity" | "rainfall")}
-                >
+                <select className="field max-w-xs" value={chartMetric} onChange={(e) => setChartMetric(e.target.value as "moisture" | "air_temperature" | "humidity" | "rainfall")}>
                   <option value="air_temperature">Air temperature (°C)</option>
                   <option value="humidity">Humidity (%)</option>
                   <option value="rainfall">Rainfall (mm)</option>
@@ -228,44 +214,20 @@ function History() {
                 </select>
               </div>
               <div className="mt-4">
-                <TrendChart
-                  points={trendPoints}
-                  from={rangeFrom}
-                  to={rangeTo}
-                  unit={cfg.unit}
-                  label={cfg.label}
-                  color={cfg.color}
-                  yMin={cfg.yMin}
-                  yMax={cfg.yMax}
-                  dateOnly={rangeTo - rangeFrom > 2 * 86400000}
-                  emptyText={`No stored ${cfg.label.toLowerCase()} values to plot for the selected readings.`}
-                />
+                <TrendChart points={trendPoints} from={rangeFrom} to={rangeTo} unit={cfg.unit} label={cfg.label} color={cfg.color} yMin={cfg.yMin} yMax={cfg.yMax} dateOnly={rangeTo - rangeFrom > 2 * 86400000} emptyText={`No stored ${cfg.label.toLowerCase()} values to plot for this farm record.`} />
               </div>
             </div>
 
             <div className="card p-5 overflow-hidden">
               <div className="flex items-center justify-between gap-3 mb-3">
-                <h3 className="text-lg font-black text-[var(--forest)]">Detailed readings</h3>
+                <h3 className="text-lg font-black text-[var(--forest)]">Detailed readings — {farmName}</h3>
                 <div className="text-sm text-[var(--ink)]/70">Stored records</div>
               </div>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-[var(--forest)]/10 text-left text-[var(--forest)]">
-                      <th className="py-2 pr-3 font-bold">Timestamp</th>
-                      <th className="py-2 pr-3 font-bold">Sensor ID</th>
-                      <th className="py-2 pr-3 font-bold">Farm</th>
-                      <th className="py-2 pr-3 font-bold">Soil Moisture</th>
-                      <th className="py-2 pr-3 font-bold">Soil Temp</th>
-                      <th className="py-2 pr-3 font-bold">Air Temp</th>
-                      <th className="py-2 pr-3 font-bold">Humidity</th>
-                      <th className="py-2 pr-3 font-bold">Rainfall</th>
-                      <th className="py-2 pr-3 font-bold">Water Level</th>
-                      <th className="py-2 pr-3 font-bold">Data Source</th>
-                    </tr>
-                  </thead>
+                  <thead><tr className="border-b border-[var(--forest)]/10 text-left text-[var(--forest)]"><th className="py-2 pr-3 font-bold">Timestamp</th><th className="py-2 pr-3 font-bold">Sensor ID</th><th className="py-2 pr-3 font-bold">Farm</th><th className="py-2 pr-3 font-bold">Soil Moisture</th><th className="py-2 pr-3 font-bold">Soil Temp</th><th className="py-2 pr-3 font-bold">Air Temp</th><th className="py-2 pr-3 font-bold">Humidity</th><th className="py-2 pr-3 font-bold">Rainfall</th><th className="py-2 pr-3 font-bold">Water Level</th><th className="py-2 pr-3 font-bold">Data Source</th></tr></thead>
                   <tbody>
-                    {readings.map((r) => {
+                    {displayReadings.map((r) => {
                       const air = r.air_temperature ?? r.temperature;
                       return (
                         <tr key={`d-${r.id}-${r.recorded_at}`} className="border-b border-[var(--forest)]/5 align-top">

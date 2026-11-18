@@ -108,6 +108,9 @@ export async function initDb(): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_sensors_farm_id ON sensors(farm_id);
       CREATE INDEX IF NOT EXISTS idx_weather_records_farm_id ON weather_records(farm_id);
       CREATE INDEX IF NOT EXISTS idx_weather_records_recorded_at ON weather_records(recorded_at);
+
+      ALTER TABLE crop_history ADD COLUMN IF NOT EXISTS farm_area TEXT;
+      ALTER TABLE crop_history ADD COLUMN IF NOT EXISTS area_unit TEXT;
     `);
     initialized = true;
   })();

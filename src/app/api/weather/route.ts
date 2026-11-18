@@ -11,6 +11,7 @@ import {
   type WeatherData,
 } from "@/lib/weather";
 import { getSessionFarmer } from "@/lib/auth";
+import { isInvalidFarmRecord, resolveFarmRecordId } from "@/lib/farmRecord";
 
 type FarmRow = {
   id: number;
@@ -104,51 +105,64 @@ async function resolveFarmCoordinates(farm: FarmRow): Promise<{ lat: number; lon
   );
 }
 
-/** A saved reading younger than this is served without calling OpenWeatherMap again. */
 const CACHE_MINUTES = 30;
-/** Even when the farmer presses Refresh, do not call the API more often than this. */
 const MIN_REFRESH_MINUTES = 2;
 
 type StoredWeather = { payload: WeatherData; recorded_at: string };
 
-async function latestStoredWeather(farmId: number): Promise<{ weather: WeatherData; savedAt: Date } | null> {
-  // city IS NOT NULL skips rows that other code wrote into this table (for example alert messages).
+function scopeSql(farmRecordId: number | null) {
+  return farmRecordId == null ? "farm_id=$1 AND farm_record_id IS NULL" : "farm_id=$1 AND farm_record_id=$2";
+}
+function scopeParams(farmId: number, farmRecordId: number | null) {
+  return farmRecordId == null ? [farmId] : [farmId, farmRecordId];
+}
+
+async function latestStoredWeather(farmId: number, farmRecordId: number | null): Promise<{ weather: WeatherData; savedAt: Date } | null> {
   const row = await queryOne<StoredWeather>(
-    "SELECT payload, recorded_at FROM weather_records WHERE farm_id=$1 AND city IS NOT NULL AND payload IS NOT NULL ORDER BY recorded_at DESC LIMIT 1",
-    [farmId],
+    `SELECT payload, recorded_at FROM weather_records WHERE ${scopeSql(farmRecordId)} AND city IS NOT NULL AND payload IS NOT NULL ORDER BY recorded_at DESC LIMIT 1`,
+    scopeParams(farmId, farmRecordId),
   ).catch(() => null);
   if (!row || !row.payload) return null;
   return { weather: row.payload, savedAt: new Date(row.recorded_at) };
 }
 
-async function storedForecast(farmId: number): Promise<{ payload: unknown; savedAt: Date } | null> {
+async function storedForecast(farmId: number, farmRecordId: number | null): Promise<{ payload: unknown; savedAt: Date } | null> {
   const row = await queryOne<{ payload: unknown; fetched_at: string }>(
-    "SELECT payload, fetched_at FROM weather_forecast_cache WHERE farm_id=$1",
-    [farmId],
+    `SELECT payload, fetched_at FROM weather_forecast_cache WHERE ${scopeSql(farmRecordId)}`,
+    scopeParams(farmId, farmRecordId),
   ).catch(() => null);
   return row ? { payload: row.payload, savedAt: new Date(row.fetched_at) } : null;
 }
 
-async function storeForecast(farmId: number, forecast: unknown) {
+async function storeForecast(farmId: number, farmRecordId: number | null, forecast: unknown) {
   try {
-    await execute(
-      `INSERT INTO weather_forecast_cache (farm_id, fetched_at, payload) VALUES ($1, NOW(), $2::jsonb)
-       ON CONFLICT (farm_id) DO UPDATE SET fetched_at = NOW(), payload = EXCLUDED.payload`,
-      [farmId, JSON.stringify(forecast)],
-    );
+    if (farmRecordId == null) {
+      await execute(
+        `INSERT INTO weather_forecast_cache (farm_id, farm_record_id, fetched_at, payload) VALUES ($1, NULL, NOW(), $2::jsonb)
+         ON CONFLICT (farm_id) WHERE farm_record_id IS NULL DO UPDATE SET fetched_at = NOW(), payload = EXCLUDED.payload`,
+        [farmId, JSON.stringify(forecast)],
+      );
+    } else {
+      await execute(
+        `INSERT INTO weather_forecast_cache (farm_id, farm_record_id, fetched_at, payload) VALUES ($1, $2, NOW(), $3::jsonb)
+         ON CONFLICT (farm_id, farm_record_id) WHERE farm_record_id IS NOT NULL DO UPDATE SET fetched_at = NOW(), payload = EXCLUDED.payload`,
+        [farmId, farmRecordId, JSON.stringify(forecast)],
+      );
+    }
   } catch {
-    // The forecast is still returned even if saving it fails.
+    // ignore store failure
   }
 }
 
-async function storeWeatherRecord(farmId: number, weather: WeatherData) {
+async function storeWeatherRecord(farmId: number, farmRecordId: number | null, weather: WeatherData) {
   try {
     await execute(
       `INSERT INTO weather_records
-        (farm_id, latitude, longitude, city, country, temperature, feels_like, humidity, pressure, wind_speed, description, icon, payload, rainfall_mm, recorded_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,NOW())`,
+        (farm_id, farm_record_id, latitude, longitude, city, country, temperature, feels_like, humidity, pressure, wind_speed, description, icon, payload, rainfall_mm, recorded_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,NOW())`,
       [
         farmId,
+        farmRecordId,
         weather.lat,
         weather.lon,
         weather.city,
@@ -165,13 +179,35 @@ async function storeWeatherRecord(farmId: number, weather: WeatherData) {
       ],
     );
   } catch {
-    // Do not fail the weather response if storage fails; weather fetch itself succeeded.
+    // ignore store failure
   }
 }
 
+async function resolveLocationString(latlon: { latParam: string | null; lonParam: string | null; locationParam: string | null }) {
+  if (latlon.latParam && latlon.lonParam) {
+    const latitude = Number(latlon.latParam);
+    const longitude = Number(latlon.lonParam);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      throw new WeatherApiError("Invalid 'lat' or 'lon' value.", 400, "upstream");
+    }
+    return { latitude, longitude, locationSource: "coords" as const, resolvedLocation: undefined as string | undefined };
+  }
+  if (latlon.locationParam && latlon.locationParam.trim()) {
+    const queries = buildQueriesFromString(latlon.locationParam.trim());
+    let geo: { lat: number; lon: number; name?: string; state?: string; country?: string } | null = null;
+    for (const q of queries) {
+      geo = await geocodeLocation(q);
+      if (geo) break;
+    }
+    if (!geo) throw new WeatherApiError("Could not find weather for this location. Check the location details and try again.", 404, "upstream");
+    return { latitude: geo.lat, longitude: geo.lon, locationSource: "location" as const, resolvedLocation: [geo.name, geo.state, geo.country].filter(Boolean).join(", ") || latlon.locationParam.trim() };
+  }
+  return null;
+}
+
 export async function GET(req: Request) {
-  // Used by the catch block to serve saved data when the weather service fails.
   let fallbackFarmId: number | null = null;
+  let fallbackFarmRecordId: number | null = null;
   let wantsForecast = false;
   try {
     const farmer = await getSessionFarmer();
@@ -185,13 +221,65 @@ export async function GET(req: Request) {
     const forecast = searchParams.get("forecast") === "true";
     wantsForecast = forecast;
     const forceRefresh = searchParams.get("refresh") === "true";
+    const farmRecordId = await resolveFarmRecordId(farmer.farmerId, searchParams.get("farmRecordId") ?? undefined);
+    if (isInvalidFarmRecord(farmRecordId)) return NextResponse.json({ ok: false, error: "Invalid farm record." }, { status: 400 });
+
+    // If farmRecordId provided, resolve its location for farm-scoped fetch/cache (instead of current farm profile only)
+    if (farmRecordId != null && !latParam && !locationParam && !city) {
+      const rec = await queryOne<{ id: number; farm_name: string | null; location: string | null }>(
+        "SELECT id, farm_name, location FROM crop_history WHERE id=$1 AND farm_id=$2",
+        [farmRecordId, farmer.farmerId]
+      );
+      if (!rec) return NextResponse.json({ ok: false, error: "Farm record not found." }, { status: 404 });
+      fallbackFarmId = farmer.farmerId;
+      fallbackFarmRecordId = farmRecordId;
+      const loc = (rec.location || "").trim();
+      if (!loc) return NextResponse.json({ ok: false, error: "No location saved for this farm record.", code: "no_location" }, { status: 400 });
+
+      if (!isWeatherConfigured()) {
+        const saved = await latestStoredWeather(farmer.farmerId, farmRecordId);
+        if (saved) return NextResponse.json({ ok: true, weather: saved.weather, farmId: farmer.farmerId, farmRecordId, cached: true, stale: true, savedAt: saved.savedAt.toISOString(), staleReason: "Weather API is not configured on the server." });
+        return NextResponse.json({ ok: false, error: "Weather API not configured. Set OPENWEATHER_API_KEY in .env.local (server-side) and restart the server.", code: "missing_api_key" }, { status: 503 });
+      }
+
+      // Resolve coords from stored record location
+      const queries = buildQueriesFromString(loc);
+      let geo: { lat: number; lon: number; name?: string; state?: string; country?: string } | null = null;
+      for (const q of queries) { geo = await geocodeLocation(q); if (geo) break; }
+      if (!geo) return NextResponse.json({ ok: false, error: "Could not determine coordinates for this farm record location.", code: "upstream" }, { status: 404 });
+      const latitude = geo.lat, longitude = geo.lon;
+      const resolvedLocation = [geo.name, geo.state, geo.country].filter(Boolean).join(", ") || loc;
+
+      if (forecast) {
+        const cached = await storedForecast(farmer.farmerId, farmRecordId);
+        if (cached) {
+          const ageMin = (Date.now() - cached.savedAt.getTime()) / 60000;
+          if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
+            return NextResponse.json({ ok: true, forecast: cached.payload, farmId: farmer.farmerId, farmRecordId, cached: true, savedAt: cached.savedAt.toISOString(), locationSource: "geocoded", resolvedLocation });
+          }
+        }
+        const data = await getWeatherForecast(latitude, longitude);
+        await storeForecast(farmer.farmerId, farmRecordId, data);
+        return NextResponse.json({ ok: true, forecast: data, farmId: farmer.farmerId, farmRecordId, locationSource: "geocoded", resolvedLocation });
+      }
+
+      const saved = await latestStoredWeather(farmer.farmerId, farmRecordId);
+      if (saved) {
+        const ageMin = (Date.now() - saved.savedAt.getTime()) / 60000;
+        if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
+          return NextResponse.json({ ok: true, weather: saved.weather, farmId: farmer.farmerId, farmRecordId, cached: true, savedAt: saved.savedAt.toISOString(), locationSource: "geocoded", resolvedLocation });
+        }
+      }
+      const data = await getCurrentWeather(latitude, longitude);
+      await storeWeatherRecord(farmer.farmerId, farmRecordId, data);
+      return NextResponse.json({ ok: true, weather: data, farmId: farmer.farmerId, farmRecordId, locationSource: "geocoded", resolvedLocation });
+    }
 
     if (!isWeatherConfigured()) {
-      // Without an API key we can still show the last saved weather.
       if (!latParam && !forecast && !locationParam) {
-        const saved = await latestStoredWeather(farmer.farmerId);
+        const saved = await latestStoredWeather(farmer.farmerId, farmRecordId);
         if (saved) {
-          return NextResponse.json({ ok: true, weather: saved.weather, farmId: farmer.farmerId, cached: true, stale: true, savedAt: saved.savedAt.toISOString(), staleReason: "Weather API is not configured on the server." });
+          return NextResponse.json({ ok: true, weather: saved.weather, farmId: farmer.farmerId, farmRecordId, cached: true, stale: true, savedAt: saved.savedAt.toISOString(), staleReason: "Weather API is not configured on the server." });
         }
       }
       return NextResponse.json(
@@ -206,29 +294,12 @@ export async function GET(req: Request) {
     let locationSource: "coords" | "stored" | "geocoded" | "location" = "coords";
     let resolvedLocation: string | undefined;
 
-    if (latParam && lonParam) {
-      latitude = Number(latParam);
-      longitude = Number(lonParam);
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-        return NextResponse.json({ ok: false, error: "Invalid 'lat' or 'lon' value.", code: "invalid_params" }, { status: 400 });
-      }
-    } else if (locationParam && locationParam.trim()) {
-      // Ad-hoc weather lookup for a specific farm/location section (authenticated). Not cached to farm records.
-      const queries = buildQueriesFromString(locationParam.trim());
-      let geo: { lat: number; lon: number; name?: string; state?: string; country?: string } | null = null;
-      for (const q of queries) {
-        geo = await geocodeLocation(q);
-        if (geo) break;
-      }
-      if (!geo) {
-        return NextResponse.json({ ok: false, error: "Could not find weather for this location. Check the location details and try again.", code: "upstream" }, { status: 404 });
-      }
-      latitude = geo.lat; longitude = geo.lon; locationSource = "location";
-      resolvedLocation = [geo.name, geo.state, geo.country].filter(Boolean).join(", ") || locationParam.trim();
+    const explicit = await resolveLocationString({ latParam, lonParam, locationParam });
+    if (explicit) {
+      latitude = explicit.latitude; longitude = explicit.longitude; locationSource = explicit.locationSource; resolvedLocation = explicit.resolvedLocation;
     } else if (city) {
       return NextResponse.json({ ok: false, error: "City lookup is not supported. Provide 'lat' and 'lon'.", code: "invalid_params" }, { status: 400 });
     } else {
-      // Use session farmer's farm location
       const farm = await queryOne<FarmRow>(
         "SELECT id, farm_location, village, district, state, latitude, longitude FROM farms WHERE id=$1",
         [farmer.farmerId],
@@ -237,12 +308,9 @@ export async function GET(req: Request) {
         return NextResponse.json({ ok: false, error: "Farm not found for the logged-in farmer.", code: "not_found" }, { status: 404 });
       }
       fallbackFarmId = farm.id;
+      fallbackFarmRecordId = farmRecordId;
       const resolved = await resolveFarmCoordinates(farm);
-      latitude = resolved.lat;
-      longitude = resolved.lon;
-      farmId = farm.id;
-      locationSource = resolved.source;
-      resolvedLocation = resolved.geocodedName;
+      latitude = resolved.lat; longitude = resolved.lon; farmId = farm.id; locationSource = resolved.source; resolvedLocation = resolved.geocodedName;
     }
 
     if (latitude == null || longitude == null || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
@@ -251,48 +319,46 @@ export async function GET(req: Request) {
 
     if (forecast) {
       if (farmId) {
-        const cached = await storedForecast(farmId);
+        const cached = await storedForecast(farmId, farmRecordId);
         if (cached) {
           const ageMin = (Date.now() - cached.savedAt.getTime()) / 60000;
           if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
-            return NextResponse.json({ ok: true, forecast: cached.payload, farmId, cached: true, savedAt: cached.savedAt.toISOString(), locationSource, resolvedLocation });
+            return NextResponse.json({ ok: true, forecast: cached.payload, farmId, farmRecordId, cached: true, savedAt: cached.savedAt.toISOString(), locationSource, resolvedLocation });
           }
         }
       }
       const data = await getWeatherForecast(latitude, longitude);
-      if (farmId) await storeForecast(farmId, data);
-      return NextResponse.json({ ok: true, forecast: data, farmId, locationSource, resolvedLocation });
+      if (farmId) await storeForecast(farmId, farmRecordId, data);
+      return NextResponse.json({ ok: true, forecast: data, farmId, farmRecordId, locationSource, resolvedLocation });
     }
 
-    // For ad-hoc location lookups, always fetch fresh (no farm cache/stale fallback).
     if (!farmId) {
       const data = await getCurrentWeather(latitude, longitude);
       return NextResponse.json({ ok: true, weather: data, locationSource, resolvedLocation });
     }
 
-    const saved = await latestStoredWeather(farmId);
+    const saved = await latestStoredWeather(farmId, farmRecordId);
     if (saved) {
       const ageMin = (Date.now() - saved.savedAt.getTime()) / 60000;
       if (ageMin < MIN_REFRESH_MINUTES || (!forceRefresh && ageMin < CACHE_MINUTES)) {
-        return NextResponse.json({ ok: true, weather: saved.weather, farmId, cached: true, savedAt: saved.savedAt.toISOString(), locationSource, resolvedLocation });
+        return NextResponse.json({ ok: true, weather: saved.weather, farmId, farmRecordId, cached: true, savedAt: saved.savedAt.toISOString(), locationSource, resolvedLocation });
       }
     }
     const data = await getCurrentWeather(latitude, longitude);
-    await storeWeatherRecord(farmId, data);
-    return NextResponse.json({ ok: true, weather: data, farmId, locationSource, resolvedLocation });
+    await storeWeatherRecord(farmId, farmRecordId, data);
+    return NextResponse.json({ ok: true, weather: data, farmId, farmRecordId, locationSource, resolvedLocation });
   } catch (err: unknown) {
     if (err instanceof WeatherApiError) {
-      // The weather service failed (network, rate limit, bad key). Show the last saved data for current farm only when not doing ad-hoc lookup.
       if (fallbackFarmId !== null) {
         if (wantsForecast) {
-          const cached = await storedForecast(fallbackFarmId);
+          const cached = await storedForecast(fallbackFarmId, fallbackFarmRecordId);
           if (cached) {
-            return NextResponse.json({ ok: true, forecast: cached.payload, farmId: fallbackFarmId, cached: true, stale: true, savedAt: cached.savedAt.toISOString(), staleReason: err.message });
+            return NextResponse.json({ ok: true, forecast: cached.payload, farmId: fallbackFarmId, farmRecordId: fallbackFarmRecordId, cached: true, stale: true, savedAt: cached.savedAt.toISOString(), staleReason: err.message });
           }
         } else {
-          const saved = await latestStoredWeather(fallbackFarmId);
+          const saved = await latestStoredWeather(fallbackFarmId, fallbackFarmRecordId);
           if (saved) {
-            return NextResponse.json({ ok: true, weather: saved.weather, farmId: fallbackFarmId, cached: true, stale: true, savedAt: saved.savedAt.toISOString(), staleReason: err.message });
+            return NextResponse.json({ ok: true, weather: saved.weather, farmId: fallbackFarmId, farmRecordId: fallbackFarmRecordId, cached: true, stale: true, savedAt: saved.savedAt.toISOString(), staleReason: err.message });
           }
         }
       }

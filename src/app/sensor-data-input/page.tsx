@@ -1,10 +1,11 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 
 export default function SensorDataInputPage() { return <SessionGuard><Page /></SessionGuard>; }
 
+type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type FieldErrors = Record<string, string>;
 const FIELD_LABEL: Record<string, string> = {
   sensor_id: "Sensor ID",
@@ -18,11 +19,22 @@ const FIELD_LABEL: Record<string, string> = {
 };
 
 function Page() {
+  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
+  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [form, setForm] = useState({ sensor_id: "SENSOR-001", moisture: "", soil_temperature: "", temperature: "", humidity: "", water_level: "", rainfall: "" });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [generalErrors, setGeneralErrors] = useState<string[]>([]);
+
+  useEffect(() => {
+    fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).then((j) => {
+      const recs: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
+      setFarmRecords(recs);
+      if (recs.length === 1) setSelectedRecordId(recs[0].id);
+    }).catch(() => {});
+  }, []);
+
   const set = (k: keyof typeof form, v: string) => {
     setForm((p) => ({ ...p, [k]: v }));
     setMsg(null);
@@ -35,7 +47,12 @@ function Page() {
     setMsg(null);
     setFieldErrors({});
     setGeneralErrors([]);
-    const body: Record<string, unknown> = { sensor_id: form.sensor_id.trim() };
+    if (farmRecords.length > 1 && selectedRecordId === "") {
+      setGeneralErrors(["Select a farm record before submitting readings."]);
+      setMsg({ type: "err", text: "Select a farm record before submitting readings." });
+      return;
+    }
+    const body: Record<string, unknown> = { sensor_id: form.sensor_id.trim(), farmRecordId: selectedRecordId || undefined };
     const localErrors: FieldErrors = {};
     if (!form.sensor_id.trim()) localErrors.sensor_id = "Sensor ID is required.";
     const map: Record<string, string> = {
@@ -85,7 +102,7 @@ function Page() {
         setMsg({ type: "err", text: ge[0] || "Invalid value(s). See the highlighted field(s) below." });
         return;
       }
-      setMsg({ type: "ok", text: "Reading submitted successfully. Stored values will appear in Field Monitoring and Sensor History." });
+      setMsg({ type: "ok", text: "Reading submitted successfully for the selected farm record. Stored values will appear in Field Monitoring and Sensor History." });
       setForm((p) => ({ ...p, moisture: "", soil_temperature: "", temperature: "", humidity: "", water_level: "", rainfall: "" }));
     } catch {
       setMsg({ type: "err", text: "Network/server error." });
@@ -97,8 +114,19 @@ function Page() {
       <div className="mx-auto max-w-2xl space-y-6">
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Submit sensor reading</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Enter the values you measured. Leave a field blank if that measurement was not recorded; only filled values are stored.</p>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Select the farm record and enter measured values. Readings are stored for the selected farm record only. Leave a field blank if not recorded.</p>
           <form onSubmit={submit} className="mt-5 grid gap-4 sm:grid-cols-2">
+            {farmRecords.length > 1 && (
+              <label className="sm:col-span-2 text-sm"><span className="label">Farm record</span>
+                <select className="field" value={selectedRecordId} onChange={(e) => setSelectedRecordId(e.target.value ? Number(e.target.value) : "")}>
+                  <option value="">Select farm record...</option>
+                  {farmRecords.map((r) => <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>)}
+                </select>
+              </label>
+            )}
+            {farmRecords.length <= 1 && farmRecords[0] && (
+              <div className="sm:col-span-2 text-sm rounded-lg bg-[var(--cream)] p-3"><b>Farm record:</b> {farmRecords[0].farm_name || "Farm"}{farmRecords[0].location ? ` · ${farmRecords[0].location}` : ""}</div>
+            )}
             <label className="sm:col-span-2 text-sm"><span className="label">Sensor ID</span><input className={`field ${fieldErrors.sensor_id ? "border-red-500" : ""}`} value={form.sensor_id} onChange={(e)=>set("sensor_id", e.target.value)} placeholder="e.g. SENSOR-001" required />{fieldErrors.sensor_id && <span className="mt-1 block text-xs font-semibold text-red-700">{fieldErrors.sensor_id}</span>}</label>
             <Field label="Soil moisture (%)" value={form.moisture} onChange={(v)=>set("moisture", v)} error={fieldErrors.moisture} />
             <Field label="Soil temperature (°C)" value={form.soil_temperature} onChange={(v)=>set("soil_temperature", v)} error={fieldErrors.soil_temperature} />

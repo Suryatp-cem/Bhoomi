@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { query, queryOne } from "@/lib/db";
 import { getSessionFarmer } from "@/lib/auth";
 import { buildAdvisory, buildAlerts, idealMoistureRange, moistureLevel } from "@/lib/insights";
+import { isInvalidFarmRecord, resolveFarmRecordId } from "@/lib/farmRecord";
 
 type Metric = "moisture" | "soil_temperature" | "air_temperature" | "humidity" | "water_level" | "rainfall";
 const METRICS: Metric[] = ["moisture", "soil_temperature", "air_temperature", "humidity", "water_level", "rainfall"];
@@ -14,31 +15,48 @@ const RANGES = {
   "30d": { interval: "30 days", bucket: "day" },
 } as const;
 
-/** GET /api/sensors/summary?range=24h|7d|30d  (dashboard data for the logged-in farmer's farm) */
+/** GET /api/sensors/summary?range=24h|7d|30d&farmRecordId=...  (scoped to selected farm record when provided) */
 export async function GET(req: Request) {
   try {
     const farmer = await getSessionFarmer();
     if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
     const farmId = farmer.farmerId;
+    const url = new URL(req.url);
+    const farmRecordId = await resolveFarmRecordId(farmId, url.searchParams.get("farmRecordId") ?? undefined);
+    if (isInvalidFarmRecord(farmRecordId)) return NextResponse.json({ ok: false, error: "Invalid farm record." }, { status: 400 });
 
-    const rangeKey = (new URL(req.url).searchParams.get("range") ?? "24h") as keyof typeof RANGES;
+    const rangeKey = (url.searchParams.get("range") ?? "24h") as keyof typeof RANGES;
     const range = RANGES[rangeKey] ?? RANGES["24h"];
 
-    const farm = await queryOne<{ crop_name: string; growth_stage: string }>(
-      "SELECT crop_name, growth_stage FROM farms WHERE id=$1",
-      [farmId],
-    );
-    const ideal = idealMoistureRange(farm?.crop_name, farm?.growth_stage);
+    // Use crop/stage from selected farm record if available, else farm profile
+    let crop = "", stage = "";
+    if (farmRecordId != null) {
+      const rec = await queryOne<{ crop_name: string | null; growth_stage: string | null }>(
+        "SELECT crop_name, growth_stage FROM crop_history WHERE id=$1 AND farm_id=$2",
+        [farmRecordId, farmId]
+      );
+      crop = rec?.crop_name || ""; stage = rec?.growth_stage || "";
+    }
+    if (!crop && !stage) {
+      const farm = await queryOne<{ crop_name: string; growth_stage: string }>(
+        "SELECT crop_name, growth_stage FROM farms WHERE id=$1",
+        [farmId],
+      );
+      crop = farm?.crop_name ?? ""; stage = farm?.growth_stage ?? "";
+    }
+    const ideal = idealMoistureRange(crop, stage);
 
-    // Latest valid value of each metric (different sensors may report different metrics).
+    const scopeSql = farmRecordId == null ? "farm_id=$1" : "farm_id=$1 AND farm_record_id=$2";
+    const scopeParams = farmRecordId == null ? [farmId] : [farmId, farmRecordId];
+
     const latest: Record<string, { value: number; at: string } | null> = {};
     await Promise.all(
       METRICS.map(async (m) => {
         const row = await queryOne<{ v: number; at: string }>(
           `SELECT ${m} AS v, recorded_at AS at FROM sensor_readings
-            WHERE farm_id=$1 AND status='valid' AND ${m} IS NOT NULL
+            WHERE ${scopeSql} AND status='valid' AND ${m} IS NOT NULL
             ORDER BY recorded_at DESC LIMIT 1`,
-          [farmId],
+          scopeParams,
         );
         latest[m] = row ? { value: Number(row.v), at: new Date(row.at).toISOString() } : null;
       }),
@@ -53,8 +71,8 @@ export async function GET(req: Request) {
               COUNT(*) FILTER (WHERE recorded_at >= NOW() - INTERVAL '30 days' AND quality_flag='invalid')::text AS invalid_30d,
               COUNT(*) FILTER (WHERE recorded_at >= NOW() - INTERVAL '30 days' AND quality_flag='warning')::text AS warning_30d,
               MAX(recorded_at) AS last_at
-         FROM sensor_readings WHERE farm_id=$1`,
-      [farmId],
+         FROM sensor_readings WHERE ${scopeSql}`,
+      scopeParams,
     );
     const valid = Number(counts?.valid_30d ?? 0);
     const invalid = Number(counts?.invalid_30d ?? 0);
@@ -69,26 +87,26 @@ export async function GET(req: Request) {
               SUM(rainfall)::real AS rainfall,
               COUNT(*)::text AS n
          FROM sensor_readings
-        WHERE farm_id=$1 AND status='valid' AND recorded_at >= NOW() - INTERVAL '${range.interval}'
+        WHERE ${scopeSql} AND status='valid' AND recorded_at >= NOW() - INTERVAL '${range.interval}'
         GROUP BY 1 ORDER BY 1`,
-      [farmId],
+      scopeParams,
     );
 
     const sensors = await query<{ sensor_id: string; last_seen: string; readings: string; invalid: string }>(
       `SELECT sensor_id, MAX(recorded_at) AS last_seen, COUNT(*)::text AS readings,
               COUNT(*) FILTER (WHERE quality_flag='invalid')::text AS invalid
-         FROM sensor_readings WHERE farm_id=$1 AND recorded_at >= NOW() - INTERVAL '30 days'
+         FROM sensor_readings WHERE ${scopeSql} AND recorded_at >= NOW() - INTERVAL '30 days'
         GROUP BY sensor_id`,
-      [farmId],
+      scopeParams,
     );
-    const sensorCount = await queryOne<{ n: string }>("SELECT COUNT(*)::text AS n FROM sensors WHERE farm_id=$1", [farmId]);
+    const sensorCount = await queryOne<{ n: string }>(`SELECT COUNT(*)::text AS n FROM sensors WHERE ${scopeSql}`, scopeParams);
 
-    // Rain chance for the next 24 hours from the cached forecast, if there is one.
     let rainChance: number | null = null;
     let rainMm: number | null = null;
+    const fcScopeSql = farmRecordId == null ? "farm_id=$1 AND farm_record_id IS NULL" : "farm_id=$1 AND farm_record_id=$2";
     const fc = await queryOne<{ payload: { list?: Array<{ pop?: number; rainMm?: number }> }; fetched_at: string }>(
-      "SELECT payload, fetched_at FROM weather_forecast_cache WHERE farm_id=$1",
-      [farmId],
+      `SELECT payload, fetched_at FROM weather_forecast_cache WHERE ${fcScopeSql}`,
+      farmRecordId == null ? [farmId] : [farmId, farmRecordId],
     ).catch(() => null);
     const next = fc?.payload?.list?.slice(0, 8);
     if (next && next.length > 0) {
@@ -103,7 +121,8 @@ export async function GET(req: Request) {
     return NextResponse.json({
       ok: true,
       range: rangeKey in RANGES ? rangeKey : "24h",
-      farm: { crop: farm?.crop_name ?? "", stage: farm?.growth_stage ?? "" },
+      farm: { crop, stage },
+      farmRecordId,
       ideal,
       level: moistureLevel(moisture, ideal),
       latest,
@@ -144,7 +163,6 @@ export async function GET(req: Request) {
       }),
     });
   } catch (err) {
-    // 42703 / 42P01: the new migrations have not been applied yet.
     const code = (err as { code?: string } | null)?.code;
     if (code === "42703" || code === "42P01") {
       return NextResponse.json({ ok: false, error: "Database needs the latest migrations. Run: npm run migrate", code: "needs_migration" }, { status: 503 });
