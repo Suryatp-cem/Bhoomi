@@ -80,10 +80,11 @@ export interface AlertEvaluationInput {
   mlConfidence?: number | null;
   recommendedLitres?: number | null;
   recommendedMm?: number | null;
+  waterAvailabilityL?: number | null;
 }
 
 export interface TriggeredFieldAlert {
-  code: "low_moisture" | "high_moisture" | "heat_stress" | "rain_skip" | "ml_irrigation_needed";
+  code: "low_moisture" | "high_moisture" | "heat_stress" | "rain_skip" | "ml_irrigation_needed" | "low_water_availability";
   severity: "info" | "warning" | "critical";
   title: string;
   reason: string;
@@ -187,6 +188,27 @@ export function evaluateFieldAlertTriggers(
         message: `${label}: ${reason}${vol}`,
       });
     }
+  }
+
+  // Low water availability: ML recommends irrigation but available water is insufficient.
+  if (
+    input.mlIrrigationRequired === true &&
+    input.recommendedLitres != null &&
+    Number.isFinite(input.recommendedLitres) &&
+    input.recommendedLitres > 0 &&
+    input.waterAvailabilityL != null &&
+    Number.isFinite(input.waterAvailabilityL) &&
+    input.waterAvailabilityL < input.recommendedLitres
+  ) {
+    const deficit = Math.round(input.recommendedLitres - input.waterAvailabilityL);
+    const reason = `Recommended irrigation needs ${Math.round(input.recommendedLitres).toLocaleString("en-IN")} L but only ${Math.round(input.waterAvailabilityL).toLocaleString("en-IN")} L is available (deficit ~${deficit.toLocaleString("en-IN")} L).`;
+    alerts.push({
+      code: "low_water_availability",
+      severity: "critical",
+      title: `Low Water Availability — ${input.farmName}`,
+      reason,
+      message: `${label}: ${reason}`,
+    });
   }
 
   return alerts;
@@ -965,6 +987,7 @@ const ALL_ALERT_CODES: TriggeredFieldAlert["code"][] = [
   "heat_stress",
   "rain_skip",
   "ml_irrigation_needed",
+  "low_water_availability",
 ];
 
 export async function evaluateAndDispatchAlertsForField(

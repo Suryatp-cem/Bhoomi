@@ -249,6 +249,7 @@ function formatAlertCodeLabel(code: string) {
     case "heat_stress": return "Heat Stress";
     case "rain_skip": return "Rain Forecast Delay";
     case "ml_irrigation_needed": return "ML Irrigation Prediction";
+    case "low_water_availability": return "Low Water Availability";
     case "test_push": return "Test Push";
     case "test_sms": return "Test SMS";
     case "test_email": return "Test Email";
@@ -346,6 +347,7 @@ function AlertsInner() {
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
   const [testTarget, setTestTarget] = useState<"farmer" | "authorized_test">("farmer");
   const [pendingConfirm, setPendingConfirm] = useState<PendingTestMode | null>(null);
+  const [resolvingAlerts, setResolvingAlerts] = useState<Set<string>>(new Set());
 
   const [pushSupported, setPushSupported] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
@@ -588,6 +590,33 @@ function AlertsInner() {
       }
     } finally {
       setDispatching(false);
+    }
+  };
+
+  const resolveAlert = async (alertCode: string) => {
+    if (!selectedFarmId || typeof selectedFarmId !== "number") return;
+    setResolvingAlerts((prev) => new Set([...prev, alertCode]));
+    try {
+      const res = await fetch("/api/notifications/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ farmRecordId: selectedFarmId, alertCode }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (j.ok) {
+        setStatusMsg(`Alert resolved: ${formatAlertCodeLabel(alertCode)}.`);
+        await loadFieldData(selectedFarmId);
+      } else {
+        setErrorMsg(j.error || "Failed to resolve alert.");
+      }
+    } catch {
+      setErrorMsg("Failed to resolve alert.");
+    } finally {
+      setResolvingAlerts((prev) => {
+        const next = new Set(prev);
+        next.delete(alertCode);
+        return next;
+      });
     }
   };
 
@@ -854,6 +883,14 @@ function AlertsInner() {
                       Duplicate alerts suppressed until resolved
                       {a.last_sent_at ? ` · Last notified: ${new Date(a.last_sent_at).toLocaleString()}` : ""}
                     </div>
+                    <button
+                      type="button"
+                      disabled={resolvingAlerts.has(a.alert_code) || selectedFarmId === ""}
+                      onClick={() => void resolveAlert(a.alert_code)}
+                      className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--forest)]/20 bg-white text-[10px] font-bold text-[var(--forest)] hover:bg-[var(--cream)]/50 disabled:opacity-50"
+                    >
+                      {resolvingAlerts.has(a.alert_code) ? "Resolving…" : "Mark Resolved"}
+                    </button>
                   </div>
                 );
               })}

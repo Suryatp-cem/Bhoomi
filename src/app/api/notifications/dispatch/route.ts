@@ -395,7 +395,18 @@ export async function POST(req: Request) {
       [farmer.farmerId, farmRecordId]
     ).catch(() => null);
 
-    if (!latestSensor && !latestPred && !latestForecast && !latestWeather) {
+    // Water availability for the selected farm (litres). Used for the
+    // LOW_WATER_AVAILABILITY alert condition.
+    const waterAvailability = await queryOne<{ available_water_qty: number | null }>(
+      `SELECT ii.available_water_qty
+         FROM irrigation_infrastructure ii
+         JOIN crop_history ch ON ch.farm_id = ii.farm_id
+        WHERE ii.farmer_id = $1 AND ch.id = $2
+        ORDER BY ii.updated_at DESC LIMIT 1`,
+      [farmer.farmerId, farmRecordId]
+    ).catch(() => null);
+
+    if (!latestSensor && !latestPred && !latestForecast && !latestWeather && !waterAvailability) {
       return NextResponse.json({
         ok: true,
         mode: "evaluate",
@@ -454,6 +465,7 @@ export async function POST(req: Request) {
       mlConfidence: latestPred?.irrigation_probability ?? null,
       recommendedLitres: latestPred?.water_litres ?? null,
       recommendedMm: latestPred?.irrigation_amount_mm ?? null,
+      waterAvailabilityL: waterAvailability?.available_water_qty ?? null,
     });
 
     return NextResponse.json({

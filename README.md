@@ -60,6 +60,19 @@ BHOOMI is a full-stack web application that helps farmers manage farm/crop recor
 - Languages: English, Hindi (हिन्दी), Kannada (ಕನ್ನಡ) for navigation/key labels; full coverage across all pages is partial.
 - Other pages/modules: Farmer Profile, Language Settings, etc., as in the app navigation.
 
+### Multi-channel Alerts & Notifications (`/alerts`)
+- **Web Push** (primary): VAPID-authenticated browser Push API via `public/sw.js`; farmers subscribe/unsubscribe; subscriptions stored in `push_subscriptions`; notifications open `/alerts` on click; expired subscriptions auto-removed.
+- **SMS** (Twilio): sends to the farmer's registered mobile (`farms.mobile`) only when SMS consent is on; E.164 normalization (+91); real Twilio response/SID/status logged; trial errors 572006/572002/21608 detected and explained (upgrade/verification required); never fakes delivery; never retries permanent failures.
+- **Email** (SendGrid, modular): supervisor email alerts; `Not Configured` until `SENDGRID_API_KEY` + `SENDGRID_FROM_EMAIL` are set; provider architecture (`EMAIL_PROVIDER`) so Resend/SMTP can be added later; never fakes delivery.
+- **ML alert engine**: evaluates latest sensor/weather/ML data per farm against per-farm thresholds; alert types `low_moisture`, `high_moisture`, `heat_stress`, `rain_skip`, `ml_irrigation_needed`, `low_water_availability`; severities INFO/WARNING/CRITICAL.
+- **Duplicate prevention**: one active alert per farm+alert code; re-notification suppressed until resolved; auto-resolves when condition clears; manual resolve via `/api/notifications/resolve`.
+- **Per-farm thresholds**: editable low/high moisture, heat stress, rain delay, min ML confidence; saved in `alert_notification_settings` per `farm_record_id`.
+- **Farmer contact settings**: masked mobile, verification status, SMS consent, push subscription status.
+- **Delivery logs**: `notification_delivery_logs` with channel, recipient (masked), status, provider response, HTTP status, Twilio SID; latest 5 shown, View All option, channel/status filters, expandable error details.
+- **Test notifications**: separate Send Test Push/SMS/Email with confirm dialog and recipient display.
+- APIs: `POST/GET/DELETE /api/notifications/push-subscribe`, `GET/PUT /api/notifications/settings`, `GET/POST /api/notifications/dispatch`, `POST /api/notifications/resolve`.
+- Backend logic: `src/lib/notifications.ts` (push/Twilio/SendGrid services, alert engine, dispatcher, threshold loader, delivery logger).
+
 ---
 
 ## 2) Tech stack
@@ -181,6 +194,22 @@ ML_SERVICE_URL=http://127.0.0.1:8000
 # BHOOMI_CLASSIFIER_V2_PATH=../ml-model/bhoomi_irrigation_classifier_provisional.pkl
 # BHOOMI_REGRESSOR_V2_PATH=../ml-model/bhoomi_future_moisture_regressor.pkl
 # BHOOMI_CLASSIFIER_V2_META_PATH=../ml-model/model_metadata.json
+
+# Optional: Web Push (VAPID) — generate with `web-push generate-vapid-keys` or `npm run` helper
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=<base64url public key>
+VAPID_PRIVATE_KEY=<base64url private key>
+VAPID_SUBJECT=mailto:alerts@bhoomi.app
+
+# Optional: SMS Alerts (Twilio)
+TWILIO_ACCOUNT_SID=ACxxxx
+TWILIO_AUTH_TOKEN=xxxx
+TWILIO_PHONE_NUMBER=+17372212163
+TWILIO_TO_PHONE_NUMBER=+918921068576   # authorized test recipient only
+
+# Optional: Supervisor Email Alerts (SendGrid)
+SENDGRID_API_KEY=SG.xxxx
+SENDGRID_FROM_EMAIL=alerts@bhoomi.example.com
+EMAIL_PROVIDER=sendgrid   # or "none"/"disabled" to show Not Configured
 ```
 
 Generate a strong `AUTH_SECRET`, for example:
@@ -207,6 +236,13 @@ pip install -r requirements.txt
 ```
 
 Ensure model files exist under `ml-model/` as expected by `ml-service/main.py` (default paths point to `../ml-model/...` from `ml-service/`).
+
+### Notification system setup (Web Push / SMS / Email)
+- **Web Push**: generate VAPID keys and set `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` in `.env.local`. The service worker at `public/sw.js` is auto-registered by `PwaManager`. Farmers click "Enable Push Notifications" on `/alerts` to subscribe.
+- **SMS (Twilio)**: set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`. On a Twilio Trial account, custom SMS bodies are blocked (572006) and unverified recipients are rejected (572002/21608) — upgrade or verify via Twilio Console. SMS only goes to the farmer's registered mobile with consent.
+- **Email (SendGrid)**: set `SENDGRID_API_KEY` and `SENDGRID_FROM_EMAIL`. Until configured, email shows "Not Configured" and is never faked. Use `EMAIL_PROVIDER=none` to explicitly disable.
+- Run `npm run migrate` to create alert/threshold/push-subscription/delivery-log tables (migrations `020`–`022`).
+- Tests: `npm test` (covers alert thresholds, Twilio error mapping, SendGrid modular config, VAPID validation, phone normalization).
 
 ---
 
