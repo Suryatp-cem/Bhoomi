@@ -107,27 +107,47 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetPath = (event.notification.data && event.notification.data.url) || "/alerts";
-  const fullUrl = new URL(targetPath, self.location.origin).href;
+
+  // Safely read the target URL from the notification payload.
+  let targetUrl = "/alerts";
+  try {
+    const notifData = event.notification.data || {};
+    if (notifData && typeof notifData.url === "string" && notifData.url) {
+      targetUrl = notifData.url;
+    }
+  } catch {
+    // Use default /alerts if data is unreadable.
+  }
+
+  const fullUrl = new URL(targetUrl, self.location.origin).href;
 
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windowClients) => {
+    (async () => {
+      // Try to focus an existing BHOOMI window and navigate it to /alerts.
+      const windowClients = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+
       for (const client of windowClients) {
         if ("focus" in client) {
           try {
+            await client.focus();
             if ("navigate" in client && client.url !== fullUrl) {
               await client.navigate(fullUrl);
             }
-            return client.focus();
+            return;
           } catch {
-            // Fall back to opening a new window if navigate fails
+            // Try the next available client.
           }
         }
       }
+
+      // No usable existing window: open a new one showing the alerts page.
       if (self.clients.openWindow) {
-        return self.clients.openWindow(fullUrl);
+        await self.clients.openWindow(fullUrl);
       }
-    })
+    })()
   );
 });
 
