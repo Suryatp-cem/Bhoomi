@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector } from "@/components/FarmSelector";
 
 type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 
@@ -148,37 +149,8 @@ function Page() {
         <div className="card p-5 sm:p-6">
           <h1 className="text-2xl font-black text-[var(--forest)] sm:text-3xl">Water your crop needs</h1>
           <p className="mt-2 text-sm text-[var(--ink)]/75 sm:text-base">
-            A simple estimate to help you plan. Select your farm to see how much water your crop may need.
+            A simple estimate to help you plan. Select your farm below to see how much water your crop may need.
           </p>
-
-          {records.length > 1 && (
-            <div className="mt-4 max-w-md">
-              <label className="label" htmlFor="farm-record-select">Choose farm / crop</label>
-              <select
-                id="farm-record-select"
-                className="field"
-                value={selected}
-                onChange={(e) => {
-                  const v = e.target.value ? Number(e.target.value) : "";
-                  setSelected(v);
-                  if (v === "") {
-                    setData(null);
-                    setError("");
-                    setLoading(false);
-                  }
-                }}
-              >
-                <option value="">Select farm...</option>
-                {records.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.farm_name || "Farm"}
-                    {r.crop_name ? ` — ${r.crop_name}` : ""}
-                    {r.location ? ` (${r.location})` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
 
           {recordsLoading && (
             <div className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">
@@ -192,26 +164,42 @@ function Page() {
               <p className="mt-1">{recordsError}</p>
             </div>
           )}
+        </div>
 
-          {showSelectionPrompt && (
-            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900">
-              Please choose a farm above to see its water need.
-            </div>
-          )}
+        {!recordsLoading && !recordsError && records.length > 0 && (
+          <FarmSelector
+            farms={records}
+            selectedFarmId={selected}
+            onSelect={(id) => {
+              const v = id ?? "";
+              setSelected(v);
+              if (v === "") {
+                setData(null);
+                setError("");
+                setLoading(false);
+              }
+            }}
+          />
+        )}
+
+        {showSelectionPrompt && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900">
+            Please select a farm above to see its water need.
+          </div>
+        )}
 
           {showCalc && loading && (
-            <div className="mt-4 rounded-xl bg-blue-50 p-4 text-sm font-semibold text-blue-900">
+            <div className="rounded-xl bg-blue-50 p-4 text-sm font-semibold text-blue-900">
               Checking water need for your crop...
             </div>
           )}
 
           {showCalc && !loading && error && (
-            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
               <p className="font-bold">Something went wrong</p>
               <p className="mt-1">{error}</p>
             </div>
           )}
-        </div>
 
         {showCalc && !loading && !error && data && (
           <>
@@ -220,28 +208,28 @@ function Page() {
               <p className="mt-1 text-sm sm:text-base">{statusInfo.message}</p>
             </div>
 
-            <div className="card overflow-hidden border-2 border-green-200 p-0">
-              <div className="bg-gradient-to-br from-green-700 via-green-600 to-emerald-600 p-5 text-white sm:p-6">
-                <p className="text-sm font-semibold uppercase tracking-wide text-green-50">
+            <div className="card overflow-hidden border-2 border-amber-200 p-0">
+              <div className="bg-gradient-to-br from-amber-700 via-amber-600 to-amber-600 p-5 text-white sm:p-6">
+                <p className="text-sm font-semibold uppercase tracking-wide text-amber-50">
                   {data.provisional ? "Provisional estimate of water your crop may need" : "Estimated water your crop may need"}
                 </p>
                 <div className="mt-2 flex flex-wrap items-end gap-x-3 gap-y-1">
                   {netLitres != null ? (
                     <>
                       <span className="text-4xl font-black leading-none sm:text-5xl">{formatNumber(netLitres)}</span>
-                      <span className="pb-1 text-lg font-bold text-green-50 sm:text-xl">litres per day</span>
+                      <span className="pb-1 text-lg font-bold text-amber-50 sm:text-xl">litres per day</span>
                     </>
                   ) : (
                     <span className="text-3xl font-black sm:text-4xl">Not available</span>
                   )}
                 </div>
                 {netMm != null && (
-                  <p className="mt-2 text-sm font-semibold text-green-50">
+                  <p className="mt-2 text-sm font-semibold text-amber-50">
                     About {formatNumber(netMm)} mm per day over your field
                   </p>
                 )}
                 {netLitres == null && netMm == null && (
-                  <p className="mt-2 text-sm text-green-50">We do not have enough information to estimate this right now.</p>
+                  <p className="mt-2 text-sm text-amber-50">We do not have enough information to estimate this right now.</p>
                 )}
               </div>
 
@@ -251,7 +239,7 @@ function Page() {
                 <InfoTile label="Farm area" value={areaText} />
               </div>
 
-              <div className="border-t border-green-100 bg-green-50/60 px-5 py-4 text-sm text-[var(--ink)] sm:px-6">
+              <div className="border-t border-amber-100 bg-amber-50/60 px-5 py-4 text-sm text-[var(--ink)] sm:px-6">
                 <p className="font-semibold text-[var(--forest)]">Important</p>
                 <p className="mt-1">
                   This is {data.provisional ? "a provisional (approximate) " : "an "}
@@ -342,7 +330,7 @@ function getStatusInfo(
         data.status === "partial"
           ? "A basic estimate is available, but some details are missing. See the notes below."
           : "We estimated how much water your crop may need, based on the information available.",
-      bannerClass: "border-green-200 bg-green-50 text-green-900",
+      bannerClass: "border-amber-200 bg-amber-50 text-amber-900",
     };
   }
   if (data.status === "partial") {

@@ -18,12 +18,18 @@
     "ml:dev": "cd ml-service && ./.venv/bin/uvicorn main:app --reload --host 127.0.0.1 --port 8000"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
+    "@sendgrid/mail": "^8.1.6",
     "jose": "^6.2.17",
     "lucide-react": "^1.70.0",
     "next": "16.4.5",
     "pg": "^8.23.1",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "recharts": "^3.11.3",
+    "sarvamai": "^1.1.23",
+    "twilio": "^6.3.1",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",
@@ -32,6 +38,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/web-push": "^3.6.4",
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
     "tailwindcss": "^4",
@@ -39,5 +46,5 @@
     "typescript": "^5",
     "vitest": "^3.2.0"
   },
-  "description": "BHOOMI \u2013 AI-Powered Smart Irrigation System (frontend demo)"
+  "description": "BHOOMI – AI-Powered Smart Irrigation System (frontend demo)"
 }

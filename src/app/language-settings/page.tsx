@@ -20,7 +20,7 @@ function Page() {
         <h2 className="text-xl font-black text-[var(--forest)]">{texts.heading}</h2>
         <p className="mt-2 text-sm text-[var(--ink)]/70">{texts.desc}</p>
         <div className="mt-4 flex items-center gap-3"><LanguageSwitcher /><span className="text-sm font-semibold">{texts.current}: {name}</span></div>
-        <ul className="mt-4 list-disc pl-5 text-sm text-[var(--ink)]/80 space-y-1"><li>English</li><li>हिन्दी (Hindi)</li><li>ಕನ್ನಡ (Kannada)</li></ul>
+        <ul className="mt-4 list-disc pl-5 text-sm text-[var(--ink)]/80 space-y-1"><li>English</li><li>ಕನ್ನಡ (Kannada)</li><li>हिन्दी (Hindi)</li></ul>
         <p className="mt-4 text-xs text-[var(--ink)]/60">{texts.note}</p>
       </div>
     </AppShell>

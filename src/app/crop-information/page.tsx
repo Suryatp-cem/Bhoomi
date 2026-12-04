@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector } from "@/components/FarmSelector";
 
 type Farm = {
   farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string;
@@ -19,6 +20,7 @@ export default function CropInformationPage() { return <SessionGuard><Page /></S
 function Page() {
   const [farm, setFarm] = useState<Farm | null>(null);
   const [history, setHistory] = useState<CropHistory[]>([]);
+  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState(emptyCrop);
   const [busy, setBusy] = useState(false);
@@ -32,8 +34,10 @@ function Page() {
       ]);
       const me = await meR.json().catch(() => null);
       const hist = await histR.json().catch(() => null);
+      const crops: CropHistory[] = Array.isArray(hist?.crops) ? hist.crops : [];
       setFarm(me?.farm || null);
-      setHistory(Array.isArray(hist?.crops) ? hist.crops : []);
+      setHistory(crops);
+      setSelectedRecordId((prev) => (prev !== "" ? prev : crops[0]?.id ?? ""));
     } finally {
       setLoading(false);
     }
@@ -63,14 +67,43 @@ function Page() {
     } catch { setMsg({ type: "err", text: "Network/server error." }); } finally { setBusy(false); }
   };
 
+  const selectedCrop = history.find((h) => h.id === selectedRecordId) || null;
+  const activeCropView = selectedCrop
+    ? {
+        farm_name: selectedCrop.farm_name,
+        crop_name: selectedCrop.crop_name,
+        planting_date: selectedCrop.planting_date ?? "",
+        growth_stage: selectedCrop.growth_stage,
+        soil_type: selectedCrop.soil_type,
+        location: selectedCrop.location,
+      }
+    : farm
+      ? {
+          farm_name: farm.farm_name,
+          crop_name: farm.crop_name,
+          planting_date: farm.planting_date,
+          growth_stage: farm.growth_stage,
+          soil_type: farm.soil_type,
+          location: [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", "),
+        }
+      : null;
+
   return (
     <AppShell>
       <div className="space-y-6">
+        {history.length > 0 && (
+          <FarmSelector
+            farms={history}
+            selectedFarmId={selectedRecordId}
+            onSelect={(id) => setSelectedRecordId(id ?? "")}
+          />
+        )}
+
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Current crop details</h2>
-          {loading ? <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p> : farm ? (
+          {loading ? <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p> : activeCropView ? (
             <dl className="mt-4 grid gap-3 sm:grid-cols-2 text-sm">
-              {([["Farm name", val(farm.farm_name)],["Crop name", val(farm.crop_name)],["Planting date", val(farm.planting_date)],["Growth stage", val(farm.growth_stage)],["Soil type", val(farm.soil_type)],["Location", val([...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", "))]] as [string,string][]).map(([k,v])=> (
+              {([["Farm name", val(activeCropView.farm_name)],["Crop name", val(activeCropView.crop_name)],["Planting date", val(activeCropView.planting_date)],["Growth stage", val(activeCropView.growth_stage)],["Soil type", val(activeCropView.soil_type)],["Location", val(activeCropView.location)]] as [string,string][]).map(([k,v])=> (
                 <div key={k} className="rounded-xl bg-[var(--cream)] p-4"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="mt-1 text-[var(--ink)]/85">{v}</dd></div>
               ))}
             </dl>
@@ -106,7 +139,7 @@ function Page() {
             <label className="sm:col-span-2 text-sm"><span className="label">Location</span><input className="field" value={form.location} onChange={(e)=>setField("location",e.target.value)} placeholder="e.g. North plot, Near canal road" /></label>
             <div className="sm:col-span-2 flex flex-wrap gap-3 items-center">
               <button type="submit" disabled={busy} className="btn-primary disabled:opacity-60">{busy ? "Saving..." : "Save Crop Details"}</button>
-              {msg && <span className={`text-sm font-semibold ${msg.type === "ok" ? "text-green-700" : "text-red-700"}`}>{msg.text}</span>}
+              {msg && <span className={`text-sm font-semibold ${msg.type === "ok" ? "text-amber-700" : "text-red-700"}`}>{msg.text}</span>}
             </div>
           </form>
         </div>

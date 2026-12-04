@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Cloud, CloudRain, Droplets, MapPin, RefreshCw, Thermometer, Wind } from "lucide-react";
+import { Cloud, CloudRain, Droplets, MapPin, RefreshCw, Thermometer, Wind } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector, FarmSelectorOption } from "@/components/FarmSelector";
 import { TrendChart } from "@/components/TrendChart";
 
 type WeatherNow = {
@@ -137,14 +138,26 @@ function Page() {
     return () => clearTimeout(t);
   }, [activeOpenId, sections, requested, loadWeather]);
 
-  const toggle = (key: string) => setOpenId((prev) => ((prev ?? sections[0]?.key ?? null) === key ? null : key));
+  const selectorOptions: FarmSelectorOption[] = useMemo(
+    () =>
+      sections.map((s) => ({
+        id: s.key,
+        farm_name: s.title,
+        crop_name: s.isCurrent ? `${farm?.crop_name || "Current farm"}` : (crops.find((c) => c.id === s.recordId)?.crop_name || "Saved record"),
+        location: s.location || null,
+      })),
+    [sections, farm?.crop_name, crops],
+  );
+
+  const selectedSection = sections.find((s) => s.key === activeOpenId) || null;
+  const st = selectedSection ? states[selectedSection.key] : undefined;
 
   return (
     <AppShell>
       <div className="space-y-6">
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Weather information</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Each section shows weather for that farm record’s saved location. “Current farm” uses your latest saved farm location (update in Farm Registration, then refresh). Weather area/city name comes from the weather provider and may differ slightly from the place name you entered.</p>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Select a farm below to view weather for that farm record’s saved location. Weather area/city name comes from the weather provider and may differ slightly from the place name you entered.</p>
         </div>
 
         {loading && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading farms...</p>}
@@ -152,50 +165,63 @@ function Page() {
           <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Register a farm to view weather information.</p>
         )}
 
-        {!loading && sections.map((sec) => {
-          const st = states[sec.key];
-          const open = activeOpenId === sec.key;
-          return (
-            <div key={sec.key} className="card overflow-hidden">
-              <button type="button" onClick={() => toggle(sec.key)} className="flex w-full items-center justify-between gap-3 p-5 text-left">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-lg font-black text-[var(--forest)]"><MapPin size={18} />{sec.title}{sec.isCurrent ? <span className="rounded-full bg-[var(--leaf-light)] px-2 py-0.5 text-xs font-bold text-[var(--forest)]">Current farm</span> : <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-bold text-gray-700">Saved record</span>}</div>
-                  <div className="mt-1 text-sm text-[var(--ink)]/80"><span className="font-semibold">Saved location:</span> {sec.location || "No location saved"}</div>
-                  {sec.subtitle ? <div className="mt-0.5 text-xs text-[var(--ink)]/60">{sec.subtitle}</div> : null}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span
-                    onClick={(e) => { e.stopPropagation(); void loadWeather(sec.key, sec.location, sec.isCurrent, true, sec.recordId); }}
-                    className="btn-outline inline-flex min-h-9 cursor-pointer items-center gap-1 px-3 py-1.5 text-xs"
-                    role="button"
-                    tabIndex={0}
+        {!loading && sections.length > 0 && (
+          <>
+            <FarmSelector
+              farms={selectorOptions}
+              selectedFarmId={activeOpenId}
+              allowDeselect={false}
+              onSelect={(id) => {
+                if (id != null) setOpenId(String(id));
+              }}
+            />
+
+            {selectedSection && (
+              <div className="card overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--forest)]/10 p-5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-lg font-black text-[var(--forest)]">
+                      <MapPin size={18} />
+                      {selectedSection.title}
+                      {selectedSection.isCurrent ? (
+                        <span className="rounded-full bg-[var(--leaf-light)] px-2 py-0.5 text-xs font-bold text-[var(--forest)]">Current farm</span>
+                      ) : (
+                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-bold text-gray-700">Saved record</span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-sm text-[var(--ink)]/80">
+                      <span className="font-semibold">Saved location:</span> {selectedSection.location || "No location saved"}
+                    </div>
+                    {selectedSection.subtitle ? <div className="mt-0.5 text-xs text-[var(--ink)]/60">{selectedSection.subtitle}</div> : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadWeather(selectedSection.key, selectedSection.location, selectedSection.isCurrent, true, selectedSection.recordId)}
+                    className="btn-outline inline-flex min-h-9 items-center gap-1 px-3 py-1.5 text-xs shrink-0"
                   >
                     <RefreshCw size={14} className={st?.loading ? "animate-spin" : ""} />Refresh
-                  </span>
-                  {open ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                  </button>
                 </div>
-              </button>
-              {open && (
-                <div className="border-t border-[var(--forest)]/10 p-5 pt-4">
-                  {!sec.location ? (
+                <div className="p-5 pt-4">
+                  {!selectedSection.location ? (
                     <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">This record has no saved location. Update farm/location details and save to fetch weather.</p>
                   ) : st?.loading || !st ? (
-                    <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">Loading weather for “{sec.location}”...</p>
+                    <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">Loading weather for “{selectedSection.location}”...</p>
                   ) : st.error && !st.weather ? (
                     <div className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
                       <p className="font-semibold">{st.error}</p>
-                      <p className="mt-1 text-red-800/90">Saved location: {sec.location}. Check spelling/details, ensure weather API is configured, and refresh.</p>
+                      <p className="mt-1 text-red-800/90">Saved location: {selectedSection.location}. Check spelling/details, ensure weather API is configured, and refresh.</p>
                     </div>
                   ) : st.weather ? (
-                    <WeatherDetail savedLocation={sec.location} weather={st.weather} forecast={st.forecast} error={st.error} stale={st.stale} savedAt={st.savedAt} resolved={st.resolved} nowMs={nowMs} />
+                    <WeatherDetail savedLocation={selectedSection.location} weather={st.weather} forecast={st.forecast} error={st.error} stale={st.stale} savedAt={st.savedAt} resolved={st.resolved} nowMs={nowMs} />
                   ) : (
                     <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Weather data not available for this location.</p>
                   )}
                 </div>
-              )}
-            </div>
-          );
-        })}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </AppShell>
   );

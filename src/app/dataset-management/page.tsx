@@ -32,7 +32,7 @@ function Page() {
             <div className="mt-4 grid gap-4">
               {datasets.map((d)=> (
                 <div key={d.id} className="rounded-xl border border-[var(--leaf)]/15 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-lg font-bold text-[var(--forest)]">{d.name}</div><div className="text-sm text-[var(--ink)]/70">Source: {d.source || '–'}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${d.isSynthetic?'bg-amber-100 text-amber-900':'bg-green-100 text-green-800'}`}>{d.isSynthetic ? 'Synthetic' : 'Real/application'}</span></div>
+                  <div className="flex flex-wrap items-start justify-between gap-2"><div><div className="text-lg font-bold text-[var(--forest)]">{d.name}</div><div className="text-sm text-[var(--ink)]/70">Source: {d.source || '–'}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${d.isSynthetic?'bg-amber-100 text-amber-900':'bg-amber-100 text-amber-800'}`}>{d.isSynthetic ? 'Synthetic' : 'Real/application'}</span></div>
                   <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
                     {([
                       ['Records', d.rows ?? '–'],

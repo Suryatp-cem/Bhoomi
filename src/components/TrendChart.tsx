@@ -1,7 +1,16 @@
 "use client";
-import { useMemo } from "react";
+import { useId, useMemo, useState } from "react";
+import {
+  buildNonOverlappingXTicks,
+  computeNumericDomain,
+  formatTickNumber,
+  normalizeTimeDomain,
+} from "@/lib/chartUtils";
 
-export interface TrendPoint { t: string; value: number | null }
+export interface TrendPoint {
+  t: string;
+  value: number | null;
+}
 
 interface Props {
   points: TrendPoint[];
@@ -11,7 +20,7 @@ interface Props {
   unit: string;
   label: string;
   color: string;
-  /** Fixed y range, for example 0 to 100 for percentages. When omitted it is taken from the data. */
+  /** Fixed y bounds, for example 0 to 100 for percentages, or yMin=0 for rainfall. */
   yMin?: number;
   yMax?: number;
   band?: { min: number; max: number; label: string } | null;
@@ -19,64 +28,262 @@ interface Props {
   emptyText: string;
 }
 
-const W = 640, H = 230, ML = 44, MR = 12, MT = 12, MB = 28;
+const W = 680;
+const H = 250;
+const ML = 56;
+const MR = 20;
+const MT = 18;
+const MB = 34;
 
-function niceRange(min: number, max: number): [number, number] {
-  if (min === max) return [min - 1, max + 1];
-  const pad = (max - min) * 0.15;
-  return [Math.floor(min - pad), Math.ceil(max + pad)];
-}
+export function TrendChart({
+  points,
+  from,
+  to,
+  unit,
+  label,
+  color,
+  yMin,
+  yMax,
+  band,
+  dateOnly = false,
+  emptyText,
+}: Props) {
+  const uid = useId().replace(/:/g, "");
+  const gradId = `trend-grad-${uid}`;
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-export function TrendChart({ points, from, to, unit, label, color, yMin, yMax, band, dateOnly, emptyText }: Props) {
   const data = useMemo(
-    () => points.filter((p): p is { t: string; value: number } => p.value !== null).map((p) => ({ x: new Date(p.t).getTime(), y: p.value })),
+    () =>
+      points
+        .filter((p): p is { t: string; value: number } => p.value !== null && Number.isFinite(Number(p.value)))
+        .map((p) => ({ x: new Date(p.t).getTime(), y: Number(p.value) }))
+        .filter((d) => Number.isFinite(d.x))
+        .sort((a, b) => a.x - b.x),
     [points],
   );
 
   if (data.length === 0) {
-    return <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{emptyText}</p>;
+    return (
+      <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">
+        {emptyText}
+      </p>
+    );
   }
 
-  const [lo, hi] =
-    yMin !== undefined && yMax !== undefined ? [yMin, yMax] : niceRange(Math.min(...data.map((d) => d.y)), Math.max(...data.map((d) => d.y)));
-  const px = (x: number) => ML + ((x - from) / Math.max(1, to - from)) * (W - ML - MR);
-  const py = (y: number) => MT + (1 - (y - lo) / Math.max(1e-9, hi - lo)) * (H - MT - MB);
+  const { from: safeFrom, to: safeTo } = normalizeTimeDomain(
+    from,
+    to,
+    data.map((d) => d.x),
+    dateOnly,
+  );
+  const { lo, hi, ticks: yTicks } = computeNumericDomain(
+    data.map((d) => d.y),
+    yMin,
+    yMax,
+  );
 
-  const yTicks = Array.from({ length: 5 }, (_, i) => lo + ((hi - lo) * i) / 4);
-  const xTicks = Array.from({ length: 4 }, (_, i) => from + ((to - from) * i) / 3);
-  const fmtX = (ms: number) =>
-    dateOnly
-      ? new Date(ms).toLocaleDateString([], { day: "numeric", month: "short" })
-      : new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const path = data.map((d, i) => `${i === 0 ? "M" : "L"}${px(d.x).toFixed(1)} ${py(d.y).toFixed(1)}`).join(" ");
+  const plotW = W - ML - MR;
+  const plotH = H - MT - MB;
+  const px = (x: number) => ML + ((x - safeFrom) / Math.max(1, safeTo - safeFrom)) * plotW;
+  const py = (y: number) => MT + (1 - (y - lo) / Math.max(1e-9, hi - lo)) * plotH;
+
+  const xTicks = buildNonOverlappingXTicks(safeFrom, safeTo, dateOnly, px, 110);
+  const linePath = data
+    .map((d, i) => `${i === 0 ? "M" : "L"}${px(d.x).toFixed(1)} ${py(d.y).toFixed(1)}`)
+    .join(" ");
+  const baselineY = (MT + plotH).toFixed(1);
+  const areaPath =
+    data.length >= 2
+      ? `${linePath} L${px(data[data.length - 1].x).toFixed(1)} ${baselineY} L${px(data[0].x).toFixed(1)} ${baselineY} Z`
+      : "";
+
   const last = data[data.length - 1];
+  const active = hoveredIdx !== null && data[hoveredIdx] ? data[hoveredIdx] : last;
+  const unitSuffix = unit ? (unit.startsWith(" ") || unit === "%" || unit.startsWith("°") ? unit : ` ${unit}`) : "";
+
+  const bandTop = band ? py(Math.min(hi, band.max)) : 0;
+  const bandBottom = band ? py(Math.max(lo, band.min)) : 0;
+  const bandHeight = band ? Math.max(0, bandBottom - bandTop) : 0;
 
   return (
-    <div className="overflow-x-auto">
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" style={{ minWidth: 520 }} role="img" aria-label={`${label}: ${data.length} points`}>
-      {band && (
-        <g>
-          <rect x={ML} y={py(Math.min(hi, band.max))} width={W - ML - MR} height={Math.max(0, py(Math.max(lo, band.min)) - py(Math.min(hi, band.max)))} fill="#3d8b40" opacity="0.12" />
-          <text x={W - MR - 4} y={py(Math.min(hi, band.max)) + 12} textAnchor="end" fontSize="11" fill="#1f4d2b">{band.label} {band.min}–{band.max}{unit}</text>
-        </g>
-      )}
-      {yTicks.map((v) => (
-        <g key={v}>
-          <line x1={ML} x2={W - MR} y1={py(v)} y2={py(v)} stroke="#14261a" strokeOpacity="0.08" />
-          <text x={ML - 6} y={py(v) + 4} textAnchor="end" fontSize="11" fill="#14261a" fillOpacity="0.7">{Math.round(v * 10) / 10}</text>
-        </g>
-      ))}
-      {xTicks.map((x, i) => (
-        <text key={x} x={px(x)} y={H - 8} textAnchor={i === 0 ? "start" : i === xTicks.length - 1 ? "end" : "middle"} fontSize="11" fill="#14261a" fillOpacity="0.7">{fmtX(x)}</text>
-      ))}
-      <path d={path} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-      {data.length <= 80 && data.map((d) => (
-        <circle key={d.x} cx={px(d.x)} cy={py(d.y)} r="3" fill={color}>
-          <title>{`${new Date(d.x).toLocaleString()}: ${Math.round(d.y * 10) / 10}${unit}`}</title>
-        </circle>
-      ))}
-      <circle cx={px(last.x)} cy={py(last.y)} r="5" fill={color} stroke="#fff" strokeWidth="2" />
-    </svg>
+    <div className="space-y-2">
+      {/* Header / Legend above SVG so text never overlaps plot area */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+            style={{ backgroundColor: color }}
+            aria-hidden="true"
+          />
+          <span className="font-bold text-[var(--forest)]">{label}</span>
+          <span className="rounded-md bg-[var(--cream)] px-2 py-0.5 font-semibold text-[var(--ink)]">
+            {hoveredIdx !== null ? "Point" : "Latest"}: {formatTickNumber(active.y)}
+            {unitSuffix}
+          </span>
+          <span className="text-[var(--ink)]/55">
+            {new Date(active.x).toLocaleString([], {
+              month: "short",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {band && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2.5 py-0.5 font-semibold text-green-800 border border-green-200">
+              <span className="inline-block h-2 w-2 rounded-sm bg-[#3d8b40]/40" />
+              {band.label}: {band.min}–{band.max}
+              {unitSuffix}
+            </span>
+          )}
+          <span className="text-[var(--ink)]/50">
+            {data.length} {data.length === 1 ? "reading" : "readings"}
+          </span>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="h-auto w-full min-w-[320px]"
+          role="img"
+          aria-label={`${label}: ${data.length} points`}
+          onMouseLeave={() => setHoveredIdx(null)}
+        >
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity="0.22" />
+              <stop offset="100%" stopColor={color} stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+
+          {/* Optional target moisture/parameter band */}
+          {band && bandHeight > 0 && (
+            <rect
+              x={ML}
+              y={bandTop}
+              width={plotW}
+              height={bandHeight}
+              fill="#3d8b40"
+              opacity="0.11"
+            />
+          )}
+
+          {/* Y gridlines & labels */}
+          {yTicks.map((v, i) => {
+            const yPos = py(v);
+            return (
+              <g key={`y-${i}`}>
+                <line
+                  x1={ML}
+                  x2={W - MR}
+                  y1={yPos}
+                  y2={yPos}
+                  stroke="#14261a"
+                  strokeOpacity={i === 0 ? "0.22" : "0.08"}
+                  strokeDasharray={i === 0 ? undefined : "3 3"}
+                />
+                <text
+                  x={ML - 8}
+                  y={yPos + 4}
+                  textAnchor="end"
+                  fontSize="11"
+                  fill="#14261a"
+                  fillOpacity="0.72"
+                >
+                  {formatTickNumber(v)}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Left Y-axis spine */}
+          <line
+            x1={ML}
+            x2={ML}
+            y1={MT}
+            y2={MT + plotH}
+            stroke="#14261a"
+            strokeOpacity="0.2"
+          />
+
+          {/* X-axis ticks & non-overlapping labels */}
+          {xTicks.map((xt, i) => (
+            <g key={`x-${i}`}>
+              <line
+                x1={xt.x}
+                x2={xt.x}
+                y1={MT + plotH}
+                y2={MT + plotH + 4}
+                stroke="#14261a"
+                strokeOpacity="0.3"
+              />
+              <text
+                x={xt.x}
+                y={H - 10}
+                textAnchor={xt.anchor}
+                fontSize="11"
+                fill="#14261a"
+                fillOpacity="0.72"
+              >
+                {xt.label}
+              </text>
+            </g>
+          ))}
+
+          {/* Area & Line */}
+          {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
+          {data.length >= 2 && (
+            <path
+              d={linePath}
+              fill="none"
+              stroke={color}
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          )}
+
+          {/* Data Points */}
+          {data.length <= 80 &&
+            data.map((d, i) => {
+              const cx = px(d.x);
+              const cy = py(d.y);
+              const isHovered = hoveredIdx === i;
+              return (
+                <g
+                  key={`pt-${i}-${d.x}`}
+                  onMouseEnter={() => setHoveredIdx(i)}
+                  className="cursor-pointer"
+                >
+                  <circle cx={cx} cy={cy} r="10" fill="transparent" />
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={isHovered ? "5.5" : "3.5"}
+                    fill={color}
+                    stroke="#fff"
+                    strokeWidth={isHovered ? "2" : "1.2"}
+                  >
+                    <title>{`${new Date(d.x).toLocaleString()}: ${formatTickNumber(d.y)}${unitSuffix}`}</title>
+                  </circle>
+                </g>
+              );
+            })}
+
+          {/* Highlight latest point */}
+          <circle
+            cx={px(last.x)}
+            cy={py(last.y)}
+            r="5.5"
+            fill={color}
+            stroke="#fff"
+            strokeWidth="2"
+            pointerEvents="none"
+          />
+        </svg>
+      </div>
     </div>
   );
 }

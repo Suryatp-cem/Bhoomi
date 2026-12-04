@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { queryOne, verifyPassword } from "@/lib/db";
 import { createSession, registerLoginFailure, isLoginRateLimited, clearLoginFailures } from "@/lib/auth";
+import { mobileLookupCandidates } from "@/lib/validation";
 
 export async function POST(req: Request) {
   try {
@@ -13,7 +14,7 @@ export async function POST(req: Request) {
                req.headers.get("x-real-ip") ||
                "unknown";
 
-    const limit = isLoginRateLimited(mobile, ip);
+    const limit = isLoginRateLimited(String(mobile), ip);
     if (limit.limited) {
       return NextResponse.json(
         { ok: false, error: "Invalid mobile number or password" },
@@ -21,20 +22,21 @@ export async function POST(req: Request) {
       );
     }
 
+    const candidates = mobileLookupCandidates(String(mobile));
     const row = await queryOne<{ id: number; farmer_name: string; mobile: string; password_hash: string; salt: string }>(
-      "SELECT id, farmer_name, mobile, password_hash, salt FROM farms WHERE mobile=$1",
-      [mobile]
+      "SELECT id, farmer_name, mobile, password_hash, salt FROM farms WHERE mobile = ANY($1::text[])",
+      [candidates]
     );
     if (!row) {
-      registerLoginFailure(mobile, ip);
+      registerLoginFailure(String(mobile), ip);
       return NextResponse.json({ ok: false, error: "not_found" }, { status: 401 });
     }
     if (!verifyPassword(String(password), row.salt, row.password_hash)) {
-      registerLoginFailure(mobile, ip);
+      registerLoginFailure(String(mobile), ip);
       return NextResponse.json({ ok: false, error: "invalid" }, { status: 401 });
     }
 
-    clearLoginFailures(mobile, ip);
+    clearLoginFailures(String(mobile), ip);
     await createSession({ farmerId: row.id, name: row.farmer_name, mobile: row.mobile });
     return NextResponse.json({ ok: true, farmerId: row.id, name: row.farmer_name, mobile: row.mobile });
   } catch {

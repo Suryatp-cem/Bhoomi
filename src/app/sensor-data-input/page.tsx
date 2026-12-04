@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector } from "@/components/FarmSelector";
 
 export default function SensorDataInputPage() { return <SessionGuard><Page /></SessionGuard>; }
 
@@ -111,22 +112,21 @@ function Page() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-2xl space-y-6">
+      <div className="mx-auto max-w-4xl space-y-6">
+        {farmRecords.length > 0 && (
+          <FarmSelector
+            farms={farmRecords}
+            selectedFarmId={selectedRecordId}
+            onSelect={(id) => {
+              setSelectedRecordId(id ?? "");
+              setMsg(null);
+            }}
+          />
+        )}
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Submit sensor reading</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Select the farm record and enter measured values. Readings are stored for the selected farm record only. Leave a field blank if not recorded.</p>
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Select a farm above and enter measured values. Readings are stored for the selected farm record only. Leave a field blank if not recorded.</p>
           <form onSubmit={submit} className="mt-5 grid gap-4 sm:grid-cols-2">
-            {farmRecords.length > 1 && (
-              <label className="sm:col-span-2 text-sm"><span className="label">Farm record</span>
-                <select className="field" value={selectedRecordId} onChange={(e) => setSelectedRecordId(e.target.value ? Number(e.target.value) : "")}>
-                  <option value="">Select farm record...</option>
-                  {farmRecords.map((r) => <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>)}
-                </select>
-              </label>
-            )}
-            {farmRecords.length <= 1 && farmRecords[0] && (
-              <div className="sm:col-span-2 text-sm rounded-lg bg-[var(--cream)] p-3"><b>Farm record:</b> {farmRecords[0].farm_name || "Farm"}{farmRecords[0].location ? ` · ${farmRecords[0].location}` : ""}</div>
-            )}
             <label className="sm:col-span-2 text-sm"><span className="label">Sensor ID</span><input className={`field ${fieldErrors.sensor_id ? "border-red-500" : ""}`} value={form.sensor_id} onChange={(e)=>set("sensor_id", e.target.value)} placeholder="e.g. SENSOR-001" required />{fieldErrors.sensor_id && <span className="mt-1 block text-xs font-semibold text-red-700">{fieldErrors.sensor_id}</span>}</label>
             <Field label="Soil moisture (%)" value={form.moisture} onChange={(v)=>set("moisture", v)} error={fieldErrors.moisture} />
             <Field label="Soil temperature (°C)" value={form.soil_temperature} onChange={(v)=>set("soil_temperature", v)} error={fieldErrors.soil_temperature} />
@@ -145,7 +145,7 @@ function Page() {
             )}
             <div className="sm:col-span-2 flex flex-wrap gap-3 items-center">
               <button type="submit" disabled={busy} className="btn-primary disabled:opacity-60">{busy ? "Submitting..." : "Submit reading"}</button>
-              {msg?.type === "ok" && <span className="text-sm font-semibold text-green-700">{msg.text}</span>}
+              {msg?.type === "ok" && <span className="text-sm font-semibold text-amber-700">{msg.text}</span>}
             </div>
           </form>
         </div>

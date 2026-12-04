@@ -115,7 +115,7 @@ function Page() {
           ) : (
             <>
               {formError && <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>}
-              {success && <p className="mt-3 rounded-xl bg-green-50 p-3 text-sm font-semibold text-green-800">{success}</p>}
+              {success && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-800">{success}</p>}
               <form onSubmit={submit} className="mt-6 grid gap-4 sm:grid-cols-2">
                 <Field label={t.farm.farmName} value={f.farmName} onChange={(v) => set("farmName", v)} err={errors.farmName} span />
                 <Field label={t.farm.location} value={f.farmLocation} onChange={(v) => set("farmLocation", v)} err={errors.farmLocation} span />

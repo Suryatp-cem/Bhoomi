@@ -1,10 +1,12 @@
 /**
- * ML irrigation model contract (v1, bhoomi_irrigation_model.pkl).
- * Keep feature names/order/semantics aligned with ml-service and the trained bundle.
- * Model is provisional (label rule: soil_moisture <= 30) and not scientifically validated.
+ * ML irrigation model contract (V2, bhoomi_irrigation_classifier_provisional.pkl).
+ * 12 input features with preprocessing pipeline included in the model bundle.
+ * Model is PROVISIONAL (training labels may be threshold-derived) and not scientifically validated.
  */
 
 export const ML_MODEL_FEATURES = [
+  "zone_id",
+  "soil_moisture",
   "soil_temperature_0-7cm",
   "soil_temperature_7-18cm",
   "ec",
@@ -15,13 +17,6 @@ export const ML_MODEL_FEATURES = [
   "weather_pressure",
   "weather_wind_speed",
   "weather_radiation",
-  "water_vol_past_4h",
-  "hour",
-  "month",
-  "day_of_year",
-  "zone_id_Zone 1",
-  "zone_id_Zone 2",
-  "zone_id_Zone 4",
 ] as const;
 
 export type MlModelFeature = (typeof ML_MODEL_FEATURES)[number];
@@ -37,13 +32,13 @@ export interface FeatureMeta {
   max: number;
   step: number;
   description: string;
-  type: "number" | "integer" | "binary";
-  /** If true, this feature is auto-derived (e.g. current time) by default but can be overridden for scenarios */
-  autoDefault?: boolean;
+  type: "number" | "string";
 }
 
 export const FEATURE_META: Record<MlModelFeature, FeatureMeta> = {
-  "soil_temperature_0-7cm": { key: "soil_temperature_0-7cm", label: "Soil temperature (0–7 cm)", unit: "°C", group: "soil", min: -5, max: 60, step: 0.1, type: "number", description: "Near-surface soil temperature used by the model." },
+  zone_id: { key: "zone_id", label: "Zone", unit: "", group: "farm", min: 0, max: 0, step: 1, type: "string", description: "Zone identifier used by the model (e.g. Zone 1, Zone 2, Zone 4)." },
+  soil_moisture: { key: "soil_moisture", label: "Soil moisture", unit: "%", group: "soil", min: 0, max: 100, step: 0.1, type: "number", description: "Soil moisture percentage (model input)." },
+  "soil_temperature_0-7cm": { key: "soil_temperature_0-7cm", label: "Soil temperature (0–7 cm)", unit: "°C", group: "soil", min: -5, max: 60, step: 0.1, type: "number", description: "Near-surface soil temperature." },
   "soil_temperature_7-18cm": { key: "soil_temperature_7-18cm", label: "Soil temperature (7–18 cm)", unit: "°C", group: "soil", min: -5, max: 60, step: 0.1, type: "number", description: "Sub-surface soil temperature (7–18 cm layer)." },
   ec: { key: "ec", label: "Soil electrical conductivity (EC)", unit: "µS/cm", group: "soil", min: 0, max: 5000, step: 1, type: "number", description: "Soil electrical conductivity (salinity/nutrients proxy)." },
   ph: { key: "ph", label: "Soil pH", unit: "pH", group: "soil", min: 3, max: 10, step: 0.1, type: "number", description: "Soil acidity/alkalinity." },
@@ -53,13 +48,6 @@ export const FEATURE_META: Record<MlModelFeature, FeatureMeta> = {
   weather_pressure: { key: "weather_pressure", label: "Atmospheric pressure", unit: "hPa", group: "weather", min: 800, max: 1100, step: 0.1, type: "number", description: "Atmospheric pressure." },
   weather_wind_speed: { key: "weather_wind_speed", label: "Wind speed", unit: "m/s", group: "weather", min: 0, max: 40, step: 0.1, type: "number", description: "Wind speed." },
   weather_radiation: { key: "weather_radiation", label: "Solar radiation", unit: "W/m²", group: "weather", min: 0, max: 1200, step: 1, type: "number", description: "Solar radiation / irradiance." },
-  water_vol_past_4h: { key: "water_vol_past_4h", label: "Water volume (past 4 hours)", unit: "mm", group: "weather", min: 0, max: 200, step: 0.1, type: "number", description: "Water applied/received in the past 4 hours (model feature)." },
-  hour: { key: "hour", label: "Hour of day", unit: "h", group: "farm", min: 0, max: 23, step: 1, type: "integer", description: "Local hour (0–23).", autoDefault: true },
-  month: { key: "month", label: "Month", unit: "", group: "farm", min: 1, max: 12, step: 1, type: "integer", description: "Month of year (1–12).", autoDefault: true },
-  day_of_year: { key: "day_of_year", label: "Day of year", unit: "day", group: "farm", min: 1, max: 366, step: 1, type: "integer", description: "Day of year (1–366).", autoDefault: true },
-  "zone_id_Zone 1": { key: "zone_id_Zone 1", label: "Zone 1 indicator", unit: "0/1", group: "farm", min: 0, max: 1, step: 1, type: "binary", description: "One-hot: 1 if Zone 1." },
-  "zone_id_Zone 2": { key: "zone_id_Zone 2", label: "Zone 2 indicator", unit: "0/1", group: "farm", min: 0, max: 1, step: 1, type: "binary", description: "One-hot: 1 if Zone 2." },
-  "zone_id_Zone 4": { key: "zone_id_Zone 4", label: "Zone 4 indicator", unit: "0/1", group: "farm", min: 0, max: 1, step: 1, type: "binary", description: "One-hot: 1 if Zone 4." },
 };
 
 export const GROUP_LABELS: Record<FeatureGroup, string> = {
@@ -70,30 +58,25 @@ export const GROUP_LABELS: Record<FeatureGroup, string> = {
 
 export const GROUP_ORDER: FeatureGroup[] = ["soil", "weather", "farm"];
 
-export const PROVISIONAL_LABEL_RULE = "soil_moisture <= 30";
-export const PROVISIONAL_MODEL_NOTE =
-  "Prediction uses a model trained with a provisional label (not scientifically validated). Use as decision support only.";
+export const ZONE_OPTIONS = ["Zone 1", "Zone 2", "Zone 4"] as const;
 
-export function defaultTimeFeatures(d = new Date()) {
-  const start = new Date(d.getFullYear(), 0, 0);
-  const dayOfYear = Math.floor((d.getTime() - start.getTime()) / 86400000);
-  return { hour: d.getHours(), month: d.getMonth() + 1, day_of_year: Math.max(1, dayOfYear) };
-}
+export const PROVISIONAL_MODEL_NOTE =
+  "This is a PROVISIONAL estimate (not scientifically validated). The classifier’s training labels may have been generated using a soil-moisture threshold. Use as decision support only.";
 
 export function clampFeature(key: MlModelFeature, value: number): number {
   const m = FEATURE_META[key];
-  let v = Math.min(m.max, Math.max(m.min, value));
-  if (m.type === "integer" || m.type === "binary") v = Math.round(v);
+  if (m.type !== "number") return value;
+  const v = Math.min(m.max, Math.max(m.min, value));
   return v;
 }
 
-export function formatFeatureValue(key: MlModelFeature, value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  const m = FEATURE_META[key];
-  if (m.type === "binary") return value ? "1" : "0";
-  if (m.type === "integer") return String(Math.round(value));
-  const abs = Math.abs(value);
+export function formatFeatureValue(key: MlModelFeature, value: number | string | null | undefined): string {
+  if (value == null) return "—";
+  if (key === "zone_id") return String(value);
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return "—";
+  const abs = Math.abs(n);
   const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 1;
-  const r = Math.round(value * Math.pow(10, digits)) / Math.pow(10, digits);
+  const r = Math.round(n * Math.pow(10, digits)) / Math.pow(10, digits);
   return String(r);
 }

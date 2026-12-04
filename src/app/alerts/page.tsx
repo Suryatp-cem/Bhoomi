@@ -1,0 +1,1396 @@
+"use client";
+
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  Activity,
+  AlertTriangle,
+  Bell,
+  BellOff,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  History,
+  Mail,
+  MessageSquare,
+  Phone,
+  RefreshCw,
+  Send,
+  Sliders,
+} from "lucide-react";
+import { AppShell } from "@/components/layout/AppShell";
+import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector } from "@/components/FarmSelector";
+import { useI18n } from "@/lib/i18n";
+
+type FarmRecord = {
+  id: number;
+  farm_name?: string | null;
+  crop_name?: string | null;
+  location?: string | null;
+};
+
+type AlertSettings = {
+  moisture_low_threshold: number;
+  moisture_high_threshold: number;
+  heat_stress_temp_c: number;
+  rain_skip_mm: number;
+  ml_confidence_min: number;
+  push_enabled: boolean;
+  sms_enabled: boolean;
+  sms_phone: string | null;
+  sms_phone_masked?: string | null;
+  email_enabled: boolean;
+  supervisor_email: string | null;
+};
+
+type FarmerPhoneInfo = {
+  mobileMasked: string | null;
+  mobile_verified: boolean;
+  sms_opt_in: boolean;
+};
+
+type PushStatusInfo = {
+  configured: boolean;
+  state: "working" | "not_configured" | "failed";
+  subscriptionCount: number;
+  lastHttpStatus: number | null;
+  error: string | null;
+};
+
+type TwilioStatusInfo = {
+  configured: boolean;
+  state: "connected" | "trial_restricted" | "ready" | "failed" | "not_configured";
+  senderMasked: string | null;
+  testRecipientConfigured: boolean;
+  testRecipientMasked: string | null;
+  lastErrorCode: number | null;
+  trialRestricted: boolean;
+  upgradeRequired: boolean;
+  verificationRequired: boolean;
+  error: string | null;
+};
+
+type EmailStatusInfo = {
+  configured: boolean;
+  state: "connected" | "not_configured" | "failed";
+  providerLabel: string;
+  fromEmailMasked: string | null;
+  error: string | null;
+};
+
+type FieldSnapshot = {
+  soilMoisture: number | null;
+  airTemperature: number | null;
+  forecastRainMm: number | null;
+  sensorRecordedAt: string | null;
+  mlIrrigationRequired: boolean | null;
+  mlConfidence: number | null;
+  recommendedLitres: number | null;
+  recommendedMm: number | null;
+  mlPredictedAt: string | null;
+};
+
+type DeliveryLog = {
+  id: number;
+  farm_record_id: number | null;
+  channel: string;
+  alert_code: string;
+  severity: string;
+  recipient: string | null;
+  message: string;
+  status: string;
+  delivery_status: string | null;
+  twilio_sid: string | null;
+  http_status: number | null;
+  provider_response: string | null;
+  created_at: string;
+};
+
+type ActiveAlertRow = {
+  alert_code: string;
+  severity: string;
+  first_triggered_at: string;
+  last_sent_at: string | null;
+  last_message: string | null;
+};
+
+type ResolvedAlertRow = ActiveAlertRow & {
+  resolved_at: string;
+};
+
+type PendingTestMode = "test_push" | "test_sms" | "test_email";
+
+const COPY = {
+  en: {
+    title: "Alerts & Notifications",
+    subtitle: "Monitor field alerts, contact preferences, channels, and delivery logs per farm.",
+    statusTitle: "Notification Channel Status",
+    activeTitle: "Active Field Alerts",
+    evaluateBtn: "Evaluate Latest Field Data",
+    evaluating: "Evaluating…",
+    noActiveAlerts: "No active unresolved alerts for this farm.",
+    viewResolved: "View Resolved Alerts",
+    hideResolved: "Hide Resolved Alerts",
+    contactTitle: "Farmer Contact Settings",
+    thresholdsTitle: "Alert Settings & Thresholds",
+    channelsTitle: "Delivery Channel Settings",
+    testTitle: "Test Notifications",
+    historyTitle: "Recent Delivery History",
+    saveBtn: "Save Settings",
+    saving: "Saving…",
+    savedOk: "Alert thresholds and channel preferences saved.",
+    viewAllHistory: "View All History",
+    showLatest5: "Show Latest 5",
+    noHistory: "No delivery attempts matching these filters.",
+    lowMoisture: "Low Soil Moisture (%)",
+    highMoisture: "Excess Soil Moisture (%)",
+    heatTemp: "Heat Stress Temp (°C)",
+    rainSkip: "Rain Delay Threshold (mm)",
+    mlConf: "Min ML Confidence (%)",
+  },
+  hi: {
+    title: "अलर्ट और सूचनाएँ",
+    subtitle: "प्रत्येक खेत के सक्रिय अलर्ट, संपर्क प्राथमिकताएँ, चैनल और डिलीवरी लॉग देखें।",
+    statusTitle: "सूचना चैनल स्थिति",
+    activeTitle: "सक्रिय खेत अलर्ट",
+    evaluateBtn: "ताज़ा डेटा जांचें",
+    evaluating: "जांच हो रही है…",
+    noActiveAlerts: "इस खेत के लिए कोई सक्रिय अलर्ट नहीं है।",
+    viewResolved: "सुलझे हुए अलर्ट देखें",
+    hideResolved: "सुलझे हुए अलर्ट छिपाएँ",
+    contactTitle: "किसान संपर्क सेटिंग्स",
+    thresholdsTitle: "अलर्ट सीमाएँ और नियम",
+    channelsTitle: "डिलीवरी चैनल सेटिंग्स",
+    testTitle: "टेस्ट सूचना भेजें",
+    historyTitle: "हालिया डिलीवरी इतिहास",
+    saveBtn: "सेटिंग्स सहेजें",
+    saving: "सहेजा जा रहा है…",
+    savedOk: "अलर्ट नियम और चैनल सहेजे गए।",
+    viewAllHistory: "पूरा इतिहास देखें",
+    showLatest5: "केवल 5 दिखाएँ",
+    noHistory: "फ़िल्टर से मेल खाने वाला कोई लॉग नहीं मिला।",
+    lowMoisture: "कम मिट्टी नमी (%)",
+    highMoisture: "अधिक मिट्टी नमी (%)",
+    heatTemp: "गर्मी सीमा (°C)",
+    rainSkip: "बारिश स्थगन सीमा (mm)",
+    mlConf: "न्यूनतम ML विश्वास (%)",
+  },
+  kn: {
+    title: "ಎಚ್ಚರಿಕೆಗಳು ಮತ್ತು ಅಧಿಸೂಚನೆಗಳು",
+    subtitle: "ಪ್ರತಿ ಕ್ಷೇತ್ರದ ಸಕ್ರಿಯ ಎಚ್ಚರಿಕೆಗಳು, ಸಂಪರ್ಕ ವಿವರಗಳು ಮತ್ತು ವಿತರಣಾ ದಾಖಲೆಗಳನ್ನು ನೋಡಿ.",
+    statusTitle: "ಅಧಿಸೂಚನೆ ಚಾನಲ್ ಸ್ಥಿತಿ",
+    activeTitle: "ಸಕ್ರಿಯ ಕ್ಷೇತ್ರ ಎಚ್ಚರಿಕೆಗಳು",
+    evaluateBtn: "ಇತ್ತೀಚಿನ ಡೇಟಾ ಪರಿಶೀಲಿಸಿ",
+    evaluating: "ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
+    noActiveAlerts: "ಈ ಕ್ಷೇತ್ರಕ್ಕೆ ಯಾವುದೇ ಸಕ್ರಿಯ ಎಚ್ಚರಿಕೆಗಳಿಲ್ಲ.",
+    viewResolved: "ಪರಿಹಾರವಾದ ಎಚ್ಚರಿಕೆಗಳು",
+    hideResolved: "ಪರಿಹಾರವಾದವುಗಳನ್ನು ಮರೆಮಾಡಿ",
+    contactTitle: "ರೈತ ಸಂಪರ್ಕ ಸೆಟ್ಟಿಂಗ್‌ಗಳು",
+    thresholdsTitle: "ಎಚ್ಚರಿಕೆ ಮಿತಿಗಳು",
+    channelsTitle: "ವಿತರಣಾ ಚಾನಲ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳು",
+    testTitle: "ಪರೀಕ್ಷಾ ಅಧಿಸೂಚನೆಗಳು",
+    historyTitle: "ಇತ್ತೀಚಿನ ವಿತರಣಾ ಇತಿಹಾಸ",
+    saveBtn: "ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ಉಳಿಸಿ",
+    saving: "ಉಳಿಸಲಾಗುತ್ತಿದೆ…",
+    savedOk: "ಎಚ್ಚರಿಕೆ ಮಿತಿಗಳು ಮತ್ತು ಚಾನಲ್‌ಗಳನ್ನು ಉಳಿಸಲಾಗಿದೆ.",
+    viewAllHistory: "ಎಲ್ಲಾ ಇತಿಹಾಸ ನೋಡಿ",
+    showLatest5: "ಇತ್ತೀಚಿನ 5 ತೋರಿಸಿ",
+    noHistory: "ಈ ಫಿಲ್ಟರ್‌ಗಳಿಗೆ ಯಾವುದೇ ದಾಖಲೆಗಳಿಲ್ಲ.",
+    lowMoisture: "ಕಡಿಮೆ ಮಣ್ಣಿನ ತೇವಾಂಶ (%)",
+    highMoisture: "ಹೆಚ್ಚಿನ ಮಣ್ಣಿನ ತೇವಾಂಶ (%)",
+    heatTemp: "ಶಾಖದ ಮಿತಿ (°C)",
+    rainSkip: "ಮಳೆ ವಿಳಂಬ ಮಿತಿ (mm)",
+    mlConf: "ಕನಿಷ್ಠ ML ವಿಶ್ವಾಸ (%)",
+  },
+} as const;
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+  return outputArray;
+}
+
+function arrayBufferToBase64Url(buf: ArrayBuffer | null | undefined): string {
+  if (!buf) return "";
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return window.btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function isSuccessStatus(status: string) {
+  return status === "sent" || status === "delivered" || status === "accepted" || status === "queued";
+}
+
+function statusBadgeClass(status: string) {
+  if (status === "delivered" || status === "sent" || status === "working" || status === "connected") {
+    return "bg-emerald-100 text-emerald-800 border-emerald-200";
+  }
+  if (status === "queued" || status === "accepted" || status === "sending" || status === "ready") {
+    return "bg-sky-100 text-sky-800 border-sky-200";
+  }
+  if (status === "trial_restricted") {
+    return "bg-amber-100 text-amber-900 border-amber-300";
+  }
+  if (status === "failed" || status === "undelivered") {
+    return "bg-red-100 text-red-800 border-red-200";
+  }
+  return "bg-gray-100 text-gray-700 border-gray-200";
+}
+
+function formatAlertCodeLabel(code: string) {
+  switch (code) {
+    case "low_moisture": return "Low Soil Moisture";
+    case "high_moisture": return "Excess Soil Moisture";
+    case "heat_stress": return "Heat Stress";
+    case "rain_skip": return "Rain Forecast Delay";
+    case "ml_irrigation_needed": return "ML Irrigation Prediction";
+    case "test_push": return "Test Push";
+    case "test_sms": return "Test SMS";
+    case "test_email": return "Test Email";
+    case "test_alert": return "Test Alert";
+    default: return code.replace(/_/g, " ");
+  }
+}
+
+function explainTwilioSimple(detail: string | null | undefined) {
+  const txt = detail || "";
+  if (/\b572006\b/.test(txt)) {
+    return "Twilio Trial blocks custom SMS messages (572006). Verifying a phone number alone does not fix this — upgrading your Twilio account is required.";
+  }
+  if (/\b(572002|21608)\b/.test(txt)) {
+    return "Destination number is not verified in Twilio Trial Console. Verify the number in Twilio Verified Caller IDs or upgrade your account.";
+  }
+  return null;
+}
+
+export default function AlertsPage() {
+  return (
+    <SessionGuard>
+      <AlertsInner />
+    </SessionGuard>
+  );
+}
+
+function AlertsInner() {
+  const { lang } = useI18n();
+  const c = COPY[lang] ?? COPY.en;
+
+  const [farms, setFarms] = useState<FarmRecord[]>([]);
+  const [selectedFarmId, setSelectedFarmId] = useState<number | "">("");
+
+  const [settings, setSettings] = useState<AlertSettings>({
+    moisture_low_threshold: 25,
+    moisture_high_threshold: 80,
+    heat_stress_temp_c: 38,
+    rain_skip_mm: 5,
+    ml_confidence_min: 0.6,
+    push_enabled: true,
+    sms_enabled: false,
+    sms_phone: "",
+    sms_phone_masked: null,
+    email_enabled: false,
+    supervisor_email: "",
+  });
+
+  const [farmerPhone, setFarmerPhone] = useState<FarmerPhoneInfo>({
+    mobileMasked: null,
+    mobile_verified: false,
+    sms_opt_in: false,
+  });
+
+  const [pushStatus, setPushStatus] = useState<PushStatusInfo>({
+    configured: false,
+    state: "not_configured",
+    subscriptionCount: 0,
+    lastHttpStatus: null,
+    error: null,
+  });
+
+  const [twilioStatus, setTwilioStatus] = useState<TwilioStatusInfo>({
+    configured: false,
+    state: "not_configured",
+    senderMasked: null,
+    testRecipientConfigured: false,
+    testRecipientMasked: null,
+    lastErrorCode: null,
+    trialRestricted: false,
+    upgradeRequired: false,
+    verificationRequired: false,
+    error: null,
+  });
+
+  const [emailStatus, setEmailStatus] = useState<EmailStatusInfo>({
+    configured: false,
+    state: "not_configured",
+    providerLabel: "Not Configured",
+    fromEmailMasked: null,
+    error: null,
+  });
+
+  const [fieldSnapshot, setFieldSnapshot] = useState<FieldSnapshot | null>(null);
+  const [activeAlerts, setActiveAlerts] = useState<ActiveAlertRow[]>([]);
+  const [resolvedAlerts, setResolvedAlerts] = useState<ResolvedAlertRow[]>([]);
+  const [showResolved, setShowResolved] = useState(false);
+
+  const [logs, setLogs] = useState<DeliveryLog[]>([]);
+  const [showAllLogs, setShowAllLogs] = useState(false);
+  const [channelFilter, setChannelFilter] = useState<"all" | "push" | "sms" | "email">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "success" | "failed">("all");
+  const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
+
+  const [thresholdsOpen, setThresholdsOpen] = useState(false);
+  const [testTarget, setTestTarget] = useState<"farmer" | "authorized_test">("farmer");
+  const [pendingConfirm, setPendingConfirm] = useState<PendingTestMode | null>(null);
+
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [needsResubscribe, setNeedsResubscribe] = useState(false);
+  const [vapidPublicKey, setVapidPublicKey] = useState<string | null>(null);
+  const [vapidError, setVapidError] = useState<string | null>(null);
+
+  const [saving, setSaving] = useState(false);
+  const [dispatching, setDispatching] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const selectedFarm = useMemo(
+    () => farms.find((f) => f.id === Number(selectedFarmId)) ?? null,
+    [farms, selectedFarmId]
+  );
+
+  const loadPushStatus = useCallback(async () => {
+    const supported = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window;
+    setPushSupported(supported);
+    const res = await fetch("/api/notifications/push-subscribe", { cache: "no-store" });
+    const j = await res.json().catch(() => ({}));
+    if (j?.vapidPublicKey) setVapidPublicKey(j.vapidPublicKey);
+    setVapidError(typeof j?.vapidError === "string" ? j.vapidError : null);
+
+    if (supported) {
+      const reg = await navigator.serviceWorker.getRegistration("/").catch(() => null);
+      const sub = await reg?.pushManager?.getSubscription().catch(() => null);
+      setPushSubscribed(Boolean(sub));
+      if (sub && j?.vapidPublicKey) {
+        const subKey = arrayBufferToBase64Url(sub.options?.applicationServerKey);
+        setNeedsResubscribe(Boolean(subKey && subKey !== j.vapidPublicKey));
+      } else {
+        setNeedsResubscribe(false);
+      }
+    }
+  }, []);
+
+  const loadFieldData = useCallback(async (farmId: number) => {
+    const [setRes, logRes] = await Promise.all([
+      fetch(`/api/notifications/settings?farmRecordId=${farmId}`, { cache: "no-store" }),
+      fetch(`/api/notifications/dispatch?farmRecordId=${farmId}&limit=50`, { cache: "no-store" }),
+    ]);
+    const sj = await setRes.json().catch(() => ({}));
+    const lj = await logRes.json().catch(() => ({}));
+    if (sj?.ok && sj.settings) {
+      setSettings({
+        ...sj.settings,
+        sms_phone: sj.settings.sms_phone ?? "",
+        supervisor_email: sj.settings.supervisor_email ?? "",
+      });
+    }
+    if (sj?.farmerPhone) setFarmerPhone(sj.farmerPhone);
+    if (sj?.pushStatus) setPushStatus(sj.pushStatus);
+    if (sj?.twilioStatus) setTwilioStatus(sj.twilioStatus);
+    if (sj?.emailStatus) setEmailStatus(sj.emailStatus);
+    if (lj?.ok && Array.isArray(lj.logs)) setLogs(lj.logs);
+    if (lj?.ok && Array.isArray(lj.activeAlerts)) setActiveAlerts(lj.activeAlerts);
+    if (lj?.ok && Array.isArray(lj.resolvedAlerts)) setResolvedAlerts(lj.resolvedAlerts);
+    if (lj?.ok) setFieldSnapshot(lj.fieldSnapshot ?? null);
+  }, []);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void loadPushStatus();
+      void (async () => {
+        const res = await fetch("/api/crop-history", { cache: "no-store" });
+        const j = await res.json().catch(() => ({}));
+        const list: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
+        setFarms(list);
+        if (list.length > 0) {
+          setSelectedFarmId(list[0].id);
+          await loadFieldData(list[0].id);
+        }
+      })();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [loadFieldData, loadPushStatus]);
+
+  const onSelectFarm = async (id: number | null) => {
+    if (id == null) return;
+    setSelectedFarmId(id);
+    setStatusMsg(null);
+    setErrorMsg(null);
+    setPendingConfirm(null);
+    setExpandedLogId(null);
+    await loadFieldData(id);
+  };
+
+  const subscribePush = async (forceResubscribe = false) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      if (!vapidPublicKey) {
+        setErrorMsg(vapidError || "Server VAPID public key is not configured.");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setErrorMsg("Browser notification permission was denied.");
+        return;
+      }
+      const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+      await navigator.serviceWorker.ready;
+
+      const existing = await reg.pushManager.getSubscription();
+      if (existing) {
+        const existingKey = arrayBufferToBase64Url(existing.options?.applicationServerKey);
+        if (forceResubscribe || (existingKey && existingKey !== vapidPublicKey)) {
+          await existing.unsubscribe();
+        }
+      }
+
+      const fresh = await reg.pushManager.getSubscription();
+      const sub =
+        fresh ??
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+        }));
+
+      const res = await fetch("/api/notifications/push-subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setErrorMsg(j?.error || "Could not save browser push subscription.");
+        return;
+      }
+      setPushSubscribed(true);
+      setNeedsResubscribe(false);
+      setStatusMsg(forceResubscribe ? "Browser push subscription refreshed." : "Browser push notifications enabled.");
+      if (selectedFarmId !== "") await loadFieldData(Number(selectedFarmId));
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : "Failed to subscribe to push notifications.");
+    }
+  };
+
+  const unsubscribePush = async () => {
+    setErrorMsg(null);
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      const sub = await reg?.pushManager?.getSubscription();
+      const endpoint = sub?.endpoint;
+      await sub?.unsubscribe();
+      await fetch("/api/notifications/push-subscribe", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint }),
+      });
+      setPushSubscribed(false);
+      setNeedsResubscribe(false);
+      setStatusMsg("Push notifications disabled for this browser.");
+      if (selectedFarmId !== "") await loadFieldData(Number(selectedFarmId));
+    } catch {
+      setErrorMsg("Failed to unsubscribe from browser push.");
+    }
+  };
+
+  const saveSettings = async () => {
+    if (selectedFarmId === "") return;
+    setSaving(true);
+    setStatusMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/notifications/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          farmRecordId: selectedFarmId,
+          ...settings,
+          sms_opt_in: farmerPhone.sms_opt_in,
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.ok) {
+        setErrorMsg(j?.error || "Failed to save settings.");
+      } else {
+        setStatusMsg(c.savedOk);
+        await loadFieldData(Number(selectedFarmId));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runDispatch = async (mode: "evaluate" | PendingTestMode) => {
+    if (selectedFarmId === "") return;
+    setDispatching(true);
+    setPendingConfirm(null);
+    setStatusMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/notifications/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          farmRecordId: selectedFarmId,
+          mode,
+          testTarget,
+          smsPhone: settings.sms_phone ?? "",
+          smsEnabled: settings.sms_enabled,
+          supervisorEmail: settings.supervisor_email ?? "",
+          emailEnabled: settings.email_enabled,
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.ok) {
+        setErrorMsg(j?.error || "Alert dispatch failed.");
+      } else {
+        const outcomes = Array.isArray(j.outcomes) ? j.outcomes : [];
+        const suppressed = Array.isArray(j.suppressedAlerts) ? j.suppressedAlerts : [];
+        const hasFailure = outcomes.some((o: { status: string }) => o.status === "failed");
+        const hasNotConfigured = outcomes.some((o: { status: string }) => o.status === "not_configured");
+        const resubNeeded = outcomes.some((o: { requiresResubscribe?: boolean }) => Boolean(o.requiresResubscribe));
+        if (resubNeeded) {
+          setNeedsResubscribe(true);
+          await loadPushStatus();
+        }
+
+        if (j.noFieldData && typeof j.message === "string") {
+          setErrorMsg(j.message);
+        } else if (outcomes.length > 0) {
+          const summary = outcomes
+            .map(
+              (o: { channel: string; alertCode: string; status: string; deliveryStatus?: string | null; detail: string }) =>
+                `${o.channel.toUpperCase()} [${formatAlertCodeLabel(o.alertCode)}]: ${o.deliveryStatus || o.status} — ${o.detail}`
+            )
+            .join(" | ");
+          if (hasFailure || hasNotConfigured) setErrorMsg(summary);
+          else setStatusMsg(summary);
+        } else if (suppressed.length > 0) {
+          setStatusMsg(suppressed.map((s: { code: string; reason: string }) => `${formatAlertCodeLabel(s.code)}: ${s.reason}`).join(" | "));
+        } else {
+          setStatusMsg("No alert thresholds breached on latest data for this farm.");
+        }
+        await loadFieldData(Number(selectedFarmId));
+      }
+    } finally {
+      setDispatching(false);
+    }
+  };
+
+  const filteredLogs = useMemo(() => {
+    return logs.filter((l) => {
+      const ch = l.channel.toLowerCase();
+      if (channelFilter !== "all" && ch !== channelFilter) return false;
+      const eff = (l.delivery_status || l.status || "").toLowerCase();
+      if (statusFilter === "success" && !isSuccessStatus(eff)) return false;
+      if (statusFilter === "failed" && eff !== "failed" && eff !== "undelivered") return false;
+      return true;
+    });
+  }, [logs, channelFilter, statusFilter]);
+
+  const visibleLogs = showAllLogs ? filteredLogs : filteredLogs.slice(0, 5);
+
+  const selectedSmsRecipientLabel =
+    testTarget === "authorized_test"
+      ? `Authorized Test Recipient (${twilioStatus.testRecipientMasked || "not set"})`
+      : settings.sms_phone && settings.sms_phone.trim()
+        ? `Entered SMS Number (${settings.sms_phone.trim()})`
+        : `Registered Farmer Mobile (${farmerPhone.mobileMasked || "Not set"}${farmerPhone.mobile_verified ? "" : " · Unverified"})`;
+
+  const describeConfirmRecipient = (mode: PendingTestMode) => {
+    if (mode === "test_push") {
+      return pushSubscribed ? `This browser (${pushStatus.subscriptionCount} active subscription)` : "No browser subscribed yet";
+    }
+    if (mode === "test_sms") {
+      return selectedSmsRecipientLabel;
+    }
+    return settings.supervisor_email?.trim() || "No supervisor email entered";
+  };
+
+  // Status Card Summaries
+  const pushBadgeLabel = !pushStatus.configured
+    ? "Not Configured"
+    : pushStatus.state === "failed"
+      ? "Failed"
+      : "Working";
+  const pushSummary = !pushStatus.configured
+    ? "Server VAPID keys missing."
+    : pushSubscribed
+      ? `Active (${pushStatus.subscriptionCount} device${pushStatus.subscriptionCount === 1 ? "" : "s"}).`
+      : "Ready — enable Push on this browser.";
+
+  const smsBadgeLabel = !twilioStatus.configured
+    ? "Not Configured"
+    : twilioStatus.state === "connected"
+      ? "Connected"
+      : twilioStatus.state === "trial_restricted"
+        ? "Trial Restricted"
+        : twilioStatus.state === "failed"
+          ? "Failed"
+          : "Ready";
+  const smsSummary = !twilioStatus.configured
+    ? "Twilio credentials not set on server."
+    : twilioStatus.lastErrorCode === 572006
+      ? "Twilio Trial blocks custom SMS (572006); upgrade needed."
+      : twilioStatus.lastErrorCode === 572002 || twilioStatus.lastErrorCode === 21608
+        ? "Destination unverified on Twilio Trial."
+        : `Sender ${twilioStatus.senderMasked || "configured"}.`;
+
+  const emailBadgeLabel = !emailStatus.configured
+    ? "Not Configured"
+    : emailStatus.state === "failed"
+      ? "Failed"
+      : "Connected";
+  const emailSummary = emailStatus.configured
+    ? `${emailStatus.providerLabel} (${emailStatus.fromEmailMasked || "ready"})`
+    : "No transactional email provider connected.";
+
+  return (
+    <AppShell title={c.title}>
+      <div className="space-y-6">
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-black text-[var(--forest)]">{c.title}</h1>
+            <p className="mt-0.5 text-xs sm:text-sm text-[var(--ink)]/70">{c.subtitle}</p>
+          </div>
+          {selectedFarm && (
+            <div className="rounded-xl border border-[var(--forest)]/20 bg-emerald-50 px-3.5 py-2 text-xs">
+              <span className="font-bold text-[var(--forest)]">Active Farm:</span>{" "}
+              <span className="font-black text-[var(--forest)]">{selectedFarm.farm_name || `Farm #${selectedFarm.id}`}</span>
+              {selectedFarm.crop_name ? ` · ${selectedFarm.crop_name}` : ""}
+              {selectedFarm.location ? ` · ${selectedFarm.location}` : ""}
+            </div>
+          )}
+        </div>
+
+        {/* 1. FARM SELECTOR */}
+        {farms.length > 0 && (
+          <FarmSelector
+            farms={farms}
+            selectedFarmId={selectedFarmId}
+            allowDeselect={false}
+            onSelect={(id) => void onSelectFarm(id)}
+          />
+        )}
+
+        {/* Global Action Feedback */}
+        {statusMsg && (
+          <div className="flex items-start gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm font-semibold text-emerald-900">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{statusMsg}</span>
+          </div>
+        )}
+        {errorMsg && (
+          <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 p-3.5 text-sm font-semibold text-red-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* 2. NOTIFICATION CHANNEL STATUS */}
+        <section className="space-y-2.5">
+          <h2 className="text-sm font-black uppercase tracking-wide text-[var(--forest)]/80">{c.statusTitle}</h2>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="card p-4 flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-[var(--forest)]">
+                <Bell className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-black text-[var(--forest)]">Web Push</span>
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(pushStatus.configured ? pushStatus.state : "not_configured")}`}>
+                    {pushBadgeLabel}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[var(--ink)]/70">{pushSummary}</p>
+              </div>
+            </div>
+
+            <div className="card p-4 flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-[var(--forest)]">
+                <MessageSquare className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-black text-[var(--forest)]">Twilio SMS</span>
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(twilioStatus.state)}`}>
+                    {smsBadgeLabel}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[var(--ink)]/70">{smsSummary}</p>
+              </div>
+            </div>
+
+            <div className="card p-4 flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700">
+                <Mail className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-black text-[var(--forest)]">Email</span>
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(emailStatus.state)}`}>
+                    {emailBadgeLabel}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-[var(--ink)]/70">{emailSummary}</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. ACTIVE FIELD ALERTS */}
+        <section className="card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Activity className="h-5 w-5 text-[var(--forest)]" />
+              <h2 className="text-lg font-black text-[var(--forest)]">
+                {c.activeTitle} ({activeAlerts.length})
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {resolvedAlerts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowResolved((v) => !v)}
+                  className="btn-outline inline-flex items-center gap-1.5 px-3 py-2 text-xs"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  <span>{showResolved ? c.hideResolved : `${c.viewResolved} (${resolvedAlerts.length})`}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={dispatching || selectedFarmId === ""}
+                onClick={() => void runDispatch("evaluate")}
+                className="btn-primary inline-flex min-h-10 items-center gap-1.5 px-4 py-2 text-xs sm:text-sm disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${dispatching ? "animate-spin" : ""}`} />
+                <span>{dispatching ? c.evaluating : c.evaluateBtn}</span>
+              </button>
+            </div>
+          </div>
+
+          {activeAlerts.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--forest)]/20 bg-[var(--cream)]/50 p-4 text-sm text-[var(--ink)]/75">
+              {c.noActiveAlerts}
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {activeAlerts.map((a) => {
+                const isCrit = a.severity === "critical";
+                const isWarn = a.severity === "warning";
+                const cardCls = isCrit
+                  ? "border-red-300 bg-red-50/70"
+                  : isWarn
+                    ? "border-amber-300 bg-amber-50/70"
+                    : "border-sky-200 bg-sky-50/60";
+                return (
+                  <div key={a.alert_code} className={`rounded-xl border p-4 space-y-2 ${cardCls}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-black text-[var(--forest)]">
+                        {formatAlertCodeLabel(a.alert_code)}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase ${
+                          isCrit ? "bg-red-600 text-white" : isWarn ? "bg-amber-600 text-white" : "bg-sky-700 text-white"
+                        }`}
+                      >
+                        {a.severity}
+                      </span>
+                    </div>
+                    <div className="text-xs font-semibold text-[var(--forest)]/80">
+                      {selectedFarm?.farm_name || "Selected Farm"}
+                      {selectedFarm?.crop_name ? ` · ${selectedFarm.crop_name}` : ""}
+                    </div>
+                    <p className="text-xs text-[var(--ink)]/85">{a.last_message}</p>
+
+                    {fieldSnapshot && (
+                      <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold text-[var(--forest)]">
+                        {a.alert_code.includes("moisture") && fieldSnapshot.soilMoisture != null && (
+                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                            Moisture: {fieldSnapshot.soilMoisture.toFixed(1)}%
+                          </span>
+                        )}
+                        {a.alert_code === "heat_stress" && fieldSnapshot.airTemperature != null && (
+                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                            Air Temp: {fieldSnapshot.airTemperature.toFixed(1)}°C
+                          </span>
+                        )}
+                        {a.alert_code === "rain_skip" && fieldSnapshot.forecastRainMm != null && (
+                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                            Forecast Rain: {fieldSnapshot.forecastRainMm.toFixed(1)} mm
+                          </span>
+                        )}
+                        {a.alert_code === "ml_irrigation_needed" && fieldSnapshot.mlConfidence != null && (
+                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                            ML Confidence: {Math.round(fieldSnapshot.mlConfidence * 100)}%
+                          </span>
+                        )}
+                        {fieldSnapshot.recommendedLitres != null && fieldSnapshot.recommendedLitres > 0 && (
+                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                            Recommended: {Math.round(fieldSnapshot.recommendedLitres).toLocaleString("en-IN")} L
+                            {fieldSnapshot.recommendedMm != null ? ` (${fieldSnapshot.recommendedMm.toFixed(1)} mm)` : ""}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="text-[11px] text-[var(--ink)]/60">
+                      Duplicate alerts suppressed until resolved
+                      {a.last_sent_at ? ` · Last notified: ${new Date(a.last_sent_at).toLocaleString()}` : ""}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {showResolved && resolvedAlerts.length > 0 && (
+            <div className="border-t pt-3 space-y-2">
+              <div className="text-xs font-black uppercase text-[var(--ink)]/65">Resolved Alerts</div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {resolvedAlerts.map((r) => (
+                  <div key={`${r.alert_code}-${r.resolved_at}`} className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs">
+                    <div className="flex items-center justify-between font-bold text-gray-800">
+                      <span>{formatAlertCodeLabel(r.alert_code)}</span>
+                      <span className="text-[11px] font-normal text-gray-500">
+                        Resolved {new Date(r.resolved_at).toLocaleString()}
+                      </span>
+                    </div>
+                    {r.last_message && <div className="mt-1 text-gray-600">{r.last_message}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* 4. FARMER CONTACT SETTINGS + 5. ALERT SETTINGS */}
+        <section className="grid gap-6 lg:grid-cols-2">
+          {/* 4. Farmer Contact Settings */}
+          <div className="card p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <Phone className="h-5 w-5 text-[var(--forest)]" />
+              <h2 className="text-lg font-black text-[var(--forest)]">{c.contactTitle}</h2>
+            </div>
+
+            <div className="rounded-xl bg-[var(--cream)]/70 p-4 space-y-2 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[var(--ink)]/70">Registered Farm Owner Mobile</span>
+                <span className="font-mono font-black text-[var(--forest)]">
+                  {farmerPhone.mobileMasked || "Not set"}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    farmerPhone.mobile_verified ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"
+                  }`}
+                >
+                  {farmerPhone.mobile_verified ? "Verified ✓" : "Unverified"}
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    farmerPhone.sms_opt_in ? "bg-emerald-100 text-emerald-800" : "bg-gray-100 text-gray-700"
+                  }`}
+                >
+                  {farmerPhone.sms_opt_in ? "SMS Consent Active" : "SMS Consent Disabled"}
+                </span>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-[var(--forest)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={farmerPhone.sms_opt_in}
+                onChange={(e) => setFarmerPhone({ ...farmerPhone, sms_opt_in: e.target.checked })}
+                className="h-4 w-4 accent-[var(--forest)]"
+              />
+              <span>I consent to receive irrigation SMS alerts on my registered farm phone</span>
+            </label>
+
+            <div className="rounded-xl border border-[var(--forest)]/15 bg-white p-3 text-xs text-[var(--ink)]/75 flex flex-wrap items-center justify-between gap-2">
+              <span>To update or verify your farm mobile number with OTP, open your Profile page.</span>
+              <Link href="/profile" className="font-bold text-[var(--forest)] underline">
+                Open Profile →
+              </Link>
+            </div>
+          </div>
+
+          {/* 5. Collapsible Alert Settings */}
+          <div className="card p-5 space-y-3">
+            <button
+              type="button"
+              onClick={() => setThresholdsOpen((v) => !v)}
+              aria-expanded={thresholdsOpen}
+              className="flex w-full items-center justify-between text-left"
+            >
+              <span className="flex items-center gap-2">
+                <Sliders className="h-5 w-5 text-[var(--forest)]" />
+                <span className="text-lg font-black text-[var(--forest)]">{c.thresholdsTitle}</span>
+              </span>
+              {thresholdsOpen ? <ChevronUp className="h-5 w-5 text-[var(--forest)]" /> : <ChevronDown className="h-5 w-5 text-[var(--forest)]" />}
+            </button>
+
+            <p className="text-xs text-[var(--ink)]/65">
+              Low ≤ {settings.moisture_low_threshold}% · High ≥ {settings.moisture_high_threshold}% · Heat ≥ {settings.heat_stress_temp_c}°C · Rain ≥ {settings.rain_skip_mm} mm · ML ≥ {Math.round(settings.ml_confidence_min * 100)}%
+            </p>
+
+            {thresholdsOpen && (
+              <div className="grid gap-3 sm:grid-cols-2 pt-2">
+                <label className="text-xs font-bold text-[var(--forest)]">
+                  {c.lowMoisture}
+                  <input
+                    type="number"
+                    className="field mt-1"
+                    value={settings.moisture_low_threshold}
+                    onChange={(e) => setSettings({ ...settings, moisture_low_threshold: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="text-xs font-bold text-[var(--forest)]">
+                  {c.highMoisture}
+                  <input
+                    type="number"
+                    className="field mt-1"
+                    value={settings.moisture_high_threshold}
+                    onChange={(e) => setSettings({ ...settings, moisture_high_threshold: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="text-xs font-bold text-[var(--forest)]">
+                  {c.heatTemp}
+                  <input
+                    type="number"
+                    className="field mt-1"
+                    value={settings.heat_stress_temp_c}
+                    onChange={(e) => setSettings({ ...settings, heat_stress_temp_c: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="text-xs font-bold text-[var(--forest)]">
+                  {c.rainSkip}
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="field mt-1"
+                    value={settings.rain_skip_mm}
+                    onChange={(e) => setSettings({ ...settings, rain_skip_mm: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="text-xs font-bold text-[var(--forest)] sm:col-span-2">
+                  {c.mlConf}
+                  <input
+                    type="number"
+                    min={10}
+                    max={99}
+                    className="field mt-1"
+                    value={Math.round(settings.ml_confidence_min * 100)}
+                    onChange={(e) => setSettings({ ...settings, ml_confidence_min: Number(e.target.value) / 100 })}
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={saving || selectedFarmId === ""}
+                onClick={() => void saveSettings()}
+                className="btn-primary min-h-11 px-5 py-2 text-sm disabled:opacity-50"
+              >
+                {saving ? c.saving : c.saveBtn}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 6. DELIVERY CHANNEL SETTINGS & 7. TEST NOTIFICATIONS */}
+        <section className="grid gap-6 lg:grid-cols-2">
+          {/* 6. Delivery Channel Settings */}
+          <div className="card p-5 space-y-4">
+            <h2 className="text-lg font-black text-[var(--forest)]">{c.channelsTitle}</h2>
+
+            {/* Web Push Channel */}
+            <div className="rounded-xl border border-[var(--forest)]/15 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-sm text-[var(--forest)]">
+                  {pushSubscribed ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
+                  <span>Web Push</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.push_enabled}
+                  onChange={(e) => setSettings({ ...settings, push_enabled: e.target.checked })}
+                  className="h-5 w-5 accent-[var(--forest)]"
+                  aria-label="Enable Web Push alerts"
+                />
+              </div>
+              <div className="text-xs text-[var(--ink)]/70">
+                {!pushSupported
+                  ? "Push API is not supported on this browser."
+                  : pushSubscribed
+                    ? needsResubscribe
+                      ? "Browser subscription needs refresh."
+                      : "This browser is subscribed for background push alerts."
+                    : "Browser not subscribed yet."}
+              </div>
+              {pushSupported && (
+                <div className="flex flex-wrap gap-2">
+                  {pushSubscribed ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void subscribePush(true)}
+                        className="btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>Resubscribe</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void unsubscribePush()}
+                        className="btn-outline px-3 py-1.5 text-xs"
+                      >
+                        Disable Browser Push
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void subscribePush(false)}
+                      className="btn-primary px-3.5 py-1.5 text-xs"
+                    >
+                      Enable Push Notifications
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Twilio SMS Channel */}
+            <div className="rounded-xl border border-[var(--forest)]/15 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-sm text-[var(--forest)]">
+                  <MessageSquare className="h-4 w-4" />
+                  <span>Twilio SMS</span>
+                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(twilioStatus.state)}`}>
+                    {smsBadgeLabel}
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.sms_enabled}
+                  onChange={(e) => setSettings({ ...settings, sms_enabled: e.target.checked })}
+                  className="h-5 w-5 accent-[var(--forest)]"
+                  aria-label="Enable Twilio SMS alerts"
+                />
+              </div>
+
+              <input
+                type="tel"
+                placeholder={settings.sms_phone_masked ? `Current: ${settings.sms_phone_masked} (or enter 10-digit / +E.164)` : "Optional field SMS recipient (10-digit or +91...)"}
+                className="field text-xs sm:text-sm"
+                value={settings.sms_phone ?? ""}
+                onChange={(e) => {
+                  setSettings({ ...settings, sms_phone: e.target.value });
+                  setTestTarget("farmer");
+                }}
+              />
+
+              {twilioStatus.trialRestricted && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900">
+                  {twilioStatus.lastErrorCode === 572006
+                    ? "Twilio Trial blocks custom SMS messages (572006). Verifying a destination number alone does not remove this limit — account upgrade is required."
+                    : "Twilio Trial requires recipient numbers to be verified in Twilio Console (572002), and custom SMS messages require an upgraded account."}
+                </div>
+              )}
+            </div>
+
+            {/* Modular Email Channel */}
+            <div className="rounded-xl border border-[var(--forest)]/15 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-sm text-[var(--forest)]">
+                  <Mail className="h-4 w-4" />
+                  <span>Email (Supervisor)</span>
+                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(emailStatus.state)}`}>
+                    {emailBadgeLabel}
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.email_enabled}
+                  onChange={(e) => setSettings({ ...settings, email_enabled: e.target.checked })}
+                  className="h-5 w-5 accent-[var(--forest)]"
+                  aria-label="Enable Supervisor Email alerts"
+                />
+              </div>
+              <input
+                type="email"
+                placeholder="Supervisor email address"
+                className="field text-xs sm:text-sm"
+                value={settings.supervisor_email ?? ""}
+                onChange={(e) => setSettings({ ...settings, supervisor_email: e.target.value })}
+              />
+              {!emailStatus.configured && (
+                <p className="text-[11px] text-[var(--ink)]/65">
+                  Email provider is currently Not Configured on the server. Delivery will not be faked until a supported provider is connected.
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={saving || selectedFarmId === ""}
+              onClick={() => void saveSettings()}
+              className="btn-primary min-h-11 px-5 py-2 text-sm disabled:opacity-50"
+            >
+              {saving ? c.saving : c.saveBtn}
+            </button>
+          </div>
+
+          {/* 7. Test Notifications */}
+          <div className="card p-5 space-y-4">
+            <h2 className="text-lg font-black text-[var(--forest)]">{c.testTitle}</h2>
+
+            {/* Separate Test Recipient Selection for SMS */}
+            <div className="rounded-xl border border-[var(--forest)]/15 bg-[var(--cream)]/60 p-3.5 space-y-2 text-xs">
+              <div className="font-bold text-[var(--forest)]">SMS Test Recipient</div>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="testTarget"
+                  checked={testTarget === "farmer"}
+                  onChange={() => setTestTarget("farmer")}
+                />
+                <span>
+                  Farmer Registered / Field Mobile ({settings.sms_phone?.trim() || farmerPhone.mobileMasked || "Not set"})
+                  {!farmerPhone.mobile_verified && !settings.sms_phone?.trim() && " · Unverified"}
+                </span>
+              </label>
+              {twilioStatus.testRecipientConfigured && (
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="testTarget"
+                    checked={testTarget === "authorized_test"}
+                    onChange={() => setTestTarget("authorized_test")}
+                  />
+                  <span>Separate Configured Test Number ({twilioStatus.testRecipientMasked})</span>
+                </label>
+              )}
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              <button
+                type="button"
+                disabled={dispatching || selectedFarmId === ""}
+                onClick={() => setPendingConfirm("test_push")}
+                className="btn-outline inline-flex min-h-11 items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm disabled:opacity-50"
+              >
+                <Bell className="h-4 w-4" />
+                <span>Send Test Push</span>
+              </button>
+              <button
+                type="button"
+                disabled={dispatching || selectedFarmId === ""}
+                onClick={() => setPendingConfirm("test_sms")}
+                className="btn-outline inline-flex min-h-11 items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm disabled:opacity-50"
+              >
+                <MessageSquare className="h-4 w-4" />
+                <span>Send Test SMS</span>
+              </button>
+              <button
+                type="button"
+                disabled={dispatching || selectedFarmId === ""}
+                onClick={() => setPendingConfirm("test_email")}
+                className="btn-outline inline-flex min-h-11 items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm disabled:opacity-50"
+              >
+                <Mail className="h-4 w-4" />
+                <span>Send Test Email</span>
+              </button>
+            </div>
+
+            {/* Confirmation before sending */}
+            {pendingConfirm && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2.5 text-xs">
+                <div className="font-black text-amber-950">
+                  Confirm {formatAlertCodeLabel(pendingConfirm)}
+                </div>
+                <div className="text-amber-900">
+                  <b>Selected Recipient:</b> {describeConfirmRecipient(pendingConfirm)}
+                </div>
+                {pendingConfirm === "test_sms" && twilioStatus.configured && (
+                  <p className="text-amber-900">
+                    Twilio Trial Note: Unverified destinations return 572002, and custom SMS bodies are blocked on Trial with 572006 unless the Twilio account is upgraded.
+                  </p>
+                )}
+                {pendingConfirm === "test_email" && !emailStatus.configured && (
+                  <p className="text-amber-900">
+                    Email provider is Not Configured. Sending will accurately log Not Configured without faking email delivery.
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={dispatching}
+                    onClick={() => void runDispatch(pendingConfirm)}
+                    className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>{dispatching ? "Sending…" : "Confirm & Send"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={dispatching}
+                    onClick={() => setPendingConfirm(null)}
+                    className="btn-outline px-4 py-2 text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="text-xs text-[var(--ink)]/65">
+              Each channel reports actual upstream responses only — Web Push operates independently even when SMS is restricted by Trial rules or Email is not configured.
+            </div>
+          </div>
+        </section>
+
+        {/* 8. RECENT DELIVERY HISTORY */}
+        <section className="card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-black text-[var(--forest)]">{c.historyTitle}</h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {(["all", "push", "sms", "email"] as const).map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => setChannelFilter(ch)}
+                  className={`rounded-full px-3 py-1 font-bold uppercase ${
+                    channelFilter === ch ? "bg-[var(--forest)] text-white" : "bg-[var(--cream)] text-[var(--forest)]"
+                  }`}
+                >
+                  {ch}
+                </button>
+              ))}
+              <select
+                aria-label="Filter by delivery status"
+                className="field py-1 text-xs"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as "all" | "success" | "failed")}
+              >
+                <option value="all">All Statuses</option>
+                <option value="success">Success</option>
+                <option value="failed">Failed</option>
+              </select>
+              {selectedFarmId !== "" && (
+                <button
+                  type="button"
+                  onClick={() => void loadFieldData(Number(selectedFarmId))}
+                  className="btn-outline inline-flex items-center gap-1 px-2.5 py-1 text-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Refresh</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {visibleLogs.length === 0 ? (
+            <p className="text-sm text-[var(--ink)]/65">{c.noHistory}</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b text-left text-[var(--forest)]">
+                    <th className="py-2 pr-3">Channel</th>
+                    <th className="py-2 pr-3">Alert</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pr-3">Recipient</th>
+                    <th className="py-2 pr-3">Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleLogs.map((l) => {
+                    const effectiveStatus = l.delivery_status || l.status;
+                    const isOpen = expandedLogId === l.id;
+                    const trialNote = l.channel === "sms" ? explainTwilioSimple(l.provider_response) : null;
+                    return (
+                      <Fragment key={l.id}>
+                        <tr
+                          onClick={() => setExpandedLogId(isOpen ? null : l.id)}
+                          className="border-b cursor-pointer hover:bg-[var(--cream)]/40"
+                        >
+                          <td className="py-2.5 pr-3 font-bold uppercase">{l.channel}</td>
+                          <td className="py-2.5 pr-3">{formatAlertCodeLabel(l.alert_code)}</td>
+                          <td className="py-2.5 pr-3">
+                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(effectiveStatus)}`}>
+                              {effectiveStatus === "not_configured" ? "Not Configured" : effectiveStatus}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-xs">{l.recipient || "–"}</td>
+                          <td className="py-2.5 pr-3 whitespace-nowrap text-xs">
+                            <span className="inline-flex items-center gap-1">
+                              <span>{new Date(l.created_at).toLocaleString()}</span>
+                              {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                            </span>
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="border-b bg-[var(--cream)]/40">
+                            <td colSpan={5} className="p-3 text-xs space-y-1.5">
+                              <div>
+                                <b>Provider Detail:</b> {l.provider_response || "—"}
+                              </div>
+                              <div className="flex flex-wrap gap-4 text-[var(--ink)]/75">
+                                <span><b>HTTP Status:</b> {l.http_status ?? "—"}</span>
+                                {l.twilio_sid && (
+                                  <span><b>Twilio Message SID:</b> <code className="font-mono">{l.twilio_sid}</code></span>
+                                )}
+                              </div>
+                              {trialNote && (
+                                <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-amber-900">
+                                  {trialNote}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {filteredLogs.length > 5 && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowAllLogs((v) => !v)}
+                className="btn-outline px-4 py-1.5 text-xs"
+              >
+                {showAllLogs ? c.showLatest5 : `${c.viewAllHistory} (${filteredLogs.length})`}
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
+    </AppShell>
+  );
+}

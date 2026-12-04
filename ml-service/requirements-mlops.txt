@@ -1,0 +1,4 @@
+# Optional MLOps & Deep Learning packages for training/experiment tracking
+# (not required for FastAPI runtime inference on Python 3.14)
+mlflow>=2.16.0
+torch>=2.5.0

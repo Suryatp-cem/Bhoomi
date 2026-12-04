@@ -1,19 +1,20 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { BrainCircuit, Cloud, Droplets, Radio, Thermometer, Tractor, Activity } from "lucide-react";
+import { AlertTriangle, Calendar, CheckCircle2, Cloud, Droplets, Radio, Thermometer, Tractor, Activity } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { DashboardExtras } from "@/components/DashboardExtras";
+import { FarmSelector } from "@/components/FarmSelector";
+import { SarvamSpeakButton } from "@/components/SarvamVoiceControls";
 import { useI18n } from "@/lib/i18n";
 
 type Sensor = { id: number | string; sensor_name?: string; sensor_id?: string; sensor_type?: string; status?: string };
 type Farm = { id?: number; farm_name?: string; crop_name?: string; soil_type?: string; farm_location?: string; village?: string; district?: string; state?: string; farm_area?: string | number; area_unit?: string; growth_stage?: string; planting_date?: string };
-type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting_date?: string; growth_stage?: string; soil_type?: string; location?: string };
+type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting_date?: string; growth_stage?: string; soil_type?: string; farm_area?: string; area_unit?: string; location?: string };
 type MeData = { farmer?: { name?: string }; farm?: Farm | null; sensors?: Sensor[] } | null;
 type SummaryData = { latest?: { moisture?: { value?: number }; air_temperature?: { value?: number }; soil_temperature?: { value?: number }; humidity?: { value?: number } }; level?: string; counts?: { lastReadingAt?: string } } | null;
 type HistoryReading = { id: number | string; sensor_id?: string; moisture?: number | null; air_temperature?: number | null; temperature?: number | null; humidity?: number | null; recorded_at: string; source?: string };
-type MlFarm = { farmName?: string; status?: string; prediction?: { label?: string; irrigation_needed?: boolean } | null; confidence?: number | null; error?: string | null };
-type MlPrediction = { ok?: boolean; farms?: MlFarm[]; error?: string };
+type OverdueSession = { id: number; farm_record_id?: number | null; farm_name?: string | null; crop_name?: string | null; scheduled_date: string; scheduled_time: string; water_litres?: number; next_action?: string | null };
 
 function farmKey(r: { farm_name?: string; location?: string; crop_name?: string; soil_type?: string; planting_date?: string; growth_stage?: string }) {
   return [r.farm_name, r.location, r.crop_name, r.soil_type, r.planting_date, r.growth_stage].map((v) => (v || "").trim().toLowerCase()).join("|");
@@ -35,7 +36,7 @@ function exampleHistory(): HistoryReading[] {
 export default function DashboardPage() { return <SessionGuard><Dash /></SessionGuard>; }
 
 function Dash() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [data, setData] = useState<MeData>(null);
   const [dataLoading, setDataLoading] = useState(true);
   const [summary, setSummary] = useState<SummaryData>(null);
@@ -43,7 +44,8 @@ function Dash() {
   const [historyLoading, setHistoryLoading] = useState(true);
   const [farmRecords, setFarmRecords] = useState<CropRecord[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
-  const [ml, setMl] = useState<MlPrediction | null>(null);
+  const [overdueSessions, setOverdueSessions] = useState<OverdueSession[]>([]);
+  const [completingOverdueId, setCompletingOverdueId] = useState<number | null>(null);
 
   const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
 
@@ -52,20 +54,20 @@ function Dash() {
     try {
       const qp = selectedRecordId !== "" ? `?farmRecordId=${selectedRecordId}` : "";
       const q = selectedRecordId !== "" ? `&farmRecordId=${selectedRecordId}` : "";
-      const [meRes, sumRes, sensRes, histRes, cropRes, mlRes] = await Promise.all([
+      const [meRes, sumRes, sensRes, histRes, cropRes, overdueRes] = await Promise.all([
         fetch("/api/me", { cache: "no-store" }),
         needsSelection ? Promise.resolve(null) : fetch(`/api/sensors/summary?range=24h${q}`, { cache: "no-store" }),
         needsSelection ? Promise.resolve(null) : fetch(`/api/sensors${qp}`, { cache: "no-store" }),
         needsSelection ? Promise.resolve(null) : fetch(`/api/sensors/readings?limit=8${qp}`, { cache: "no-store" }),
         fetch("/api/crop-history", { cache: "no-store" }),
-        fetch("/api/ml/predict", { cache: "no-store" }),
+        fetch(`/api/irrigation-schedule/overdue${qp}`, { cache: "no-store" }),
       ]);
       const d = await meRes.json().catch(() => null);
       const s = await sumRes?.json().catch(() => null);
       const sr = await sensRes?.json().catch(() => null);
       const h = await histRes?.json().catch(() => null);
       const c = await cropRes.json().catch(() => null);
-      const m = await mlRes.json().catch(() => null);
+      const ov = await overdueRes.json().catch(() => null);
       if (cancelledRef?.current) return;
       const sensors = Array.isArray(sr?.sensors) ? sr.sensors : (Array.isArray(d?.sensors) ? d.sensors : []);
       setData({ ...(d || {}), sensors, farm: d?.farm ?? null });
@@ -74,10 +76,24 @@ function Dash() {
       setSelectedRecordId((prev) => (prev === "" && recs.length === 1 ? recs[0].id : prev));
       setSummary(s?.ok ? s : null);
       setHistory(h?.ok && Array.isArray(h.readings) ? h.readings : []);
-      setMl(m || null);
-    } catch { if (!cancelledRef?.current) { setData(null); setHistory([]); setFarmRecords([]); } }
+      setOverdueSessions(ov?.ok && Array.isArray(ov.overdue) ? ov.overdue : []);
+    } catch { if (!cancelledRef?.current) { setData(null); setHistory([]); setFarmRecords([]); setOverdueSessions([]); } }
     finally { if (!cancelledRef?.current) { setDataLoading(false); setHistoryLoading(false); } }
   }, [selectedRecordId, needsSelection, farmRecords.length]);
+
+  const markOverdueComplete = async (id: number) => {
+    setCompletingOverdueId(id);
+    try {
+      const res = await fetch(`/api/irrigation-schedule/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "completed" }),
+      });
+      if (res.ok) await loadDashboard(undefined, false);
+    } finally {
+      setCompletingOverdueId(null);
+    }
+  };
 
   useEffect(() => {
     const cancelledRef = { current: false };
@@ -116,8 +132,6 @@ function Dash() {
   const rec = summary?.level === "low" ? a.labels.recLow : summary?.level === "high" ? a.labels.recHigh : summary?.level === "ok" ? a.labels.recOk : "–";
   const moistureLevel = summary?.level === "low" ? a.labels.low : summary?.level === "ok" ? a.labels.good : summary?.level === "high" ? a.labels.high : "–";
   const waterReq = summary?.level === "low" ? a.labels.needsAttention : summary?.level === "ok" ? a.labels.adequate : summary?.level === "high" ? a.labels.reduce : "–";
-  const mlFarms = ml?.farms || [];
-  const mlOkFarms = mlFarms.filter((f) => f.status === "ok" && f.prediction);
 
   return (
     <AppShell title={a.titles.dashboard}>
@@ -135,29 +149,98 @@ function Dash() {
           </div>
         </div>
 
-        {farmRecords.length > 1 && (
-          <div className="card p-5">
-            <label className="label">Farm record</label>
-            <select className="field max-w-md" value={selectedRecordId} onChange={(e) => setSelectedRecordId(e.target.value ? Number(e.target.value) : "")}>
-              <option value="">Select farm record...</option>
-              {farmRecords.map((r) => <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>)}
-            </select>
-            <p className="mt-2 text-sm text-[var(--ink)]/70">Sensor readings, moisture and sensor counts below are shown for the selected farm record.</p>
+        {farmRecords.length > 0 && (
+          <FarmSelector
+            farms={farmRecords}
+            selectedFarmId={selectedRecordId}
+            onSelect={(id) => setSelectedRecordId(id ?? "")}
+          />
+        )}
+        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view its dashboard data.</p>}
+
+        {overdueSessions.length > 0 && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-red-800 text-sm">
+                <AlertTriangle className="h-4 w-4 text-red-700" />
+                <span>{overdueSessions.length} Overdue / Missed Irrigation Session(s)</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <SarvamSpeakButton
+                  text={`Alert: ${overdueSessions.length} overdue irrigation sessions. ${overdueSessions.slice(0, 3).map((ov) => `${ov.crop_name ?? "Crop"} scheduled on ${ov.scheduled_date} at ${String(ov.scheduled_time ?? "").slice(0, 5)} for ${ov.water_litres ? Math.round(ov.water_litres) + " litres" : "irrigation"}`).join(". ")}.`}
+                  language={lang}
+                  label="Listen Alert"
+                  compact
+                />
+                <a href="/irrigation-prediction" className="text-xs font-bold text-[var(--forest)] hover:underline">
+                  Open Irrigation Management →
+                </a>
+              </div>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {overdueSessions.slice(0, 6).map((ov) => (
+                <div key={ov.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-white p-3 text-xs">
+                  <div>
+                    <div className="font-bold text-red-800">
+                      {ov.crop_name ?? "Crop"}{ov.farm_name ? ` · ${ov.farm_name}` : ""}
+                    </div>
+                    <div className="text-[var(--ink)]/75 mt-0.5">
+                      {ov.scheduled_date} {String(ov.scheduled_time ?? "").slice(0, 5)}
+                      {ov.water_litres ? ` · ${Math.round(ov.water_litres).toLocaleString("en-IN")} L` : ""}
+                    </div>
+                    {ov.next_action && <div className="text-[11px] text-[var(--ink)]/65 mt-0.5">{ov.next_action}</div>}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={completingOverdueId === ov.id}
+                    onClick={() => void markOverdueComplete(ov.id)}
+                    className="rounded-lg bg-green-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-green-800 disabled:opacity-50"
+                  >
+                    {completingOverdueId === ov.id ? "Saving…" : "Mark Complete"}
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
-        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm record to view its dashboard data.</p>}
 
         <section className="grid gap-6 lg:grid-cols-2">
           <div className="card p-6">
             <h3 className="text-lg font-black text-[var(--forest)]">{a.dash.farmOverview}</h3>
             <div className="mt-3">
-              {dataLoading ? <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{a.dash.loading}</p> : farm ? (
-                <dl className="grid gap-2 text-sm sm:grid-cols-2">
-                  {([[a.labels.farm, farm.farm_name],[a.labels.crop, farm.crop_name],[a.labels.soilType, farm.soil_type],[a.labels.location, [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ")],[a.labels.area, `${farm.farm_area || "–"} ${farm.area_unit || ""}`.trim()],[a.labels.growthStage, farm.growth_stage || "–"]] as [string,string][]).map(([k, v]) => (
-                    <div key={k} className="rounded-lg bg-[var(--cream)] p-3"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="text-[var(--ink)]/85">{String(v || "–")}</dd></div>
-                  ))}
-                </dl>
-              ) : <p className="text-sm text-[var(--ink)]/70">No farm registered yet.</p>}
+              {(() => {
+                const selectedRec = selectedRecordId !== "" ? farmRecords.find((r) => r.id === selectedRecordId) : null;
+                const viewFarm = selectedRec
+                  ? {
+                      farm_name: selectedRec.farm_name,
+                      crop_name: selectedRec.crop_name,
+                      soil_type: selectedRec.soil_type,
+                      location: selectedRec.location,
+                      farm_area: selectedRec.farm_area,
+                      area_unit: selectedRec.area_unit,
+                      growth_stage: selectedRec.growth_stage,
+                    }
+                  : farm
+                    ? {
+                        farm_name: farm.farm_name,
+                        crop_name: farm.crop_name,
+                        soil_type: farm.soil_type,
+                        location: [...new Set([farm.farm_location, farm.village, farm.district, farm.state].map((p) => (p || "").trim()).filter(Boolean))].join(", "),
+                        farm_area: farm.farm_area,
+                        area_unit: farm.area_unit,
+                        growth_stage: farm.growth_stage,
+                      }
+                    : null;
+                if (dataLoading) return <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{a.dash.loading}</p>;
+                if (!viewFarm) return <p className="text-sm text-[var(--ink)]/70">No farm registered yet.</p>;
+                return (
+                  <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                    {([[a.labels.farm, viewFarm.farm_name],[a.labels.crop, viewFarm.crop_name],[a.labels.soilType, viewFarm.soil_type],[a.labels.location, viewFarm.location],[a.labels.area, `${viewFarm.farm_area || "–"} ${viewFarm.area_unit || ""}`.trim()],[a.labels.growthStage, viewFarm.growth_stage || "–"]] as [string,string][]).map(([k, v]) => (
+                      <div key={k} className="rounded-lg bg-[var(--cream)] p-3"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="text-[var(--ink)]/85">{String(v || "–")}</dd></div>
+                    ))}
+                  </dl>
+                );
+              })()}
             </div>
           </div>
 
@@ -169,7 +252,7 @@ function Dash() {
               <Info label={a.dash.latestHumidity} value={humidityNow == null ? "–" : `${humidityNow}%`} />
               <Info label={a.dash.lastReading} value={summary?.counts?.lastReadingAt ? new Date(summary.counts.lastReadingAt).toLocaleString() : "–"} />
             </div>
-            {sensors.length > 0 && <div className="mt-4"><h4 className="text-sm font-bold text-[var(--forest)] mb-2">{a.dash.registeredSensors} ({sensors.length})</h4><div className="grid gap-2">{sensors.slice(0, 6).map((s) => (<div key={s.id} className="flex items-center justify-between rounded-xl border border-[var(--leaf)]/15 p-3 text-sm"><div><div className="font-semibold">{s.sensor_name}</div><div className="text-[var(--ink)]/70">{s.sensor_id} · {s.sensor_type}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.status === "active" ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-700"}`}>{s.status}</span></div>))}</div></div>}
+            {sensors.length > 0 && <div className="mt-4"><h4 className="text-sm font-bold text-[var(--forest)] mb-2">{a.dash.registeredSensors} ({sensors.length})</h4><div className="grid gap-2">{sensors.slice(0, 6).map((s) => (<div key={s.id} className="flex items-center justify-between rounded-xl border border-[var(--leaf)]/15 p-3 text-sm"><div><div className="font-semibold">{s.sensor_name}</div><div className="text-[var(--ink)]/70">{s.sensor_id} · {s.sensor_type}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.status === "active" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-700"}`}>{s.status}</span></div>))}</div></div>}
           </div>
 
           <div className="card p-6 lg:col-span-2">
@@ -177,21 +260,21 @@ function Dash() {
             <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
               <Info label={a.dash.soilMoisture} value={moistureLevel} />
               <Info label={a.dash.waterReq} value={waterReq} />
-              <div className="rounded-xl bg-[var(--leaf-light)] p-4"><div className="text-xs font-semibold text-[var(--forest)]/80">{a.dash.recommendation}</div><div className="mt-1 font-bold text-[var(--ink)]">{rec}</div></div>
+              <div className="rounded-xl bg-[var(--leaf-light)] p-4 space-y-2">
+                <div className="text-xs font-semibold text-[var(--forest)]/80">{a.dash.recommendation}</div>
+                <div className="font-bold text-[var(--ink)]">{rec}</div>
+                <SarvamSpeakButton
+                  text={`Irrigation recommendation: ${rec}. Soil moisture status: ${moistureLevel}. Water requirement: ${waterReq}.`}
+                  language={lang}
+                  label="Listen"
+                  compact
+                />
+              </div>
               <div className="rounded-xl bg-[var(--cream)] p-4">
-                <div className="flex items-center gap-1 text-xs font-semibold text-[var(--forest)]/80"><BrainCircuit className="h-4 w-4" />ML predictions (provisional)</div>
-                {dataLoading ? <div className="mt-1 font-bold text-[var(--ink)]">…</div> : mlOkFarms.length > 0 ? (
-                  <div className="mt-1 space-y-1">
-                    {mlOkFarms.slice(0, 3).map((f, i) => {
-                      const pct = f.confidence != null ? Math.round(f.confidence * 100) : null;
-                      return <div key={i} className="text-xs"><span className="font-bold text-[var(--ink)]">{f.farmName}:</span> {f.prediction?.label || "–"}{pct != null ? ` (${pct}%)` : ""}</div>;
-                    })}
-                    {mlFarms.length > mlOkFarms.length && <div className="text-xs text-[var(--ink)]/60">Some farms: data unavailable</div>}
-                    <div className="text-[11px] text-[var(--ink)]/60">Not scientifically validated</div>
-                  </div>
-                ) : (
-                  <div className="mt-1 text-xs font-semibold text-[var(--ink)]/70">{mlFarms.length > 0 ? "Data unavailable for farm predictions." : (ml?.error || "Unavailable (add readings/weather or start ML service).")} <span className="block font-normal mt-0.5">Provisional model, not scientifically validated.</span></div>
-                )}
+                <div className="text-xs font-semibold text-[var(--forest)]/80">Irrigation Prediction</div>
+                <div className="mt-1 text-xs font-semibold text-[var(--ink)]/70">
+                  <a href="/irrigation-prediction" className="underline text-[var(--forest)]">Open prediction page</a> for the latest ML + recommendation.
+                </div>
               </div>
             </div>
           </div>
@@ -223,7 +306,7 @@ function Dash() {
           })()}
         </div>
 
-        <DashboardExtras hasFarm={!dataLoading && !!farm} />
+        <DashboardExtras hasFarm={!dataLoading && (!!farm || farmRecords.length > 0) && !needsSelection} farmRecordId={selectedRecordId} />
       </div>
     </AppShell>
   );

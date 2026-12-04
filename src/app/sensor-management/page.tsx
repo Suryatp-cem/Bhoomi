@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector } from "@/components/FarmSelector";
 
 type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type Sensor = { id: number; sensor_id: string; sensor_name: string; sensor_type: string; associated_farm?: string; sensor_location?: string; installation_date?: string; status?: string };
@@ -102,33 +103,35 @@ function Page() {
 
   return (
     <AppShell>
-      <div className="card p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex-1">
-            <h2 className="text-xl font-black text-[var(--forest)]">Sensors</h2>
-            <p className="text-sm text-[var(--ink)]/70">Sensors for the selected farm record, including currently registered sensors and sensors with previous recorded readings for that farm.</p>
-            {farmRecords.length > 1 && (
-              <div className="mt-3 max-w-md">
-                <label className="label">Farm record</label>
-                <select className="field" value={selectedRecordId} onChange={(e) => setSelectedRecordId(e.target.value ? Number(e.target.value) : "")}>
-                  <option value="">Select farm record...</option>
-                  {farmRecords.map((r) => <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>)}
-                </select>
-              </div>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Link href="/sensor-registration" className="btn-primary">Add / Register Sensors</Link>
-            <Link href="/sensor-data-input" className="btn-outline">Sensor Data Input</Link>
+      <div className="space-y-6">
+        <div className="card p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex-1">
+              <h2 className="text-xl font-black text-[var(--forest)]">Sensors</h2>
+              <p className="text-sm text-[var(--ink)]/70">Select a farm below to view its registered sensors and sensors with previous recorded readings.</p>
+            </div>
+            <div className="flex gap-2">
+              <Link href="/sensor-registration" className="btn-primary">Add / Register Sensors</Link>
+              <Link href="/sensor-data-input" className="btn-outline">Sensor Data Input</Link>
+            </div>
           </div>
         </div>
 
+        {farmRecords.length > 0 && (
+          <FarmSelector
+            farms={farmRecords}
+            selectedFarmId={selectedRecordId}
+            onSelect={(id) => setSelectedRecordId(id ?? "")}
+          />
+        )}
+
+        <div className="card p-6">
         {needsSelection ? (
-          <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm record to view its sensors.</p>
-        ) : displayLoading ? <p className="mt-4 text-sm">Loading...</p> : rows.length === 0 ? (
-          <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">No sensors or sensor readings found for this farm record. Use <b>Add / Register Sensors</b> to register sensors, or submit readings in Sensor Data Input for the selected farm.</p>
+          <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view its sensors.</p>
+        ) : displayLoading ? <p className="text-sm">Loading...</p> : rows.length === 0 ? (
+          <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">No sensors or sensor readings found for this farm record. Use <b>Add / Register Sensors</b> to register sensors, or submit readings in Sensor Data Input for the selected farm.</p>
         ) : (
-          <div className="mt-4 overflow-x-auto">
+          <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">Sensor ID</th><th className="py-2 pr-3">Sensor name</th><th className="py-2 pr-3">Type</th><th className="py-2 pr-3">Associated farm</th><th className="py-2 pr-3">Location</th><th className="py-2 pr-3">Registration/First seen</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Last received reading</th><th className="py-2 pr-3">Readings</th></tr></thead>
               <tbody>{rows.map((s) => (
@@ -140,7 +143,7 @@ function Page() {
                   <td className="py-2 pr-3">{s.sensor_location}</td>
                   <td className="py-2 pr-3">{s.installation_date}</td>
                   <td className="py-2 pr-3">
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.status === "active" ? "bg-green-100 text-green-800" : s.status === "previous" ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-700"}`}>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.status === "active" ? "bg-amber-100 text-amber-800" : s.status === "previous" ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-700"}`}>
                       {s.status === "previous" ? "previously recorded" : s.status}
                     </span>
                   </td>
@@ -151,6 +154,7 @@ function Page() {
             </table>
           </div>
         )}
+        </div>
       </div>
     </AppShell>
   );

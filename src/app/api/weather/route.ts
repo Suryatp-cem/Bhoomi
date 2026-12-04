@@ -158,8 +158,8 @@ async function storeWeatherRecord(farmId: number, farmRecordId: number | null, w
   try {
     await execute(
       `INSERT INTO weather_records
-        (farm_id, farm_record_id, latitude, longitude, city, country, temperature, feels_like, humidity, pressure, wind_speed, description, icon, payload, rainfall_mm, recorded_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,NOW())`,
+        (farm_id, farm_record_id, latitude, longitude, city, country, temperature, feels_like, humidity, pressure, wind_speed, description, icon, payload, rainfall_mm, provider, recorded_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,NOW())`,
       [
         farmId,
         farmRecordId,
@@ -176,6 +176,7 @@ async function storeWeatherRecord(farmId: number, farmRecordId: number | null, w
         weather.icon,
         JSON.stringify(weather),
         weather.rainMm ?? null,
+        weather.provider ?? "openweathermap",
       ],
     );
   } catch {

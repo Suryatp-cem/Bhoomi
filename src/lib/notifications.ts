@@ -1,0 +1,1167 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import * as webpush from "web-push";
+import twilio from "twilio";
+import sgMail from "@sendgrid/mail";
+import { execute, query, queryOne } from "@/lib/db";
+import { normalizeMobileE164 } from "@/lib/validation";
+
+const RUNTIME_NOTIF_KEYS = new Set([
+  "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
+  "VAPID_PRIVATE_KEY",
+  "VAPID_SUBJECT",
+  "TWILIO_ACCOUNT_SID",
+  "TWILIO_AUTH_TOKEN",
+  "TWILIO_PHONE_NUMBER",
+  "TWILIO_FROM_NUMBER",
+  "TWILIO_TO_PHONE_NUMBER",
+  "EMAIL_PROVIDER",
+  "SENDGRID_API_KEY",
+  "SENDGRID_FROM_EMAIL",
+]);
+
+export function getRuntimeNotificationEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (baseEnv.NODE_ENV === "test") return baseEnv;
+  const merged: NodeJS.ProcessEnv = { ...baseEnv };
+  try {
+    const envPath = path.join(process.cwd(), ".env.local");
+    if (!fs.existsSync(envPath)) return merged;
+    const raw = fs.readFileSync(envPath, "utf8");
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eq = trimmed.indexOf("=");
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      if (!RUNTIME_NOTIF_KEYS.has(key)) continue;
+      merged[key] = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/g, "");
+    }
+  } catch {
+    // Non-fatal
+  }
+  return merged;
+}
+
+export interface AlertThresholds {
+  moisture_low_threshold: number;
+  moisture_high_threshold: number;
+  heat_stress_temp_c: number;
+  rain_skip_mm: number;
+  ml_confidence_min: number;
+  push_enabled: boolean;
+  sms_enabled: boolean;
+  sms_phone: string | null;
+  email_enabled: boolean;
+  supervisor_email: string | null;
+}
+
+export const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = {
+  moisture_low_threshold: 25,
+  moisture_high_threshold: 80,
+  heat_stress_temp_c: 38,
+  rain_skip_mm: 5,
+  ml_confidence_min: 0.6,
+  push_enabled: true,
+  sms_enabled: false,
+  sms_phone: null,
+  email_enabled: false,
+  supervisor_email: null,
+};
+
+export interface AlertEvaluationInput {
+  farmRecordId: number;
+  farmName: string;
+  cropName?: string | null;
+  soilMoisture?: number | null;
+  airTemperature?: number | null;
+  forecastRainMm?: number | null;
+  mlIrrigationRequired?: boolean | null;
+  mlConfidence?: number | null;
+  recommendedLitres?: number | null;
+  recommendedMm?: number | null;
+}
+
+export interface TriggeredFieldAlert {
+  code: "low_moisture" | "high_moisture" | "heat_stress" | "rain_skip" | "ml_irrigation_needed";
+  severity: "info" | "warning" | "critical";
+  title: string;
+  reason: string;
+  message: string;
+}
+
+export type DeliveryStatus = "sent" | "failed" | "skipped" | "not_configured";
+
+export interface ChannelDispatchOutcome {
+  channel: "push" | "sms" | "email";
+  alertCode: string;
+  status: DeliveryStatus;
+  deliveryStatus?: string | null;
+  twilioSid?: string | null;
+  httpStatus: number | null;
+  recipient: string | null;
+  detail: string;
+  requiresResubscribe?: boolean;
+  errorCode?: number | null;
+  upgradeRequired?: boolean;
+  verificationRequired?: boolean;
+}
+
+export interface FarmOwnerSmsProfile {
+  farmRecordId: number;
+  ownerId: number;
+  farmerName: string;
+  mobile: string | null;
+  mobileVerified: boolean;
+  smsOptIn: boolean;
+}
+
+export function maskPhoneNumber(phone: string | null | undefined): string | null {
+  const raw = (phone || "").trim();
+  if (!raw) return null;
+  if (raw.length <= 6) return "***";
+  return `${raw.slice(0, 3)}******${raw.slice(-4)}`;
+}
+
+export function evaluateFieldAlertTriggers(
+  input: AlertEvaluationInput,
+  settings: AlertThresholds
+): TriggeredFieldAlert[] {
+  const alerts: TriggeredFieldAlert[] = [];
+  const label = input.cropName ? `${input.farmName} (${input.cropName})` : input.farmName;
+
+  if (input.soilMoisture != null && Number.isFinite(input.soilMoisture)) {
+    if (input.soilMoisture <= settings.moisture_low_threshold) {
+      const reason = `Soil moisture (${input.soilMoisture.toFixed(1)}%) is at or below the ${settings.moisture_low_threshold}% threshold.`;
+      alerts.push({
+        code: "low_moisture",
+        severity: "critical",
+        title: `Low Soil Moisture — ${input.farmName}`,
+        reason,
+        message: `${label}: ${reason} Irrigation needed.`,
+      });
+    } else if (input.soilMoisture >= settings.moisture_high_threshold) {
+      const reason = `Soil moisture (${input.soilMoisture.toFixed(1)}%) is at or above the ${settings.moisture_high_threshold}% threshold.`;
+      alerts.push({
+        code: "high_moisture",
+        severity: "warning",
+        title: `Excess Soil Moisture — ${input.farmName}`,
+        reason,
+        message: `${label}: ${reason} Hold irrigation and check drainage.`,
+      });
+    }
+  }
+
+  if (input.airTemperature != null && Number.isFinite(input.airTemperature) && input.airTemperature >= settings.heat_stress_temp_c) {
+    const reason = `Air temperature (${input.airTemperature.toFixed(1)}°C) reached the ${settings.heat_stress_temp_c}°C heat-stress threshold.`;
+    alerts.push({
+      code: "heat_stress",
+      severity: "warning",
+      title: `Heat Stress Alert — ${input.farmName}`,
+      reason,
+      message: `${label}: ${reason}`,
+    });
+  }
+
+  if (input.forecastRainMm != null && Number.isFinite(input.forecastRainMm) && input.forecastRainMm >= settings.rain_skip_mm) {
+    const reason = `${input.forecastRainMm.toFixed(1)} mm rainfall forecast (threshold ${settings.rain_skip_mm} mm).`;
+    alerts.push({
+      code: "rain_skip",
+      severity: "info",
+      title: `Rain Forecast Alert — ${input.farmName}`,
+      reason,
+      message: `${label}: ${reason} Consider delaying irrigation.`,
+    });
+  }
+
+  if (input.mlIrrigationRequired === true) {
+    const conf = input.mlConfidence != null && Number.isFinite(input.mlConfidence) ? input.mlConfidence : 1;
+    if (conf >= settings.ml_confidence_min) {
+      const vol = input.recommendedLitres ? ` Estimated water: ${Math.round(input.recommendedLitres).toLocaleString("en-IN")} L.` : "";
+      const reason = `ML model predicts irrigation is required (${Math.round(conf * 100)}% confidence).`;
+      alerts.push({
+        code: "ml_irrigation_needed",
+        severity: "critical",
+        title: `ML Irrigation Alert — ${input.farmName}`,
+        reason,
+        message: `${label}: ${reason}${vol}`,
+      });
+    }
+  }
+
+  return alerts;
+}
+
+export function formatFarmAlertSms(
+  input: AlertEvaluationInput,
+  alert: TriggeredFieldAlert,
+  farmerName?: string | null
+): string {
+  const cropPart = input.cropName ? `${input.cropName} field (${input.farmName})` : input.farmName;
+  const moistureLine =
+    input.soilMoisture != null && Number.isFinite(input.soilMoisture)
+      ? `Current soil moisture: ${input.soilMoisture.toFixed(1)}%.`
+      : "Current soil moisture: Not available.";
+  const recParts: string[] = [];
+  if (input.recommendedLitres != null && Number.isFinite(input.recommendedLitres) && input.recommendedLitres > 0) {
+    recParts.push(`${Math.round(input.recommendedLitres).toLocaleString("en-IN")} L`);
+  }
+  if (input.recommendedMm != null && Number.isFinite(input.recommendedMm) && input.recommendedMm > 0) {
+    recParts.push(`${input.recommendedMm.toFixed(1)} mm`);
+  }
+  const recLine = recParts.length > 0 ? `Recommended irrigation: ${recParts.join(" / ")}.` : null;
+  const greeting = farmerName ? `Dear ${farmerName},` : "Dear Farmer,";
+  const timestamp = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+
+  return [
+    "BHOOMI FARM ALERT",
+    "",
+    greeting,
+    `Alert (${alert.code}) for your ${cropPart}.`,
+    moistureLine,
+    `Reason: ${alert.reason}`,
+    ...(recLine ? [recLine] : []),
+    `Time: ${timestamp}`,
+    "Please check your irrigation schedule in BHOOMI.",
+  ].join("\n");
+}
+
+export interface VapidValidationResult {
+  configured: boolean;
+  keyPairValid: boolean;
+  subjectValid: boolean;
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+  error: string | null;
+}
+
+export function getVapidConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): VapidValidationResult {
+  const publicKey = (env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "").trim();
+  const privateKey = (env.VAPID_PRIVATE_KEY || "").trim();
+  const subject = (env.VAPID_SUBJECT || "mailto:alerts@bhoomi.app").trim();
+
+  if (!publicKey || !privateKey) {
+    return {
+      configured: false,
+      keyPairValid: false,
+      subjectValid: false,
+      publicKey,
+      privateKey,
+      subject,
+      error: "VAPID public/private keys are not configured.",
+    };
+  }
+
+  let keyPairValid = false;
+  try {
+    const pubBuf = Buffer.from(publicKey, "base64url");
+    const privBuf = Buffer.from(privateKey, "base64url");
+    if (pubBuf.length === 65 && privBuf.length === 32) {
+      const ecdh = crypto.createECDH("prime256v1");
+      ecdh.setPrivateKey(privBuf);
+      keyPairValid = Buffer.compare(pubBuf, ecdh.getPublicKey()) === 0;
+    }
+  } catch {
+    keyPairValid = false;
+  }
+
+  if (!keyPairValid) {
+    return {
+      configured: true,
+      keyPairValid: false,
+      subjectValid: false,
+      publicKey,
+      privateKey,
+      subject,
+      error: "VAPID public/private keypair mismatch or invalid P-256 encoding.",
+    };
+  }
+
+  const isMailto = subject.startsWith("mailto:") && subject.includes("@") && !subject.endsWith(".local");
+  const isHttps = subject.startsWith("https://") && !subject.includes(".local");
+  const subjectValid = isMailto || isHttps;
+
+  return {
+    configured: true,
+    keyPairValid: true,
+    subjectValid,
+    publicKey,
+    privateKey,
+    subject,
+    error: subjectValid
+      ? null
+      : `VAPID_SUBJECT (${subject}) uses an invalid or .local domain rejected by push services (e.g. Apple APNs). Use mailto:alerts@bhoomi.app or an https:// origin.`,
+  };
+}
+
+export interface TwilioConfigStatus {
+  configured: boolean;
+  accountSid: string;
+  authToken: string;
+  fromNumber: string;
+  testRecipient: string;
+  senderMasked: string | null;
+  testRecipientConfigured: boolean;
+  testRecipientMasked: string | null;
+  error: string | null;
+}
+
+export function getTwilioConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): TwilioConfigStatus {
+  const accountSid = (env.TWILIO_ACCOUNT_SID || "").trim();
+  const authToken = (env.TWILIO_AUTH_TOKEN || "").trim();
+  const fromNumber = (env.TWILIO_PHONE_NUMBER || env.TWILIO_FROM_NUMBER || "").trim();
+  const testRecipient = (env.TWILIO_TO_PHONE_NUMBER || "").trim();
+
+  const missing: string[] = [];
+  if (!accountSid) missing.push("TWILIO_ACCOUNT_SID");
+  if (!authToken) missing.push("TWILIO_AUTH_TOKEN");
+  if (!fromNumber) missing.push("TWILIO_PHONE_NUMBER");
+
+  const configured = missing.length === 0;
+  return {
+    configured,
+    accountSid,
+    authToken,
+    fromNumber,
+    testRecipient,
+    senderMasked: maskPhoneNumber(fromNumber),
+    testRecipientConfigured: Boolean(normalizeMobileE164(testRecipient)),
+    testRecipientMasked: maskPhoneNumber(testRecipient),
+    error: configured ? null : `Missing ${missing.join(", ")} in .env.local.`,
+  };
+}
+
+function formatEndpointLabel(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return "push-endpoint";
+  }
+}
+
+export async function sendWebPushToSubscriptions(
+  subscriptions: Array<{ endpoint: string; p256dh: string; auth: string }>,
+  payload: { title: string; body: string; url?: string; tag?: string; severity?: string }
+): Promise<{
+  sent: number;
+  failed: number;
+  httpStatus: number | null;
+  expiredEndpoints: string[];
+  requiresResubscribe: boolean;
+  recipientSummary: string;
+  detail: string;
+}> {
+  const vapid = getVapidConfig();
+  if (!vapid.configured) {
+    return {
+      sent: 0,
+      failed: 0,
+      httpStatus: null,
+      expiredEndpoints: [],
+      requiresResubscribe: false,
+      recipientSummary: "0 device(s)",
+      detail: vapid.error || "VAPID keys are not configured.",
+    };
+  }
+  if (!vapid.keyPairValid || !vapid.subjectValid) {
+    return {
+      sent: 0,
+      failed: subscriptions.length,
+      httpStatus: null,
+      expiredEndpoints: [],
+      requiresResubscribe: !vapid.keyPairValid,
+      recipientSummary: `${subscriptions.length} browser(s)`,
+      detail: vapid.error || "Invalid VAPID configuration.",
+    };
+  }
+  if (subscriptions.length === 0) {
+    return {
+      sent: 0,
+      failed: 0,
+      httpStatus: null,
+      expiredEndpoints: [],
+      requiresResubscribe: true,
+      recipientSummary: "0 browser(s)",
+      detail: "No browser push subscription registered. Click Enable Push Notifications.",
+    };
+  }
+
+  webpush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+  let sent = 0;
+  let failed = 0;
+  let lastHttpStatus: number | null = null;
+  let requiresResubscribe = false;
+  const expiredEndpoints: string[] = [];
+  const errors: string[] = [];
+  const hosts = Array.from(new Set(subscriptions.map((s) => formatEndpointLabel(s.endpoint))));
+
+  for (const sub of subscriptions) {
+    const host = formatEndpointLabel(sub.endpoint);
+    try {
+      const resp = await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        JSON.stringify(payload)
+      );
+      sent += 1;
+      lastHttpStatus = resp?.statusCode ?? 201;
+    } catch (err) {
+      failed += 1;
+      const e = err as { statusCode?: number; body?: string; message?: string };
+      const status = typeof e?.statusCode === "number" ? e.statusCode : null;
+      lastHttpStatus = status;
+      const bodyStr = typeof e?.body === "string" && e.body.trim() ? e.body.trim() : e?.message || "Push send failed";
+      if (status === 404 || status === 410 || (status === 403 && /VapidPkHashMismatch/i.test(bodyStr))) {
+        expiredEndpoints.push(sub.endpoint);
+        requiresResubscribe = true;
+      }
+      errors.push(`${host} HTTP ${status ?? "ERR"}: ${bodyStr}`);
+    }
+  }
+
+  return {
+    sent,
+    failed,
+    httpStatus: lastHttpStatus,
+    expiredEndpoints,
+    requiresResubscribe,
+    recipientSummary: `${subscriptions.length} browser(s) (${hosts.join(", ")})`,
+    detail:
+      sent > 0
+        ? `HTTP ${lastHttpStatus ?? 201} — Delivered to ${sent}/${subscriptions.length} browser(s)`
+        : errors.join("; ") || "Push delivery failed",
+  };
+}
+
+export interface TwilioMappedError {
+  httpStatus: number;
+  errorCode: number | null;
+  detail: string;
+  upgradeRequired: boolean;
+  verificationRequired: boolean;
+}
+
+export function mapTwilioErrorMessage(err: unknown): TwilioMappedError {
+  const e = err as { status?: number; code?: number; message?: string };
+  const httpStatus = typeof e?.status === "number" ? e.status : 502;
+  const code = typeof e?.code === "number" ? e.code : null;
+  const msg = typeof e?.message === "string" ? e.message : "Twilio SMS request failed";
+
+  if (code === 572006) {
+    return {
+      httpStatus,
+      errorCode: 572006,
+      upgradeRequired: true,
+      verificationRequired: false,
+      detail:
+        "Twilio Trial restriction (572006): Trial accounts block custom SMS bodies. Verifying a recipient phone number alone does not resolve this — upgrading the Twilio account is required to send custom farm alerts.",
+    };
+  }
+  if (code === 572002) {
+    return {
+      httpStatus,
+      errorCode: 572002,
+      upgradeRequired: true,
+      verificationRequired: true,
+      detail:
+        "Twilio Trial restriction (572002): Destination number is not verified or has no trial sender assigned. Add the recipient as a Verified Caller ID in Twilio Console or upgrade your Twilio account.",
+    };
+  }
+  if (code === 21608) {
+    return {
+      httpStatus,
+      errorCode: 21608,
+      upgradeRequired: true,
+      verificationRequired: true,
+      detail:
+        "Twilio Trial restriction (21608): Destination number is unverified. Verify this number in Twilio Console or upgrade your Twilio account.",
+    };
+  }
+  if (code === 21211 || code === 21614) {
+    return {
+      httpStatus,
+      errorCode: code,
+      upgradeRequired: false,
+      verificationRequired: false,
+      detail: `Invalid recipient mobile number (${code}). Include country code (e.g. +91XXXXXXXXXX).`,
+    };
+  }
+  if (code === 21606 || code === 21659) {
+    return {
+      httpStatus,
+      errorCode: code,
+      upgradeRequired: false,
+      verificationRequired: false,
+      detail: `Invalid Twilio sender number (${code}). Verify TWILIO_PHONE_NUMBER in .env.local.`,
+    };
+  }
+  if (code === 20003 || httpStatus === 401) {
+    return {
+      httpStatus: 401,
+      errorCode: 20003,
+      upgradeRequired: false,
+      verificationRequired: false,
+      detail: "Twilio authentication failed (20003). Check TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in .env.local.",
+    };
+  }
+  return {
+    httpStatus,
+    errorCode: code,
+    upgradeRequired: false,
+    verificationRequired: false,
+    detail: `Twilio error${code ? ` (${code})` : ""}: ${msg.slice(0, 260)}`,
+  };
+}
+
+export async function sendTwilioSms(toPhone: string | null | undefined, body: string): Promise<ChannelDispatchOutcome> {
+  const cfg = getTwilioConfig();
+  const rawPhone = (toPhone || "").trim();
+
+  if (!cfg.configured) {
+    return {
+      channel: "sms",
+      alertCode: "sms",
+      status: "not_configured",
+      deliveryStatus: "not_configured",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: rawPhone ? maskPhoneNumber(rawPhone) : null,
+      detail: `Not Configured — ${cfg.error}`,
+    };
+  }
+
+  const normalized = normalizeMobileE164(rawPhone);
+  if (!normalized) {
+    return {
+      channel: "sms",
+      alertCode: "sms",
+      status: "failed",
+      deliveryStatus: "failed",
+      twilioSid: null,
+      httpStatus: 400,
+      recipient: rawPhone || null,
+      detail: rawPhone
+        ? `Invalid mobile number "${rawPhone}". Use E.164 format with country code (e.g. +91XXXXXXXXXX).`
+        : "No mobile number registered for this farmer.",
+    };
+  }
+
+  try {
+    const client = twilio(cfg.accountSid, cfg.authToken);
+    const msg = await client.messages.create({
+      from: cfg.fromNumber,
+      to: normalized,
+      body: body.slice(0, 1500),
+    });
+
+    const twilioStatus = String(msg.status || "queued").toLowerCase();
+    const isFailed = twilioStatus === "failed" || twilioStatus === "undelivered";
+    return {
+      channel: "sms",
+      alertCode: "sms",
+      status: isFailed ? "failed" : "sent",
+      deliveryStatus: twilioStatus,
+      twilioSid: msg.sid,
+      httpStatus: 201,
+      recipient: normalized,
+      detail: `Twilio ${twilioStatus} (SID: ${msg.sid})`,
+    };
+  } catch (err) {
+    const mapped = mapTwilioErrorMessage(err);
+    return {
+      channel: "sms",
+      alertCode: "sms",
+      status: "failed",
+      deliveryStatus: "failed",
+      twilioSid: null,
+      httpStatus: mapped.httpStatus,
+      recipient: normalized,
+      detail: mapped.detail,
+      errorCode: mapped.errorCode,
+      upgradeRequired: mapped.upgradeRequired,
+      verificationRequired: mapped.verificationRequired,
+    };
+  }
+}
+
+export async function refreshTwilioDeliveryStatuses(farmerId: number): Promise<void> {
+  const cfg = getTwilioConfig();
+  if (!cfg.configured) return;
+
+  const pendingLogs = await query<{ id: number; twilio_sid: string; delivery_status: string | null }>(
+    `SELECT id, twilio_sid, delivery_status
+       FROM notification_delivery_logs
+      WHERE farmer_id = $1
+        AND channel = 'sms'
+        AND twilio_sid IS NOT NULL
+        AND COALESCE(delivery_status, 'queued') IN ('queued', 'accepted', 'sending', 'sent')
+      ORDER BY created_at DESC
+      LIMIT 10`,
+    [farmerId]
+  ).catch(() => []);
+
+  if (pendingLogs.length === 0) return;
+
+  const client = twilio(cfg.accountSid, cfg.authToken);
+  for (const row of pendingLogs) {
+    try {
+      const msg = await client.messages(row.twilio_sid).fetch();
+      const nextStatus = String(msg.status || "").toLowerCase();
+      if (!nextStatus || nextStatus === row.delivery_status) continue;
+      const isFailed = nextStatus === "failed" || nextStatus === "undelivered";
+      const errInfo = msg.errorCode ? ` — Error ${msg.errorCode}: ${msg.errorMessage || ""}` : "";
+      await execute(
+        `UPDATE notification_delivery_logs
+            SET delivery_status = $1,
+                status = $2,
+                provider_response = $3
+          WHERE id = $4`,
+        [
+          nextStatus,
+          isFailed ? "failed" : "sent",
+          `Twilio ${nextStatus} (SID: ${row.twilio_sid})${errInfo}`.slice(0, 500),
+          row.id,
+        ]
+      ).catch(() => undefined);
+    } catch {
+      // Non-fatal: keep existing status if Twilio status fetch fails
+    }
+  }
+}
+
+export interface SendGridConfigStatus {
+  configured: boolean;
+  apiKey: string;
+  fromEmail: string;
+  fromEmailMasked: string | null;
+  error: string | null;
+}
+
+export function isValidEmail(email: string | null | undefined): boolean {
+  const s = (email || "").trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+}
+
+function maskEmail(email: string | null | undefined): string | null {
+  const s = (email || "").trim();
+  if (!s || !s.includes("@")) return null;
+  const [local, domain] = s.split("@");
+  if (!local || !domain) return "***";
+  const prefix = local.slice(0, 2);
+  return `${prefix}***@${domain}`;
+}
+
+export function getSendGridConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): SendGridConfigStatus {
+  const apiKey = (env.SENDGRID_API_KEY || "").trim();
+  const fromEmail = (env.SENDGRID_FROM_EMAIL || "").trim();
+
+  const missing: string[] = [];
+  if (!apiKey) missing.push("SENDGRID_API_KEY");
+  if (!fromEmail) missing.push("SENDGRID_FROM_EMAIL");
+
+  const validFrom = !fromEmail || isValidEmail(fromEmail);
+  const configured = missing.length === 0 && validFrom;
+  const error =
+    missing.length > 0
+      ? `Missing ${missing.join(", ")} in .env.local.`
+      : !validFrom
+        ? "SENDGRID_FROM_EMAIL is not a valid email address."
+        : null;
+
+  return {
+    configured,
+    apiKey,
+    fromEmail,
+    fromEmailMasked: maskEmail(fromEmail),
+    error,
+  };
+}
+
+export interface EmailProviderConfig {
+  configured: boolean;
+  provider: string;
+  providerLabel: string;
+  fromEmailMasked: string | null;
+  error: string | null;
+}
+
+export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): EmailProviderConfig {
+  const providerRaw = (env.EMAIL_PROVIDER || "").trim().toLowerCase();
+  const sg = getSendGridConfig(env);
+
+  if (providerRaw === "none" || providerRaw === "disabled") {
+    return {
+      configured: false,
+      provider: "none",
+      providerLabel: "Not Configured",
+      fromEmailMasked: null,
+      error: "Transactional email provider is not configured.",
+    };
+  }
+
+  if ((!providerRaw || providerRaw === "sendgrid") && sg.configured) {
+    return {
+      configured: true,
+      provider: "sendgrid",
+      providerLabel: "SendGrid",
+      fromEmailMasked: sg.fromEmailMasked,
+      error: null,
+    };
+  }
+
+  if (providerRaw && providerRaw !== "sendgrid") {
+    return {
+      configured: false,
+      provider: providerRaw,
+      providerLabel: `${providerRaw} (not connected)`,
+      fromEmailMasked: null,
+      error: `Email provider "${providerRaw}" adapter is not connected yet.`,
+    };
+  }
+
+  return {
+    configured: false,
+    provider: "none",
+    providerLabel: "Not Configured",
+    fromEmailMasked: null,
+    error: "No transactional email provider configured. Add supported provider credentials in .env.local to enable email alerts.",
+  };
+}
+
+export async function sendTransactionalEmail(
+  toEmail: string | null | undefined,
+  subject: string,
+  textBody: string
+): Promise<ChannelDispatchOutcome> {
+  const providerCfg = getEmailProviderConfig();
+  const recipient = (toEmail || "").trim();
+
+  if (!providerCfg.configured) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "not_configured",
+      deliveryStatus: "not_configured",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      detail: `Not Configured — ${providerCfg.error || "Transactional email provider is not connected."}`,
+    };
+  }
+
+  if (providerCfg.provider === "sendgrid") {
+    return sendSendGridEmail(toEmail, subject, textBody);
+  }
+
+  return {
+    channel: "email",
+    alertCode: "email",
+    status: "not_configured",
+    deliveryStatus: "not_configured",
+    twilioSid: null,
+    httpStatus: null,
+    recipient: recipient || null,
+    detail: `Not Configured — Email provider "${providerCfg.provider}" is not connected.`,
+  };
+}
+
+export async function sendSendGridEmail(
+  toEmail: string | null | undefined,
+  subject: string,
+  textBody: string
+): Promise<ChannelDispatchOutcome> {
+  const cfg = getSendGridConfig();
+  const recipient = (toEmail || "").trim();
+
+  if (!cfg.configured) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "not_configured",
+      deliveryStatus: "not_configured",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      detail: `Not Configured — ${cfg.error || "Set SENDGRID_API_KEY and SENDGRID_FROM_EMAIL in .env.local."}`,
+    };
+  }
+  if (!isValidEmail(recipient)) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "skipped",
+      deliveryStatus: "skipped",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      detail: "No valid supervisor email configured for this field.",
+    };
+  }
+
+  try {
+    sgMail.setApiKey(cfg.apiKey);
+    const escapedHtml = textBody
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\n/g, "<br/>");
+    const [resp] = await sgMail.send({
+      to: recipient,
+      from: cfg.fromEmail,
+      subject,
+      text: textBody,
+      html: `<div style="font-family:sans-serif;line-height:1.5;color:#1b4332"><p>${escapedHtml}</p></div>`,
+    });
+    const code = resp?.statusCode ?? 202;
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "sent",
+      deliveryStatus: "accepted",
+      twilioSid: null,
+      httpStatus: code,
+      recipient,
+      detail: `HTTP ${code} — Accepted by SendGrid`,
+    };
+  } catch (err) {
+    const e = err as {
+      code?: number;
+      message?: string;
+      response?: {
+        statusCode?: number;
+        body?: { errors?: Array<{ message?: string }> };
+      };
+    };
+    const httpStatus =
+      typeof e?.response?.statusCode === "number"
+        ? e.response.statusCode
+        : typeof e?.code === "number"
+          ? e.code
+          : 502;
+    const sgErrors = e?.response?.body?.errors
+      ?.map((x) => x?.message)
+      .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+      .join("; ");
+    const detailMsg = sgErrors || e?.message || "SendGrid send failed";
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "failed",
+      deliveryStatus: "failed",
+      twilioSid: null,
+      httpStatus,
+      recipient,
+      detail: `SendGrid HTTP ${httpStatus}: ${detailMsg}`.slice(0, 300),
+    };
+  }
+}
+
+export async function loadFarmOwnerSmsProfile(
+  farmerId: number,
+  farmRecordId: number
+): Promise<FarmOwnerSmsProfile | null> {
+  const row = await queryOne<{
+    farm_record_id: number;
+    owner_id: number;
+    farmer_name: string;
+    mobile: string | null;
+    mobile_verified: boolean | null;
+    sms_opt_in: boolean | null;
+  }>(
+    `SELECT ch.id AS farm_record_id,
+            f.id AS owner_id,
+            f.farmer_name,
+            f.mobile,
+            COALESCE(f.mobile_verified, FALSE) AS mobile_verified,
+            COALESCE(f.sms_opt_in, FALSE) AS sms_opt_in
+       FROM crop_history ch
+       JOIN farms f ON f.id = ch.farm_id
+      WHERE ch.id = $1 AND ch.farm_id = $2
+      LIMIT 1`,
+    [farmRecordId, farmerId]
+  ).catch(() => null);
+
+  if (!row) return null;
+  return {
+    farmRecordId: row.farm_record_id,
+    ownerId: row.owner_id,
+    farmerName: row.farmer_name,
+    mobile: row.mobile,
+    mobileVerified: Boolean(row.mobile_verified),
+    smsOptIn: Boolean(row.sms_opt_in),
+  };
+}
+
+export async function loadFieldAlertSettings(
+  farmerId: number,
+  farmRecordId: number
+): Promise<AlertThresholds> {
+  const row = await queryOne<AlertThresholds>(
+    `SELECT moisture_low_threshold, moisture_high_threshold, heat_stress_temp_c,
+            rain_skip_mm, ml_confidence_min, push_enabled, sms_enabled,
+            sms_phone, email_enabled, supervisor_email
+       FROM alert_notification_settings
+      WHERE farmer_id = $1 AND farm_record_id = $2
+      LIMIT 1`,
+    [farmerId, farmRecordId]
+  ).catch(() => null);
+
+  const farmerRow = await queryOne<{ mobile: string | null }>(
+    `SELECT mobile FROM farms WHERE id = $1 LIMIT 1`,
+    [farmerId]
+  ).catch(() => null);
+
+  if (row) {
+    return {
+      ...row,
+      // Use saved per-field SMS number when set, otherwise farm owner's registered mobile
+      sms_phone: row.sms_phone || farmerRow?.mobile || null,
+    };
+  }
+
+  return {
+    ...DEFAULT_ALERT_THRESHOLDS,
+    sms_phone: farmerRow?.mobile ?? null,
+  };
+}
+
+export async function logDelivery(
+  farmerId: number,
+  farmRecordId: number,
+  channel: "push" | "sms" | "email",
+  alertCode: string,
+  severity: string,
+  recipient: string | null,
+  message: string,
+  status: DeliveryStatus,
+  httpStatus: number | null,
+  providerResponse: string,
+  options?: { twilioSid?: string | null; deliveryStatus?: string | null }
+) {
+  await execute(
+    `INSERT INTO notification_delivery_logs
+       (farmer_id, farm_record_id, channel, alert_code, severity, recipient, message, status, http_status, provider_response, twilio_sid, delivery_status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [
+      farmerId,
+      farmRecordId,
+      channel,
+      alertCode,
+      severity,
+      recipient,
+      message.slice(0, 1000),
+      status,
+      httpStatus,
+      providerResponse.slice(0, 500),
+      options?.twilioSid ?? null,
+      options?.deliveryStatus ?? status,
+    ]
+  ).catch(() => undefined);
+}
+
+const ALL_ALERT_CODES: TriggeredFieldAlert["code"][] = [
+  "low_moisture",
+  "high_moisture",
+  "heat_stress",
+  "rain_skip",
+  "ml_irrigation_needed",
+];
+
+export async function evaluateAndDispatchAlertsForField(
+  farmerId: number,
+  input: AlertEvaluationInput
+): Promise<{
+  alerts: TriggeredFieldAlert[];
+  suppressedAlerts: Array<{ code: string; reason: string }>;
+  outcomes: ChannelDispatchOutcome[];
+}> {
+  // Enforce farm ownership before sending any notifications
+  const owner = await loadFarmOwnerSmsProfile(farmerId, input.farmRecordId);
+  if (!owner) {
+    throw new Error("Farm ownership check failed.");
+  }
+
+  const settings = await loadFieldAlertSettings(farmerId, input.farmRecordId);
+  const triggered = evaluateFieldAlertTriggers(input, settings);
+  const triggeredCodes = new Set(triggered.map((a) => a.code));
+
+  // Resolve any alert codes no longer triggered
+  const resolvedCodes = ALL_ALERT_CODES.filter((c) => !triggeredCodes.has(c));
+  if (resolvedCodes.length > 0) {
+    await execute(
+      `UPDATE active_field_alerts
+          SET resolved_at = NOW()
+        WHERE farmer_id = $1 AND farm_record_id = $2
+          AND alert_code = ANY($3::text[])
+          AND resolved_at IS NULL`,
+      [farmerId, input.farmRecordId, resolvedCodes]
+    ).catch(() => undefined);
+  }
+
+  if (triggered.length === 0) {
+    return { alerts: [], suppressedAlerts: [], outcomes: [] };
+  }
+
+  const actionable: TriggeredFieldAlert[] = [];
+  const suppressedAlerts: Array<{ code: string; reason: string }> = [];
+
+  for (const alert of triggered) {
+    const existing = await queryOne<{ last_sent_at: string | null }>(
+      `SELECT last_sent_at::text
+         FROM active_field_alerts
+        WHERE farmer_id = $1 AND farm_record_id = $2 AND alert_code = $3 AND resolved_at IS NULL
+        LIMIT 1`,
+      [farmerId, input.farmRecordId, alert.code]
+    ).catch(() => null);
+
+    if (existing?.last_sent_at) {
+      suppressedAlerts.push({
+        code: alert.code,
+        reason: `Already alerted for this unresolved condition at ${new Date(existing.last_sent_at).toLocaleString()}.`,
+      });
+    } else {
+      actionable.push(alert);
+    }
+  }
+
+  if (actionable.length === 0) {
+    return { alerts: triggered, suppressedAlerts, outcomes: [] };
+  }
+
+  const outcomes: ChannelDispatchOutcome[] = [];
+  const subs = settings.push_enabled
+    ? await query<{ endpoint: string; p256dh: string; auth: string }>(
+        `SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE farmer_id = $1`,
+        [farmerId]
+      ).catch(() => [])
+    : [];
+
+  for (const alert of actionable) {
+    let anySent = false;
+
+    if (settings.push_enabled) {
+      const pushRes = await sendWebPushToSubscriptions(subs, {
+        title: alert.title,
+        body: alert.message,
+        url: "/alerts",
+        tag: `bhoomi-${input.farmRecordId}-${alert.code}`,
+        severity: alert.severity,
+      });
+      for (const ep of pushRes.expiredEndpoints) {
+        await execute(`DELETE FROM push_subscriptions WHERE endpoint = $1`, [ep]).catch(() => undefined);
+      }
+      const vapid = getVapidConfig();
+      const status: DeliveryStatus =
+        pushRes.sent > 0
+          ? "sent"
+          : !vapid.configured
+            ? "not_configured"
+            : subs.length === 0
+              ? "skipped"
+              : "failed";
+      if (status === "sent") anySent = true;
+      const outcome: ChannelDispatchOutcome = {
+        channel: "push",
+        alertCode: alert.code,
+        status,
+        deliveryStatus: status,
+        httpStatus: pushRes.httpStatus,
+        recipient: pushRes.recipientSummary,
+        detail: pushRes.detail,
+        requiresResubscribe: pushRes.requiresResubscribe,
+      };
+      outcomes.push(outcome);
+      await logDelivery(
+        farmerId,
+        input.farmRecordId,
+        "push",
+        alert.code,
+        alert.severity,
+        outcome.recipient,
+        alert.message,
+        status,
+        pushRes.httpStatus,
+        pushRes.detail
+      );
+    }
+
+    if (settings.sms_enabled) {
+      const smsBody = formatFarmAlertSms(input, alert, owner.farmerName);
+      const targetPhone = settings.sms_phone || owner.mobile;
+      let smsRes: ChannelDispatchOutcome;
+      if (!owner.smsOptIn && !settings.sms_phone) {
+        smsRes = {
+          channel: "sms",
+          alertCode: alert.code,
+          status: "skipped",
+          deliveryStatus: "skipped",
+          twilioSid: null,
+          httpStatus: null,
+          recipient: maskPhoneNumber(targetPhone),
+          detail: "Skipped — Enable SMS Opt-In Consent in Alerts or Profile to receive SMS alerts.",
+        };
+      } else {
+        smsRes = await sendTwilioSms(targetPhone, smsBody);
+        smsRes.alertCode = alert.code;
+        if (smsRes.recipient) smsRes.recipient = maskPhoneNumber(smsRes.recipient);
+      }
+
+      if (smsRes.status === "sent") anySent = true;
+      outcomes.push(smsRes);
+      await logDelivery(
+        farmerId,
+        input.farmRecordId,
+        "sms",
+        alert.code,
+        alert.severity,
+        smsRes.recipient,
+        smsBody,
+        smsRes.status,
+        smsRes.httpStatus,
+        smsRes.detail,
+        { twilioSid: smsRes.twilioSid, deliveryStatus: smsRes.deliveryStatus }
+      );
+    }
+
+    if (settings.email_enabled) {
+      const emailRes = await sendTransactionalEmail(
+        settings.supervisor_email,
+        `[BHOOMI] ${alert.title}`,
+        `${alert.message}\n\nFarm Record ID: ${input.farmRecordId}\nOpen BHOOMI: /alerts`
+      );
+      emailRes.alertCode = alert.code;
+      if (emailRes.status === "sent") anySent = true;
+      outcomes.push(emailRes);
+      await logDelivery(
+        farmerId,
+        input.farmRecordId,
+        "email",
+        alert.code,
+        alert.severity,
+        emailRes.recipient,
+        alert.message,
+        emailRes.status,
+        emailRes.httpStatus,
+        emailRes.detail,
+        { deliveryStatus: emailRes.deliveryStatus }
+      );
+    }
+
+    if (anySent) {
+      await execute(
+        `INSERT INTO active_field_alerts
+           (farmer_id, farm_record_id, alert_code, severity, first_triggered_at, last_sent_at, resolved_at, last_message)
+         VALUES ($1,$2,$3,$4,NOW(),NOW(),NULL,$5)
+         ON CONFLICT (farmer_id, farm_record_id, alert_code)
+         DO UPDATE SET
+           severity = EXCLUDED.severity,
+           last_sent_at = NOW(),
+           resolved_at = NULL,
+           last_message = EXCLUDED.last_message`,
+        [farmerId, input.farmRecordId, alert.code, alert.severity, alert.message.slice(0, 1000)]
+      ).catch(() => undefined);
+    }
+  }
+
+  return { alerts: actionable, suppressedAlerts, outcomes };
+}

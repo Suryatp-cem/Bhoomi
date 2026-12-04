@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector } from "@/components/FarmSelector";
 import { useI18n } from "@/lib/i18n";
 import { required } from "@/lib/validation";
 
@@ -207,25 +208,21 @@ function Page() {
 
   return (
     <AppShell title="Sensor Registration">
-      <div className="mx-auto max-w-4xl">
+      <div className="mx-auto max-w-4xl space-y-6">
+        {farmRecords.length > 0 && (
+          <FarmSelector
+            farms={farmRecords}
+            selectedFarmId={selectedRecordId}
+            onSelect={(id) => {
+              setSelectedRecordId(id ?? "");
+              setFormError("");
+            }}
+          />
+        )}
         <form onSubmit={submit} className="card p-6 sm:p-8">
           <h2 className="text-xl font-black text-[var(--forest)]">{t.sensor.title}</h2>
           <p className="mt-1 text-sm text-[var(--ink)]/70">{t.sensor.intro}</p>
-          <p className="mt-2 text-xs text-amber-900 bg-amber-50 rounded-lg p-2">Select the specific farm record to register sensors for. Each farm record keeps its own sensors and readings. Saving stores the full sensor set shown for the selected farm record.</p>
-          {farmRecords.length > 1 && (
-            <div className="mt-4">
-              <label className="label">Farm record</label>
-              <select className="field" value={selectedRecordId} onChange={(e) => setSelectedRecordId(e.target.value ? Number(e.target.value) : "")}>
-                <option value="">Select farm record...</option>
-                {farmRecords.map((r) => (
-                  <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>
-                ))}
-              </select>
-            </div>
-          )}
-          {farmRecords.length <= 1 && farmRecords[0] && (
-            <div className="mt-3 text-sm rounded-lg bg-[var(--cream)] p-3"><b>Farm record:</b> {farmRecords[0].farm_name || farmName}{farmRecords[0].location ? ` · ${farmRecords[0].location}` : ""}</div>
-          )}
+          <p className="mt-2 text-xs text-amber-900 bg-amber-50 rounded-lg p-2">Select a farm above to register sensors for it. Each farm record keeps its own sensors and readings.</p>
           {formError && <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>}
 
           {(farmRecords.length <= 1 || selectedRecordId !== "") && (
@@ -267,7 +264,7 @@ function Page() {
                           <label className="label">Current Reading Value (optional, validated if provided)</label>
                           <input className="field" type="text" value={s.readingValue} onChange={(e) => update(s.id, "readingValue", e.target.value)} placeholder="e.g. 45 for soil moisture %" />
                           {re && re.status !== "valid" && <p className="err mt-1">{re.error || `Invalid ${s.sensorType} reading`}</p>}
-                          {re && re.status === "valid" && <p className="mt-1 text-sm font-semibold text-green-700">{`Valid: ${re.value}${re.unit}`}</p>}
+                          {re && re.status === "valid" && <p className="mt-1 text-sm font-semibold text-amber-700">{`Valid: ${re.value}${re.unit}`}</p>}
                         </div>
                       </div>
                     </div>

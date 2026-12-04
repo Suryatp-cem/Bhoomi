@@ -1,0 +1,122 @@
+{
+  "experiment": "bhoomi-irrigation-models",
+  "runs": [
+    {
+      "run_id": "05bfa3406eac416eadc489d2c473e0da",
+      "experiment": "bhoomi-irrigation-models",
+      "model_name": "bhoomi-volume-random_forest",
+      "model_type": "RandomForestRegressor",
+      "version": "2.1.0",
+      "registered_version": "1",
+      "params": {
+        "model": "random_forest",
+        "data_hash_sha256": "3ff196765dab",
+        "rows": 1428
+      },
+      "metrics": {
+        "val_mae": 0.6465380989532272,
+        "val_rmse": 1.6984826894437635,
+        "val_r2": 0.9212934740578155,
+        "holdout_mae": 0.5368660646705664,
+        "holdout_rmse": 1.2117401763085347,
+        "holdout_r2": 0.9491373868410228
+      },
+      "tags": {
+        "task": "irrigation_volume_prediction",
+        "framework": "scikit-learn"
+      },
+      "artifact_path": "/Users/suryatp/Desktop/BHOOMI/ml-model/v2/bhoomi_volume_random_forest.pkl",
+      "registered_model_name": "bhoomi_volume_random_forest",
+      "mlflow_logged": true,
+      "recorded_at_utc": "2026-12-03T13:48:30.394075+00:00"
+    },
+    {
+      "run_id": "f9c9968103024e63b9855966afe7d4e2",
+      "experiment": "bhoomi-irrigation-models",
+      "model_name": "bhoomi-volume-hist_gradient_boosting",
+      "model_type": "HistGradientBoostingRegressor",
+      "version": "2.1.0",
+      "registered_version": "1",
+      "params": {
+        "model": "hist_gradient_boosting",
+        "data_hash_sha256": "3ff196765dab",
+        "rows": 1428
+      },
+      "metrics": {
+        "val_mae": 0.7634027042660606,
+        "val_rmse": 1.5936909918514575,
+        "val_r2": 0.93070582491949,
+        "holdout_mae": 0.6263937100389861,
+        "holdout_rmse": 1.2597642186962703,
+        "holdout_r2": 0.9450258919517177
+      },
+      "tags": {
+        "task": "irrigation_volume_prediction",
+        "framework": "scikit-learn"
+      },
+      "artifact_path": "/Users/suryatp/Desktop/BHOOMI/ml-model/v2/bhoomi_volume_hist_gradient_boosting.pkl",
+      "registered_model_name": "bhoomi_volume_hist_gradient_boosting",
+      "mlflow_logged": true,
+      "recorded_at_utc": "2026-12-03T13:48:32.332032+00:00"
+    },
+    {
+      "run_id": "a3db1f741a56489181d9513d42796273",
+      "experiment": "bhoomi-irrigation-models",
+      "model_name": "bhoomi-volume-lightgbm",
+      "model_type": "LGBMRegressor",
+      "version": "2.1.0",
+      "registered_version": "1",
+      "params": {
+        "model": "lightgbm",
+        "data_hash_sha256": "3ff196765dab",
+        "rows": 1428
+      },
+      "metrics": {
+        "val_mae": 0.7114758996565287,
+        "val_rmse": 1.7001167389945517,
+        "val_r2": 0.921141959732849,
+        "holdout_mae": 0.551810087937294,
+        "holdout_rmse": 1.0032639910906989,
+        "holdout_r2": 0.9651333595018362
+      },
+      "tags": {
+        "task": "irrigation_volume_prediction",
+        "framework": "scikit-learn"
+      },
+      "artifact_path": "/Users/suryatp/Desktop/BHOOMI/ml-model/v2/bhoomi_volume_lightgbm.pkl",
+      "registered_model_name": "bhoomi_volume_lightgbm",
+      "mlflow_logged": true,
+      "recorded_at_utc": "2026-12-03T13:48:34.106291+00:00"
+    },
+    {
+      "run_id": "35619c235a1e4e6b93259f7f546c00af",
+      "experiment": "bhoomi-irrigation-models",
+      "model_name": "bhoomi-volume-lstm",
+      "model_type": "PyTorchLSTM",
+      "version": "2.1.0-lstm",
+      "registered_version": "1",
+      "params": {
+        "model": "lstm",
+        "seq_len": 14,
+        "epochs": 35,
+        "data_hash_sha256": "3ff196765dab"
+      },
+      "metrics": {
+        "val_mae": 1.3956810235977173,
+        "val_rmse": 3.2592386833498317,
+        "val_r2": 0.7122330665588379,
+        "holdout_mae": 1.314509630203247,
+        "holdout_rmse": 3.1028518110880294,
+        "holdout_r2": 0.6636141538619995
+      },
+      "tags": {
+        "task": "irrigation_volume_prediction",
+        "framework": "pytorch"
+      },
+      "artifact_path": "/Users/suryatp/Desktop/BHOOMI/ml-model/v2/bhoomi_irrigation_volume_lstm.pt",
+      "registered_model_name": "bhoomi_volume_lstm",
+      "mlflow_logged": true,
+      "recorded_at_utc": "2026-12-03T13:48:37.934933+00:00"
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector } from "@/components/FarmSelector";
 import { TrendChart } from "@/components/TrendChart";
 
 type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
@@ -90,20 +91,18 @@ function Page() {
       <div className="space-y-6">
         <div className="card p-5">
           <h2 className="text-xl font-black text-[var(--forest)]">Field monitoring</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">View conditions for a specific farm record. Each farm record has its own sensors and readings.</p>
-          {farmRecords.length > 1 && (
-            <div className="mt-3 max-w-md">
-              <label className="label">Farm record</label>
-              <select className="field" value={selectedRecordId} onChange={(e) => setSelectedRecordId(e.target.value ? Number(e.target.value) : "")}>
-                <option value="">Select farm record...</option>
-                {farmRecords.map((r) => <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>)}
-              </select>
-            </div>
-          )}
-          {selected && <p className="mt-2 text-sm text-[var(--forest)]"><b>Selected:</b> {selected.farm_name || "Farm"}{selected.location ? ` · ${selected.location}` : ""}</p>}
+          <p className="mt-1 text-sm text-[var(--ink)]/70">Select a farm below to view its sensors and latest field conditions.</p>
         </div>
 
-        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm record to view field monitoring data.</p>}
+        {farmRecords.length > 0 && (
+          <FarmSelector
+            farms={farmRecords}
+            selectedFarmId={selectedRecordId}
+            onSelect={(id) => setSelectedRecordId(id ?? "")}
+          />
+        )}
+
+        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view field monitoring data.</p>}
 
         {!needsSelection && !displayLoading && displayReadings.length === 0 && (
           <div className="rounded-xl border border-dashed border-[var(--leaf)]/40 bg-[var(--leaf-light)] p-4 text-sm text-[var(--forest)]">

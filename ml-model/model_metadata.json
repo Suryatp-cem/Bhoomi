@@ -1,0 +1,202 @@
+{
+  "project": "BHOOMI",
+  "created_utc": "2026-11-19T13:23:44.717416+00:00",
+  "python_version": "3.13.18",
+  "sklearn_version": "1.6.1",
+  "dataset_file": "BHOOMI_irrigation_prediction_with_labels(1).csv",
+  "dataset_rows": 34136,
+  "dataset_columns": [
+    "zone_id",
+    "ts",
+    "soil_moisture",
+    "soil_temperature_0-7cm",
+    "soil_temperature_7-18cm",
+    "ec",
+    "ph",
+    "weather_temp",
+    "weather_humidity",
+    "weather_rain",
+    "weather_pressure",
+    "weather_wind_speed",
+    "weather_radiation",
+    "irrigation_duration_minutes",
+    "water_vol_past_4h",
+    "target_point_24h",
+    "irrigation_needed"
+  ],
+  "post_decision_fields_excluded": true,
+  "target_label_audit": {
+    "best_tested_moisture_threshold": 30.0,
+    "best_threshold_agreement": 1.0,
+    "threshold_like": true,
+    "warning": "Confirm label provenance. High threshold agreement suggests labels may be rule-generated."
+  },
+  "classification_model": {
+    "file": "bhoomi_irrigation_classifier_provisional.pkl",
+    "model_name": "Logistic Regression",
+    "target": "irrigation_needed",
+    "feature_names": [
+      "zone_id",
+      "soil_moisture",
+      "soil_temperature_0-7cm",
+      "soil_temperature_7-18cm",
+      "ec",
+      "ph",
+      "weather_temp",
+      "weather_humidity",
+      "weather_rain",
+      "weather_pressure",
+      "weather_wind_speed",
+      "weather_radiation"
+    ],
+    "target_classes": [
+      0,
+      1
+    ],
+    "status": "PROVISIONAL \u2013 target labels may be threshold-derived",
+    "validation_results": [
+      {
+        "model": "Logistic Regression",
+        "val_accuracy": 1.0,
+        "val_precision": 1.0,
+        "val_recall": 1.0,
+        "val_f1": 1.0,
+        "val_roc_auc": 1.0
+      },
+      {
+        "model": "Gradient Boosting",
+        "val_accuracy": 1.0,
+        "val_precision": 1.0,
+        "val_recall": 1.0,
+        "val_f1": 1.0,
+        "val_roc_auc": 1.0
+      },
+      {
+        "model": "Decision Tree",
+        "val_accuracy": 1.0,
+        "val_precision": 1.0,
+        "val_recall": 1.0,
+        "val_f1": 1.0,
+        "val_roc_auc": 1.0
+      },
+      {
+        "model": "Random Forest",
+        "val_accuracy": 1.0,
+        "val_precision": 1.0,
+        "val_recall": 1.0,
+        "val_f1": 1.0,
+        "val_roc_auc": 1.0
+      },
+      {
+        "model": "Extra Trees",
+        "val_accuracy": 1.0,
+        "val_precision": 1.0,
+        "val_recall": 1.0,
+        "val_f1": 1.0,
+        "val_roc_auc": 1.0
+      },
+      {
+        "model": "LightGBM",
+        "val_accuracy": 1.0,
+        "val_precision": 1.0,
+        "val_recall": 1.0,
+        "val_f1": 1.0,
+        "val_roc_auc": 1.0
+      },
+      {
+        "model": "XGBoost",
+        "val_accuracy": 1.0,
+        "val_precision": 1.0,
+        "val_recall": 1.0,
+        "val_f1": 1.0,
+        "val_roc_auc": 1.0
+      },
+      {
+        "model": "SVM",
+        "val_accuracy": 0.991701244813278,
+        "val_precision": 1.0,
+        "val_recall": 0.9874585023976392,
+        "val_f1": 0.9936896807720861,
+        "val_roc_auc": 0.9999350622736827
+      },
+      {
+        "model": "Dummy (most frequent)",
+        "val_accuracy": 0.338296314376373,
+        "val_precision": 0.0,
+        "val_recall": 0.0,
+        "val_f1": 0.0,
+        "val_roc_auc": 0.5
+      }
+    ]
+  },
+  "regression_model": {
+    "file": "bhoomi_future_moisture_regressor.pkl",
+    "model_name": "XGBoost",
+    "target": "target_point_24h",
+    "feature_names": [
+      "zone_id",
+      "soil_moisture",
+      "soil_temperature_0-7cm",
+      "soil_temperature_7-18cm",
+      "ec",
+      "ph",
+      "weather_temp",
+      "weather_humidity",
+      "weather_rain",
+      "weather_pressure",
+      "weather_wind_speed",
+      "weather_radiation"
+    ],
+    "status": "EXPERIMENTAL \u2013 confirm target_point_24h is a valid future observed target",
+    "validation_results": [
+      {
+        "model": "Persistence baseline (current moisture)",
+        "val_MAE": 1.1281425433243837,
+        "val_RMSE": 2.8087262467387006,
+        "val_R2": 0.9903433171476257
+      },
+      {
+        "model": "XGBoost",
+        "val_MAE": 1.5628365965217736,
+        "val_RMSE": 2.710673728805429,
+        "val_R2": 0.9910057773013508
+      },
+      {
+        "model": "Decision Tree",
+        "val_MAE": 1.57785049935894,
+        "val_RMSE": 3.063408954119074,
+        "val_R2": 0.988512669982704
+      },
+      {
+        "model": "HistGradientBoosting",
+        "val_MAE": 1.6029538448818306,
+        "val_RMSE": 2.7610737508676237,
+        "val_R2": 0.9906682056904069
+      },
+      {
+        "model": "Random Forest",
+        "val_MAE": 1.6310029240933133,
+        "val_RMSE": 3.056604540221352,
+        "val_R2": 0.9885636443971706
+      },
+      {
+        "model": "Extra Trees",
+        "val_MAE": 2.0718607367034414,
+        "val_RMSE": 3.532655732378344,
+        "val_R2": 0.984723925222729
+      },
+      {
+        "model": "Gradient Boosting",
+        "val_MAE": 2.0768790908514485,
+        "val_RMSE": 3.166767817881802,
+        "val_R2": 0.9877244322168155
+      },
+      {
+        "model": "Ridge",
+        "val_MAE": 3.414172098228763,
+        "val_RMSE": 4.291891523271103,
+        "val_R2": 0.9774520731823804
+      }
+    ]
+  }
+}

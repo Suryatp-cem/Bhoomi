@@ -78,7 +78,7 @@ export default function LoginPage() {
             <div className="animate-fade-up max-w-lg">
               <span className="glass-panel inline-flex rounded-full px-3 py-1 text-xs font-bold tracking-wide">BHOOMI</span>
               <h1 className="mt-4 text-4xl font-black leading-tight xl:text-5xl">{t.login.welcome}</h1>
-              <p className="mt-3 max-w-md text-green-50/95 text-base leading-relaxed">
+              <p className="mt-3 max-w-md text-amber-50/95 text-base leading-relaxed">
                 {(t.login as { dbAuth?: string }).dbAuth || "Login checks your mobile number and password from the BHOOMI database."}
               </p>
             </div>

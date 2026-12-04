@@ -4,6 +4,7 @@ import { AlertTriangle, FileWarning, Info, Leaf, Radio } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { extraDicts, fmt } from "@/translations/dashboardExtras";
 import { TrendChart } from "@/components/TrendChart";
+import { WaterUsageRecharts, type ScheduleWaterPoint } from "@/components/WaterUsageRecharts";
 
 type Range = "24h" | "7d" | "30d";
 type Metric = "moisture" | "airTemperature" | "humidity";
@@ -33,7 +34,7 @@ const LEVEL_STYLE: Record<Level, { dot: string; pill: string }> = {
   unknown: { dot: "#9ca3af", pill: "bg-gray-100 text-gray-700" },
 };
 
-export function DashboardExtras({ hasFarm }: { hasFarm: boolean }) {
+export function DashboardExtras({ hasFarm, farmRecordId }: { hasFarm: boolean; farmRecordId?: number | "" }) {
   const { lang, t } = useI18n();
   const x = extraDicts[lang];
   const [range, setRange] = useState<Range>("24h");
@@ -42,12 +43,23 @@ export function DashboardExtras({ hasFarm }: { hasFarm: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(() => Date.now());
+  const [schedulePoints, setSchedulePoints] = useState<ScheduleWaterPoint[]>([]);
 
   const load = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true);
     try {
-      const r = await fetch(`/api/sensors/summary?range=${range}`, { cache: "no-store" });
+      const q = farmRecordId !== undefined && farmRecordId !== "" ? `&farmRecordId=${farmRecordId}` : "";
+      const [r, sr] = await Promise.all([
+        fetch(`/api/sensors/summary?range=${range}${q}`, { cache: "no-store" }),
+        fetch(`/api/irrigation-schedule?limit=100${q}`, { cache: "no-store" }).catch(() => null),
+      ]);
       const j = await r.json().catch(() => null);
+      const sj = await sr?.json().catch(() => null);
+      if (sj?.ok && Array.isArray(sj.schedules)) {
+        setSchedulePoints(sj.schedules as ScheduleWaterPoint[]);
+      } else {
+        setSchedulePoints([]);
+      }
       if (!r.ok || !j?.ok) {
         setError(j?.code === "needs_migration" ? "migrate" : "error");
         setData(null);
@@ -61,7 +73,7 @@ export function DashboardExtras({ hasFarm }: { hasFarm: boolean }) {
       setLoading(false);
       setNow(Date.now());
     }
-  }, [range]);
+  }, [range, farmRecordId]);
 
   useEffect(() => {
     if (!hasFarm) return;
@@ -161,6 +173,8 @@ export function DashboardExtras({ hasFarm }: { hasFarm: boolean }) {
           <p className="mt-1 text-xs text-[var(--ink)]/60">{x.chart.average} {range === "30d" ? x.chart.day : x.chart.hour}</p>
         </div>
       </div>
+
+      <WaterUsageRecharts items={schedulePoints} loading={loading} />
 
       {data && data.alerts.length > 0 && (
         <div className="card p-6">

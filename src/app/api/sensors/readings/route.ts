@@ -9,6 +9,7 @@ import {
 } from "@/lib/sensorValidation";
 import { getSessionFarmer } from "@/lib/auth";
 import { isInvalidFarmRecord, resolveFarmRecordId } from "@/lib/farmRecord";
+import { writeSensorPointToInflux } from "@/lib/timeseries";
 
 function csvCell(v: unknown): string {
   if (v === null || v === undefined) return "";
@@ -110,6 +111,21 @@ export async function POST(req: Request) {
         v.recordedAt,
       ],
     );
+
+    void writeSensorPointToInflux({
+      farmId: farmer.farmerId,
+      farmRecordId,
+      sensorId,
+      source,
+      qualityFlag: v.qualityFlag,
+      recordedAtIso: v.recordedAt,
+      moisture: n.moisture,
+      soilTemperature: n.soil_temperature,
+      airTemperature: n.air_temperature,
+      humidity: n.humidity,
+      waterLevel: n.water_level,
+      rainfall: n.rainfall,
+    });
 
     return NextResponse.json(
       {

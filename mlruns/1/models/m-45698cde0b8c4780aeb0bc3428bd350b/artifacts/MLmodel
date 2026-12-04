@@ -1,0 +1,23 @@
+artifact_path: /Users/suryatp/Desktop/BHOOMI/mlruns/1/models/m-45698cde0b8c4780aeb0bc3428bd350b/artifacts
+flavors:
+  python_function:
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.sklearn
+    model_path: model.pkl
+    predict_fn: predict
+    python_version: 3.13.6
+  sklearn:
+    code: null
+    pickled_model: model.pkl
+    serialization_format: cloudpickle
+    sklearn_version: 1.6.1
+    skops_trusted_types: null
+mlflow_version: 3.18.0
+model_id: m-45698cde0b8c4780aeb0bc3428bd350b
+model_size_bytes: 849580
+model_uuid: m-45698cde0b8c4780aeb0bc3428bd350b
+prompts: null
+run_id: 6ed990b275564d3bbed6ea5442b04f7d
+utc_time_created: '2026-12-03 13:47:31.438564'

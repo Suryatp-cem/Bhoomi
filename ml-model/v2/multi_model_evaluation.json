@@ -1,0 +1,73 @@
+{
+  "dataset": "/Users/suryatp/Desktop/BHOOMI/data/sample_irrigation_dataset.csv",
+  "data_hash_sha256": "3ff196765dab1ae100c4a6384f47090c78d05ebf5ee9a3fac57ad102773cdf1a",
+  "rows": 1428,
+  "target": "water_mm",
+  "trained_at_utc": "2026-12-03T13:48:26.887858+00:00",
+  "models": {
+    "random_forest": {
+      "val": {
+        "mae": 0.6465380989532272,
+        "rmse": 1.6984826894437635,
+        "r2": 0.9212934740578155
+      },
+      "holdout": {
+        "mae": 0.5368660646705664,
+        "rmse": 1.2117401763085347,
+        "r2": 0.9491373868410228
+      },
+      "artifact": "/Users/suryatp/Desktop/BHOOMI/ml-model/v2/bhoomi_volume_random_forest.pkl",
+      "mlflow_run_id": "05bfa3406eac416eadc489d2c473e0da",
+      "mlflow_logged": true,
+      "registered_version": "1"
+    },
+    "hist_gradient_boosting": {
+      "val": {
+        "mae": 0.7634027042660606,
+        "rmse": 1.5936909918514575,
+        "r2": 0.93070582491949
+      },
+      "holdout": {
+        "mae": 0.6263937100389861,
+        "rmse": 1.2597642186962703,
+        "r2": 0.9450258919517177
+      },
+      "artifact": "/Users/suryatp/Desktop/BHOOMI/ml-model/v2/bhoomi_volume_hist_gradient_boosting.pkl",
+      "mlflow_run_id": "f9c9968103024e63b9855966afe7d4e2",
+      "mlflow_logged": true,
+      "registered_version": "1"
+    },
+    "lightgbm": {
+      "val": {
+        "mae": 0.7114758996565287,
+        "rmse": 1.7001167389945517,
+        "r2": 0.921141959732849
+      },
+      "holdout": {
+        "mae": 0.551810087937294,
+        "rmse": 1.0032639910906989,
+        "r2": 0.9651333595018362
+      },
+      "artifact": "/Users/suryatp/Desktop/BHOOMI/ml-model/v2/bhoomi_volume_lightgbm.pkl",
+      "mlflow_run_id": "a3db1f741a56489181d9513d42796273",
+      "mlflow_logged": true,
+      "registered_version": "1"
+    },
+    "lstm": {
+      "val": {
+        "mae": 1.3956810235977173,
+        "rmse": 3.2592386833498317,
+        "r2": 0.7122330665588379
+      },
+      "holdout": {
+        "mae": 1.314509630203247,
+        "rmse": 3.1028518110880294,
+        "r2": 0.6636141538619995
+      },
+      "artifact": "/Users/suryatp/Desktop/BHOOMI/ml-model/v2/bhoomi_irrigation_volume_lstm.pt",
+      "mlflow_run_id": "35619c235a1e4e6b93259f7f546c00af",
+      "mlflow_logged": true,
+      "registered_version": "1"
+    }
+  }
+}

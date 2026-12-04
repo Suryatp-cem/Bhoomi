@@ -6,19 +6,26 @@ import { Eye, EyeOff } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n";
-import { isMobile, required } from "@/lib/validation";
+import { isMobile, normalizeMobileE164, required } from "@/lib/validation";
 import { setAuthUser } from "@/lib/demoAuth";
 import type { Lang } from "@/types";
 
 export default function RegisterPage() {
   const { t, lang } = useI18n();
   const router = useRouter();
-  const [f, setF] = useState({ name: "", mobile: "", password: "", village: "", district: "", state: "", preferredLanguage: lang as Lang });
+  const [f, setF] = useState({ name: "", countryCode: "+91", mobile: "", password: "", village: "", district: "", state: "", preferredLanguage: lang as Lang, smsConsent: true });
   const [show, setShow] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
-  const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const set = (k: string, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
+
+  const resolvedMobile = () => {
+    const raw = f.mobile.trim();
+    if (!raw) return "";
+    if (raw.startsWith("+")) return raw;
+    return `${f.countryCode}${raw.replace(/\D/g, "")}`;
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,7 +34,9 @@ export default function RegisterPage() {
     (["name", "mobile", "password", "village", "district", "state", "preferredLanguage"] as const).forEach((k) => {
       if (!required(f[k])) err[k] = t.common.required;
     });
-    if (!isMobile(f.mobile)) err.mobile = t.common.invalidMobile;
+    const fullMobile = resolvedMobile();
+    const normalized = normalizeMobileE164(fullMobile);
+    if (!isMobile(fullMobile) || !normalized) err.mobile = t.common.invalidMobile;
     if (f.password.length < 8) err.password = t.common.required;
     setErrors(err);
     if (Object.keys(err).length) return;
@@ -36,7 +45,7 @@ export default function RegisterPage() {
       const res = await fetch("/api/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(f),
+        body: JSON.stringify({ ...f, mobile: normalized }),
       });
       let data: { ok?: boolean; error?: string; farmerId?: number; name?: string } = {};
       try { data = await res.json(); } catch {}
@@ -95,10 +104,29 @@ export default function RegisterPage() {
               <input className="field" value={f.name} onChange={(e) => set("name", e.target.value)} />
               {errors.name && <p className="err">{errors.name}</p>}
             </div>
-            {/* Mobile */}
+            {/* Mobile with country code */}
             <div>
               <label className="label">{t.register.mobile}</label>
-              <input className="field" inputMode="numeric" value={f.mobile} onChange={(e) => set("mobile", e.target.value)} />
+              <div className="flex gap-2">
+                <select
+                  aria-label="Country code"
+                  className="field w-24 shrink-0"
+                  value={f.countryCode}
+                  onChange={(e) => set("countryCode", e.target.value)}
+                >
+                  <option value="+91">+91</option>
+                  <option value="+1">+1</option>
+                  <option value="+44">+44</option>
+                  <option value="+971">+971</option>
+                </select>
+                <input
+                  className="field flex-1"
+                  inputMode="tel"
+                  placeholder="9876543210 or +919876543210"
+                  value={f.mobile}
+                  onChange={(e) => set("mobile", e.target.value)}
+                />
+              </div>
               {errors.mobile && <p className="err">{errors.mobile}</p>}
             </div>
             {/* Password with show/hide */}
@@ -151,6 +179,18 @@ export default function RegisterPage() {
                 <option value="hi">हिन्दी</option>
                 <option value="kn">ಕನ್ನಡ</option>
               </select>
+            </div>
+            {/* SMS Notification Consent */}
+            <div className="sm:col-span-2">
+              <label className="flex items-start gap-2.5 rounded-xl border border-[var(--forest)]/15 bg-[var(--cream)]/50 p-3 text-xs font-semibold text-[var(--forest)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={f.smsConsent}
+                  onChange={(e) => set("smsConsent", e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[var(--forest)]"
+                />
+                <span>I agree to receive SMS irrigation and soil moisture alerts on my registered mobile number. (You can change this anytime in Profile or Alerts.)</span>
+              </label>
             </div>
             {/* Actions */}
             <div className="sm:col-span-2 mt-2 flex flex-wrap gap-3">

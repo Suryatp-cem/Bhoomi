@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FarmSelector } from "@/components/FarmSelector";
 import { TrendChart } from "@/components/TrendChart";
 
 type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
@@ -129,28 +130,30 @@ function History() {
     <AppShell>
       <div className="space-y-6">
         <div className="card p-5">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex-1">
               <h2 className="text-xl font-black text-[var(--forest)]">Historical sensor readings</h2>
-              <p className="mt-1 text-sm text-[var(--ink)]/70">Stored sensor data for the selected farm record. A “–” value means that measurement was not recorded.</p>
-              {farmRecords.length > 1 && (
-                <div className="mt-3 max-w-md">
-                  <label className="label">Farm record</label>
-                  <select className="field" value={selectedRecordId} onChange={(e) => { setSelectedRecordId(e.target.value ? Number(e.target.value) : ""); setPage(1); }}>
-                    <option value="">Select farm record...</option>
-                    {farmRecords.map((r) => <option key={r.id} value={r.id}>{r.farm_name || "Farm"}{r.location ? ` — ${r.location}` : ""}{r.crop_name ? ` (${r.crop_name})` : ""}</option>)}
-                  </select>
-                </div>
-              )}
+              <p className="mt-1 text-sm text-[var(--ink)]/70">Select a farm below to inspect stored sensor readings and trends. A “–” value means that measurement was not recorded.</p>
             </div>
-            <a href={exportHref} className={`btn-outline ${needsSelection ? "pointer-events-none opacity-50" : ""}`}>
+            <a href={exportHref} className={`btn-outline shrink-0 ${needsSelection ? "pointer-events-none opacity-50" : ""}`}>
               <Download size={16} />
               Export CSV
             </a>
           </div>
         </div>
 
-        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm record to view its sensor history.</p>}
+        {farmRecords.length > 0 && (
+          <FarmSelector
+            farms={farmRecords}
+            selectedFarmId={selectedRecordId}
+            onSelect={(id) => {
+              setSelectedRecordId(id ?? "");
+              setPage(1);
+            }}
+          />
+        )}
+
+        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view its sensor history.</p>}
         {displayError && !needsSelection && <p className="rounded-xl bg-red-50 p-4 text-sm font-semibold text-red-800">{displayError}</p>}
         {displayLoading && !needsSelection && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading historical readings...</p>}
 

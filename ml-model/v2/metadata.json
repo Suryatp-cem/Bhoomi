@@ -1,0 +1,161 @@
+{
+  "model_name": "BHOOMI soil-moisture-24h (hist_gradient_boosting)",
+  "version": "2.0.0",
+  "target": "soil_moisture at ts + 24 hours",
+  "target_column": "target_24h",
+  "forecast_hours": 24,
+  "tolerance_minutes": 30,
+  "model_type": "HistGradientBoostingRegressor",
+  "features": [
+    "soil_moisture",
+    "soil_temperature_0-7cm",
+    "soil_temperature_7-18cm",
+    "ec",
+    "ph",
+    "weather_temp",
+    "weather_humidity",
+    "weather_rain",
+    "weather_pressure",
+    "weather_wind_speed",
+    "weather_radiation",
+    "irrigation_duration_minutes",
+    "water_vol_past_4h",
+    "soil_moisture_lag1",
+    "soil_moisture_lag2",
+    "soil_moisture_diff1",
+    "hour",
+    "month",
+    "day_of_year",
+    "time_since_last_irrigation_h",
+    "zone_id"
+  ],
+  "numeric_features": [
+    "soil_moisture",
+    "soil_temperature_0-7cm",
+    "soil_temperature_7-18cm",
+    "ec",
+    "ph",
+    "weather_temp",
+    "weather_humidity",
+    "weather_rain",
+    "weather_pressure",
+    "weather_wind_speed",
+    "weather_radiation",
+    "irrigation_duration_minutes",
+    "water_vol_past_4h",
+    "soil_moisture_lag1",
+    "soil_moisture_lag2",
+    "soil_moisture_diff1",
+    "hour",
+    "month",
+    "day_of_year",
+    "time_since_last_irrigation_h"
+  ],
+  "categorical_features": [
+    "zone_id"
+  ],
+  "data_source": "/Users/suryatp/Downloads/BHOOMI_irrigation_prediction_with_labels.csv",
+  "data_hash_sha256": "534a4eabf831ade642ccbb1539f1530e84570d321bd7f619d02678890d47502c",
+  "data_rows": 29854,
+  "training_rows_train": 19405,
+  "training_rows_val": 4478,
+  "training_rows_holdout": 5971,
+  "random_state": 42,
+  "libraries": {
+    "sklearn": "1.6.1",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1"
+  },
+  "training_timestamp_utc": "2026-11-19T05:37:22.524819+00:00",
+  "metrics": {
+    "persistence_val": {
+      "mae": 1.1225993747208576,
+      "rmse": 2.7466330031426947,
+      "r2": 0.990557209369158
+    },
+    "persistence_holdout": {
+      "mae": 0.4529392061631218,
+      "rmse": 1.1767118645867616,
+      "r2": 0.9971044965749527
+    },
+    "random_forest": {
+      "val": {
+        "mae": 1.5380290544281983,
+        "rmse": 3.27549090505342,
+        "r2": 0.986570746007961
+      },
+      "holdout": {
+        "mae": 7.91918167970083,
+        "rmse": 11.384236617450581,
+        "r2": 0.7289860501134624
+      },
+      "by_sector": [
+        {
+          "zone": "Zone 1",
+          "n": 214,
+          "mae": 0.6955355747266513,
+          "rmse": 0.9671644990560547,
+          "r2": -0.8321478396775304
+        },
+        {
+          "zone": "Zone 2",
+          "n": 2872,
+          "mae": 1.0520613545182926,
+          "rmse": 1.2205967933992985,
+          "r2": -2.907577360784267
+        },
+        {
+          "zone": "Zone 4",
+          "n": 2885,
+          "mae": 15.291185090580802,
+          "rmse": 16.330295188488485,
+          "r2": -23.66261173004181
+        }
+      ]
+    },
+    "hist_gradient_boosting": {
+      "val": {
+        "mae": 1.5629194259594583,
+        "rmse": 3.1413711414200436,
+        "r2": 0.9876479912241364
+      },
+      "holdout": {
+        "mae": 8.700182477684473,
+        "rmse": 11.815798063127568,
+        "r2": 0.7080490193311784
+      },
+      "by_sector": [
+        {
+          "zone": "Zone 1",
+          "n": 214,
+          "mae": 0.9632908075015093,
+          "rmse": 1.168032135869915,
+          "r2": -1.6722027363453948
+        },
+        {
+          "zone": "Zone 2",
+          "n": 2872,
+          "mae": 1.5099863783118368,
+          "rmse": 1.744405907361028,
+          "r2": -6.981016944020492
+        },
+        {
+          "zone": "Zone 4",
+          "n": 2885,
+          "mae": 16.431876763583038,
+          "rmse": 16.90629086939809,
+          "r2": -25.4330738146991
+        }
+      ]
+    }
+  },
+  "best_model": "hist_gradient_boosting",
+  "beats_persistence": false,
+  "limitations": [
+    "Target constructed via time-based alignment (+/-30 min tolerance); exact 24h measurement not guaranteed.",
+    "Zone 4 moisture values are consistently high (~75%) suggesting possible sensor offset or different soil/crop; model may not generalise to other sectors.",
+    "Irrigation features are coarse (duration, 4h volume); no water application timing precision.",
+    "Offline metrics only; not scientifically validated for field deployment.",
+    "Soil moisture in percent (%); physical bounds 0-100 assumed from sensor range."
+  ]
+}

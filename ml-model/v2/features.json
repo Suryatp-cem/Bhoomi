@@ -1,0 +1,53 @@
+{
+  "features": [
+    "soil_moisture",
+    "soil_temperature_0-7cm",
+    "soil_temperature_7-18cm",
+    "ec",
+    "ph",
+    "weather_temp",
+    "weather_humidity",
+    "weather_rain",
+    "weather_pressure",
+    "weather_wind_speed",
+    "weather_radiation",
+    "irrigation_duration_minutes",
+    "water_vol_past_4h",
+    "soil_moisture_lag1",
+    "soil_moisture_lag2",
+    "soil_moisture_diff1",
+    "hour",
+    "month",
+    "day_of_year",
+    "time_since_last_irrigation_h",
+    "zone_id"
+  ],
+  "numeric_features": [
+    "soil_moisture",
+    "soil_temperature_0-7cm",
+    "soil_temperature_7-18cm",
+    "ec",
+    "ph",
+    "weather_temp",
+    "weather_humidity",
+    "weather_rain",
+    "weather_pressure",
+    "weather_wind_speed",
+    "weather_radiation",
+    "irrigation_duration_minutes",
+    "water_vol_past_4h",
+    "soil_moisture_lag1",
+    "soil_moisture_lag2",
+    "soil_moisture_diff1",
+    "hour",
+    "month",
+    "day_of_year",
+    "time_since_last_irrigation_h"
+  ],
+  "categorical_features": [
+    "zone_id"
+  ],
+  "target": "target_24h",
+  "forecast_hours": 24,
+  "model": "hist_gradient_boosting"
+}
