@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import * as webpush from "web-push";
 import twilio from "twilio";
-import sgMail from "@sendgrid/mail";
+import { Resend } from "resend";
 import { execute, query, queryOne } from "@/lib/db";
 import { normalizeMobileE164 } from "@/lib/validation";
 
@@ -17,8 +17,9 @@ const RUNTIME_NOTIF_KEYS = new Set([
   "TWILIO_FROM_NUMBER",
   "TWILIO_TO_PHONE_NUMBER",
   "EMAIL_PROVIDER",
-  "SENDGRID_API_KEY",
-  "SENDGRID_FROM_EMAIL",
+  "RESEND_API_KEY",
+  "RESEND_FROM_EMAIL",
+  "VERIFIED_FROM_EMAIL",
 ]);
 
 export function getRuntimeNotificationEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -651,7 +652,7 @@ export async function refreshTwilioDeliveryStatuses(farmerId: number): Promise<v
   }
 }
 
-export interface SendGridConfigStatus {
+export interface ResendConfigStatus {
   configured: boolean;
   apiKey: string;
   fromEmail: string;
@@ -673,13 +674,13 @@ function maskEmail(email: string | null | undefined): string | null {
   return `${prefix}***@${domain}`;
 }
 
-export function getSendGridConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): SendGridConfigStatus {
-  const apiKey = (env.SENDGRID_API_KEY || "").trim();
-  const fromEmail = (env.SENDGRID_FROM_EMAIL || "").trim();
+export function getResendConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): ResendConfigStatus {
+  const apiKey = (env.RESEND_API_KEY || "").trim();
+  const fromEmail = (env.RESEND_FROM_EMAIL || env.VERIFIED_FROM_EMAIL || "").trim();
 
   const missing: string[] = [];
-  if (!apiKey) missing.push("SENDGRID_API_KEY");
-  if (!fromEmail) missing.push("SENDGRID_FROM_EMAIL");
+  if (!apiKey) missing.push("RESEND_API_KEY");
+  if (!fromEmail) missing.push("RESEND_FROM_EMAIL (or VERIFIED_FROM_EMAIL)");
 
   const validFrom = !fromEmail || isValidEmail(fromEmail);
   const configured = missing.length === 0 && validFrom;
@@ -687,7 +688,7 @@ export function getSendGridConfig(env: NodeJS.ProcessEnv = getRuntimeNotificatio
     missing.length > 0
       ? `Missing ${missing.join(", ")} in .env.local.`
       : !validFrom
-        ? "SENDGRID_FROM_EMAIL is not a valid email address."
+        ? "RESEND_FROM_EMAIL / VERIFIED_FROM_EMAIL is not a valid email address."
         : null;
 
   return {
@@ -709,7 +710,7 @@ export interface EmailProviderConfig {
 
 export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): EmailProviderConfig {
   const providerRaw = (env.EMAIL_PROVIDER || "").trim().toLowerCase();
-  const sg = getSendGridConfig(env);
+  const resendCfg = getResendConfig(env);
 
   if (providerRaw === "none" || providerRaw === "disabled") {
     return {
@@ -721,17 +722,17 @@ export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotifi
     };
   }
 
-  if ((!providerRaw || providerRaw === "sendgrid") && sg.configured) {
+  if ((!providerRaw || providerRaw === "resend") && resendCfg.configured) {
     return {
       configured: true,
-      provider: "sendgrid",
-      providerLabel: "SendGrid",
-      fromEmailMasked: sg.fromEmailMasked,
+      provider: "resend",
+      providerLabel: "Resend",
+      fromEmailMasked: resendCfg.fromEmailMasked,
       error: null,
     };
   }
 
-  if (providerRaw && providerRaw !== "sendgrid") {
+  if (providerRaw && providerRaw !== "resend") {
     return {
       configured: false,
       provider: providerRaw,
@@ -741,13 +742,193 @@ export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotifi
     };
   }
 
+  if (providerRaw && providerRaw !== "resend") {
+    return {
+      configured: false,
+      provider: providerRaw,
+      providerLabel: `${providerRaw} (not connected)`,
+      fromEmailMasked: null,
+      error: `Email provider "${providerRaw}" adapter is not connected yet.`,
+    };
+  }
+
+  // providerRaw is "", undefined, or "resend" but resend is not configured
+  const resendHint =
+    providerRaw === "resend" ? " Set RESEND_API_KEY and RESEND_FROM_EMAIL in .env.local to connect resend." : "";
   return {
     configured: false,
     provider: "none",
     providerLabel: "Not Configured",
     fromEmailMasked: null,
-    error: "No transactional email provider configured. Add supported provider credentials in .env.local to enable email alerts.",
+    error: `No transactional email provider configured.${resendHint}`,
   };
+}
+
+function buildAlertHtml(
+  input: AlertEvaluationInput,
+  alert: TriggeredFieldAlert,
+  farmerName?: string | null
+): string {
+  const cropPart = input.cropName ? `${input.cropName} field` : "field";
+  const locationPart = input.farmName ? ` — ${input.farmName}` : "";
+  const moistureLine =
+    input.soilMoisture != null && Number.isFinite(input.soilMoisture)
+      ? `<p><strong>Soil Moisture:</strong> ${input.soilMoisture.toFixed(1)}%</p>`
+      : "<p><strong>Soil Moisture:</strong> Not available.</p>";
+  const tempLine =
+    input.airTemperature != null && Number.isFinite(input.airTemperature)
+      ? `<p><strong>Temperature:</strong> ${input.airTemperature.toFixed(1)}°C</p>`
+      : "<p><strong>Temperature:</strong> Not available.</p>";
+  const rainLine =
+    input.forecastRainMm != null && Number.isFinite(input.forecastRainMm)
+      ? `<p><strong>Rainfall Forecast:</strong> ${input.forecastRainMm.toFixed(1)} mm</p>`
+      : "<p><strong>Rainfall Forecast:</strong> Not available.</p>";
+  const mlLine =
+    input.mlIrrigationRequired != null
+      ? `<p><strong>ML Irrigation Prediction:</strong> ${input.mlIrrigationRequired ? "Irrigation required" : "No irrigation required"}${input.mlConfidence != null && Number.isFinite(input.mlConfidence) ? ` (Confidence: ${Math.round(input.mlConfidence * 100)}%)` : ""}</p>`
+      : "<p><strong>ML Irrigation Prediction:</strong> Not available.</p>";
+  const recParts: string[] = [];
+  if (input.recommendedLitres != null && Number.isFinite(input.recommendedLitres) && input.recommendedLitres > 0) {
+    recParts.push(`${Math.round(input.recommendedLitres).toLocaleString("en-IN")} L`);
+  }
+  if (input.recommendedMm != null && Number.isFinite(input.recommendedMm) && input.recommendedMm > 0) {
+    recParts.push(`${input.recommendedMm.toFixed(1)} mm`);
+  }
+  const recLine = recParts.length > 0 ? `<p><strong>Recommended Irrigation:</strong> ${recParts.join(" / ")}.</p>` : "";
+  const timestamp = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BHOOMI Farm Alert</title>
+</head>
+<body style="font-family:sans-serif;line-height:1.6;color:#1a202c;max-width:600px;margin:0 auto;padding:20px;background:#f7faf7">
+  <div style="background:#166534;color:#ffffff;padding:24px;border-radius:8px 8px 0 0;text-align:center">
+    <h1 style="margin:0;font-size:22px">BHOOMI Smart Irrigation</h1>
+    <p style="margin:4px 0 0;font-size:14px;opacity:0.9">Farm Alert Notification</p>
+  </div>
+  <div style="background:#ffffff;padding:24px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 8px 8px">
+    <h2 style="margin-top:0;color:#166534;font-size:18px">🚨 Farm Alert${locationPart}</h2>
+    <p><strong>Alert:</strong> ${alert.title}</p>
+    <p><strong>Severity:</strong> ${alert.severity}</p>
+    <p><strong>Reason:</strong> ${alert.reason}</p>
+    ${moistureLine}
+    ${tempLine}
+    ${rainLine}
+    ${mlLine}
+    ${recLine}
+    <p><strong>Recommended Action:</strong> Please check your irrigation schedule in BHOOMI.</p>
+    <p><strong>Date &amp; Time:</strong> ${timestamp}</p>
+    ${farmerName ? `<p><strong>To:</strong> ${farmerName}</p>` : ""}
+    <p style="margin-top:24px;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px">
+      This is an automated alert from BHOOMI Smart Irrigation System. Do not reply to this email.
+    </p>
+  </div>
+</body>
+</html>`;
+}
+
+export async function sendResendEmail(
+  toEmail: string | null | undefined,
+  subject: string,
+  textBody: string,
+  htmlBody?: string
+): Promise<ChannelDispatchOutcome> {
+  const cfg = getResendConfig();
+  const recipient = (toEmail || "").trim();
+
+  if (!cfg.configured) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "not_configured",
+      deliveryStatus: "not_configured",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      detail: `Not Configured — ${cfg.error || "Set RESEND_API_KEY and RESEND_FROM_EMAIL in .env.local."}`,
+    };
+  }
+  if (!isValidEmail(recipient)) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "skipped",
+      deliveryStatus: "skipped",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      detail: "No valid supervisor email configured for this field.",
+    };
+  }
+
+  try {
+    const resend = new Resend(cfg.apiKey);
+    const resp = await resend.emails.send({
+      from: cfg.fromEmail,
+      to: recipient,
+      subject,
+      text: textBody,
+      html: htmlBody,
+    });
+    const httpStatus = resp?.data?.id ? 200 : 500;
+    const error = (resp as { error?: { message?: string } })?.error;
+    if (error) {
+      return {
+        channel: "email",
+        alertCode: "email",
+        status: "failed",
+        deliveryStatus: "failed",
+        twilioSid: null,
+        httpStatus: 400,
+        recipient,
+        detail: `Resend error: ${error.message}`.slice(0, 300),
+      };
+    }
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "sent",
+      deliveryStatus: "accepted",
+      twilioSid: null,
+      httpStatus,
+      recipient,
+      detail: `HTTP ${httpStatus} — Accepted by Resend`,
+    };
+  } catch (err) {
+    const e = err as {
+      code?: number;
+      message?: string;
+      status?: number;
+      response?: { status?: number; body?: { message?: string; errors?: Array<{ message?: string }> } };
+    };
+    const httpStatus =
+      typeof e?.response?.status === "number"
+        ? e.response.status
+        : typeof e?.status === "number"
+          ? e.status
+          : typeof e?.code === "number"
+            ? e.code
+            : 502;
+    const body = e?.response?.body;
+    const resendErrors = body?.errors
+      ?.map((x) => x?.message)
+      .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+      .join("; ");
+    const detailMsg = resendErrors || body?.message || e?.message || "Resend send failed";
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "failed",
+      deliveryStatus: "failed",
+      twilioSid: null,
+      httpStatus,
+      recipient,
+      detail: `Resend HTTP ${httpStatus}: ${detailMsg}`.slice(0, 300),
+    };
+  }
 }
 
 export async function sendTransactionalEmail(
@@ -771,8 +952,8 @@ export async function sendTransactionalEmail(
     };
   }
 
-  if (providerCfg.provider === "sendgrid") {
-    return sendSendGridEmail(toEmail, subject, textBody);
+  if (providerCfg.provider === "resend") {
+    return sendResendEmail(toEmail, subject, textBody);
   }
 
   return {
@@ -785,97 +966,6 @@ export async function sendTransactionalEmail(
     recipient: recipient || null,
     detail: `Not Configured — Email provider "${providerCfg.provider}" is not connected.`,
   };
-}
-
-export async function sendSendGridEmail(
-  toEmail: string | null | undefined,
-  subject: string,
-  textBody: string
-): Promise<ChannelDispatchOutcome> {
-  const cfg = getSendGridConfig();
-  const recipient = (toEmail || "").trim();
-
-  if (!cfg.configured) {
-    return {
-      channel: "email",
-      alertCode: "email",
-      status: "not_configured",
-      deliveryStatus: "not_configured",
-      twilioSid: null,
-      httpStatus: null,
-      recipient: recipient || null,
-      detail: `Not Configured — ${cfg.error || "Set SENDGRID_API_KEY and SENDGRID_FROM_EMAIL in .env.local."}`,
-    };
-  }
-  if (!isValidEmail(recipient)) {
-    return {
-      channel: "email",
-      alertCode: "email",
-      status: "skipped",
-      deliveryStatus: "skipped",
-      twilioSid: null,
-      httpStatus: null,
-      recipient: recipient || null,
-      detail: "No valid supervisor email configured for this field.",
-    };
-  }
-
-  try {
-    sgMail.setApiKey(cfg.apiKey);
-    const escapedHtml = textBody
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/\n/g, "<br/>");
-    const [resp] = await sgMail.send({
-      to: recipient,
-      from: cfg.fromEmail,
-      subject,
-      text: textBody,
-      html: `<div style="font-family:sans-serif;line-height:1.5;color:#1b4332"><p>${escapedHtml}</p></div>`,
-    });
-    const code = resp?.statusCode ?? 202;
-    return {
-      channel: "email",
-      alertCode: "email",
-      status: "sent",
-      deliveryStatus: "accepted",
-      twilioSid: null,
-      httpStatus: code,
-      recipient,
-      detail: `HTTP ${code} — Accepted by SendGrid`,
-    };
-  } catch (err) {
-    const e = err as {
-      code?: number;
-      message?: string;
-      response?: {
-        statusCode?: number;
-        body?: { errors?: Array<{ message?: string }> };
-      };
-    };
-    const httpStatus =
-      typeof e?.response?.statusCode === "number"
-        ? e.response.statusCode
-        : typeof e?.code === "number"
-          ? e.code
-          : 502;
-    const sgErrors = e?.response?.body?.errors
-      ?.map((x) => x?.message)
-      .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
-      .join("; ");
-    const detailMsg = sgErrors || e?.message || "SendGrid send failed";
-    return {
-      channel: "email",
-      alertCode: "email",
-      status: "failed",
-      deliveryStatus: "failed",
-      twilioSid: null,
-      httpStatus,
-      recipient,
-      detail: `SendGrid HTTP ${httpStatus}: ${detailMsg}`.slice(0, 300),
-    };
-  }
 }
 
 export async function loadFarmOwnerSmsProfile(
@@ -1147,10 +1237,12 @@ export async function evaluateAndDispatchAlertsForField(
     }
 
     if (settings.email_enabled) {
-      const emailRes = await sendTransactionalEmail(
+      const emailHtml = buildAlertHtml(input, alert, owner.farmerName);
+      const emailRes = await sendResendEmail(
         settings.supervisor_email,
         `[BHOOMI] ${alert.title}`,
-        `${alert.message}\n\nFarm Record ID: ${input.farmRecordId}\nOpen BHOOMI: /alerts`
+        `${alert.message}\n\nFarm Record ID: ${input.farmRecordId}\nOpen BHOOMI: /alerts`,
+        emailHtml
       );
       emailRes.alertCode = alert.code;
       if (emailRes.status === "sent") anySent = true;

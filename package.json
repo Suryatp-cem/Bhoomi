@@ -19,7 +19,6 @@
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
-    "@sendgrid/mail": "^8.1.6",
     "jose": "^6.2.17",
     "lucide-react": "^1.70.0",
     "next": "16.4.5",
@@ -27,6 +26,7 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "recharts": "^3.11.3",
+    "resend": "^6.42.0",
     "sarvamai": "^1.1.23",
     "twilio": "^6.3.1",
     "web-push": "^4.0.0"

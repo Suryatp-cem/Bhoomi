@@ -7,12 +7,12 @@ import {
   evaluateFieldAlertTriggers,
   formatFarmAlertSms,
   getEmailProviderConfig,
-  getSendGridConfig,
+  getResendConfig,
   getTwilioConfig,
   getVapidConfig,
   isValidEmail,
   mapTwilioErrorMessage,
-  sendSendGridEmail,
+  sendResendEmail,
   sendTransactionalEmail,
   sendTwilioSms,
   sendWebPushToSubscriptions,
@@ -87,12 +87,12 @@ describe("Multi-channel Alert Thresholds & Delivery", () => {
     expect(alerts.find((a) => a.code === "ml_irrigation_needed")?.message).toContain("92% confidence");
   });
 
-  it("returns not_configured for missing Twilio/SendGrid credentials and validates VAPID keypair/subject", async () => {
+  it("returns not_configured for missing Twilio/Resend credentials and validates VAPID keypair/subject", async () => {
     delete process.env.TWILIO_ACCOUNT_SID;
     delete process.env.TWILIO_AUTH_TOKEN;
     delete process.env.TWILIO_FROM_NUMBER;
-    delete process.env.SENDGRID_API_KEY;
-    delete process.env.SENDGRID_FROM_EMAIL;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_FROM_EMAIL;
     delete process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
     delete process.env.VAPID_PRIVATE_KEY;
 
@@ -100,7 +100,7 @@ describe("Multi-channel Alert Thresholds & Delivery", () => {
     expect(sms.status).toBe("not_configured");
     expect(sms.detail).toContain("Not Configured");
 
-    const email = await sendSendGridEmail("sup@example.com", "Test", "Body");
+    const email = await sendResendEmail("sup@example.com", "Test", "Body");
     expect(email.status).toBe("not_configured");
     expect(email.detail).toContain("Not Configured");
 
@@ -206,8 +206,8 @@ describe("Multi-channel Alert Thresholds & Delivery", () => {
   });
 
   it("keeps modular email provider Not Configured until a supported provider is connected", async () => {
-    delete process.env.SENDGRID_API_KEY;
-    delete process.env.SENDGRID_FROM_EMAIL;
+    delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_FROM_EMAIL;
     delete process.env.EMAIL_PROVIDER;
 
     const modDefault = getEmailProviderConfig({ NODE_ENV: "test" });
@@ -223,24 +223,24 @@ describe("Multi-channel Alert Thresholds & Delivery", () => {
     expect(emailOutcome.detail).toContain("Not Configured");
   });
 
-  it("validates SendGrid config, masks sender email, and skips invalid supervisor emails", async () => {
-    const missingSg = getSendGridConfig({ NODE_ENV: "test" });
-    expect(missingSg.configured).toBe(false);
-    expect(missingSg.error).toContain("SENDGRID_API_KEY");
+  it("validates Resend config, masks sender email, and skips invalid supervisor emails", async () => {
+    const missingResend = getResendConfig({ NODE_ENV: "test" });
+    expect(missingResend.configured).toBe(false);
+    expect(missingResend.error).toContain("RESEND_API_KEY");
 
-    const validSg = getSendGridConfig({
+    const validResend = getResendConfig({
       NODE_ENV: "test",
-      SENDGRID_API_KEY: "SG.test_key_123",
-      SENDGRID_FROM_EMAIL: "alerts@bhoomi.example.com",
+      RESEND_API_KEY: "re_test_key_123",
+      RESEND_FROM_EMAIL: "alerts@bhoomi.example.com",
     });
-    expect(validSg.configured).toBe(true);
-    expect(validSg.fromEmailMasked).toBe("al***@bhoomi.example.com");
+    expect(validResend.configured).toBe(true);
+    expect(validResend.fromEmailMasked).toBe("al***@bhoomi.example.com");
     expect(isValidEmail("supervisor@bhoomi.org")).toBe(true);
     expect(isValidEmail("not-an-email")).toBe(false);
 
-    process.env.SENDGRID_API_KEY = "SG.test_key_123";
-    process.env.SENDGRID_FROM_EMAIL = "alerts@bhoomi.example.com";
-    const skippedEmail = await sendSendGridEmail("invalid-email", "Subject", "Body");
+    process.env.RESEND_API_KEY = "re_test_key_123";
+    process.env.RESEND_FROM_EMAIL = "alerts@bhoomi.example.com";
+    const skippedEmail = await sendResendEmail("invalid-email", "Subject", "Body");
     expect(skippedEmail.status).toBe("skipped");
     expect(skippedEmail.detail).toContain("supervisor email");
   });
