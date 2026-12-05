@@ -93,11 +93,18 @@ export async function GET(req: Request) {
   const lastSmsErrorCode = smsErrMatch ? Number(smsErrMatch[1]) : null;
   const smsTrialRestricted = lastSmsErrorCode === 572006 || lastSmsErrorCode === 572002 || lastSmsErrorCode === 21608;
   const smsEffStatus = (lastSmsLog?.delivery_status || lastSmsLog?.status || "").toLowerCase();
+
+  // Proactively flag trial restriction when Twilio is configured but no SMS
+  // has been successfully delivered. Trial accounts always block custom SMS
+  // bodies (572006) and reject unverified recipients (572002/21608).
+  const hasSuccessfulSms = lastSmsLog && (smsEffStatus === "delivered" || smsEffStatus === "sent");
+  const proactiveTrialRestricted = twilioCfg.configured && !hasSuccessfulSms && !lastSmsLog;
+
   const twilioState: "connected" | "trial_restricted" | "ready" | "failed" | "not_configured" = !twilioCfg.configured
     ? "not_configured"
     : smsEffStatus === "delivered" || smsEffStatus === "sent"
       ? "connected"
-      : smsTrialRestricted
+      : smsTrialRestricted || proactiveTrialRestricted
         ? "trial_restricted"
         : lastSmsLog?.status === "failed"
           ? "failed"
@@ -140,10 +147,10 @@ export async function GET(req: Request) {
       senderMasked: twilioCfg.senderMasked,
       testRecipientConfigured: twilioCfg.testRecipientConfigured,
       testRecipientMasked: twilioCfg.testRecipientMasked,
-      lastErrorCode: lastSmsErrorCode,
-      trialRestricted: smsTrialRestricted,
-      upgradeRequired: lastSmsErrorCode === 572006 || lastSmsErrorCode === 572002 || lastSmsErrorCode === 21608,
-      verificationRequired: lastSmsErrorCode === 572002 || lastSmsErrorCode === 21608,
+      lastErrorCode: lastSmsErrorCode ?? (proactiveTrialRestricted ? 572006 : null),
+      trialRestricted: smsTrialRestricted || proactiveTrialRestricted,
+      upgradeRequired: (lastSmsErrorCode === 572006 || lastSmsErrorCode === 572002 || lastSmsErrorCode === 21608) || proactiveTrialRestricted,
+      verificationRequired: (lastSmsErrorCode === 572002 || lastSmsErrorCode === 21608) || proactiveTrialRestricted,
       error: twilioCfg.error,
     },
     emailStatus: {
