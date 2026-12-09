@@ -341,6 +341,14 @@ Open **http://localhost:3000**.
 | GET | `/api/water-requirement` | FAO-56 estimate (`farmRecordId`) |
 | GET/POST | `/api/agronomic/*`, `/api/feedback/*` | Agronomic decision/settings and verified feedback (where enabled) |
 | GET | `/api/ml/dataset-summary` | Dataset/training summary (if available) |
+| GET | `/api/notifications/push-subscribe` | VAPID public key + push subscription status |
+| POST | `/api/notifications/push-subscribe` | Subscribe browser to push notifications |
+| DELETE | `/api/notifications/push-subscribe` | Unsubscribe browser from push notifications |
+| GET | `/api/notifications/settings` | Alert thresholds + channel status per farm record |
+| PUT | `/api/notifications/settings` | Save thresholds + channel preferences |
+| GET | `/api/notifications/dispatch` | Alert delivery logs + active/resolved alerts |
+| POST | `/api/notifications/dispatch` | Evaluate alerts or send test notification (push/SMS/email) |
+| POST | `/api/notifications/resolve` | Manually resolve an active field alert |
 
 ### FastAPI (default `http://127.0.0.1:8000`)
 | Method | Endpoint | Purpose |
