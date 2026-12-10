@@ -58,7 +58,12 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
   const extra = EXTRA_LABELS[lang] ?? EXTRA_LABELS.en;
 
   const logout = async () => {
-    try { await fetch("/api/logout", { method: "POST" }); } finally { clearAuth(); router.replace("/login"); }
+    try {
+      await fetch("/api/logout", { method: "POST", credentials: "include" });
+    } finally {
+      clearAuth();
+      router.replace("/login");
+    }
   };
 
   const titleKey = titleMap[pathname];
