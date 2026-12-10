@@ -309,16 +309,36 @@ Open **http://localhost:3000**.
 
 ---
 
-## 8) Main routes (UI)
+## 8) Main routes (UI) — module by module
 
-| Area | Route | Purpose |
-|---|---|---|
-| Public | `/`, `/register`, `/login` | Landing, signup, login |
-| Core | `/dashboard` | Overview and summaries |
-| Farm | `/farms`, `/farm-registration`, `/crop-information` | Records and crop context |
-| Monitoring | `/field-monitoring`, `/sensor-management`, `/sensor-history`, `/sensor-data-input`, `/weather` | Sensors and weather |
-| Irrigation | `/irrigation-prediction`, `/water-requirement`, `/irrigation-recommendations` | ML, FAO-56, recommendations |
-| Account | `/profile`, `/language-settings` | Profile and language |
+| Module | Route | What it does | Key APIs used |
+|---|---|---|---|
+| **Home / Landing** | `/` | Public landing page with navigation carousel and feature highlights. No auth required. | — |
+| **Auth** | `/register`, `/login`, `/logout` | Farmer registration, login, and session logout. Sets/clears the `bhoomi_session` httpOnly cookie. | `/api/register`, `/api/login`, `/api/logout` |
+| **Dashboard** | `/dashboard` | Farm overview: latest sensor readings, 24h summary, farm records, overdue irrigation sessions, quick actions. | `/api/me`, `/api/sensors/summary`, `/api/sensors`, `/api/sensors/readings`, `/api/crop-history`, `/api/irrigation-schedule/overdue` |
+| **Farms** | `/farms` | View current farm profile and full saved crop history for the account. | `/api/me`, `/api/crop-history` |
+| **Farm Registration** | `/farm-registration?recordId=<id>` or `?new=1` | Create or edit a farm/crop record (name, location, village, district, state, area, soil type, crop, stage, planting date, lat/lon). | `/api/farm` |
+| **Crop Information** | `/crop-information` | View and save crop details for the selected farm record; shows crop history list. | `/api/me`, `/api/crop-history`, `/api/farm` |
+| **Field Monitoring** | `/field-monitoring` | Real-time field status cards (moisture, soil temp, air temp, humidity, rainfall, water level) and trend charts from stored sensor readings. | `/api/crop-history`, `/api/sensors/summary`, `/api/sensors/readings` |
+| **Sensor Management** | `/sensor-management` | List registered sensors per farm record with status, location, installation date, and reading history. | `/api/crop-history`, `/api/sensors` |
+| **Sensor Registration** | `/sensor-registration` | Register new sensors (ID, name, type, location, installation date, status) linked to a farm record. | `/api/crop-history`, `/api/sensors` |
+| **Sensor Data Input** | `/sensor-data-input` | Submit validated sensor readings (moisture, temperatures, humidity, rainfall, water level) for a selected farm record. | `/api/crop-history`, `/api/sensor-data`, `/api/sensors` |
+| **Sensor History** | `/sensor-history` | Paginated, filterable history of all sensor readings with chart metric selection (moisture, air temperature, humidity, rainfall) and CSV download. | `/api/crop-history`, `/api/sensors/readings` |
+| **Weather** | `/weather` | Current weather and forecast per farm record/location via OpenWeatherMap; shows resolved location, temperature, humidity, rain, wind. | `/api/weather`, `/api/crop-history` |
+| **Water Requirement** | `/water-requirement` | FAO-56-based water requirement estimate (ETc = ET₀ × Kc, net/gross irrigation, volume in litres) with transparent missing-input reporting. | `/api/water-requirement`, `/api/crop-history` |
+| **Irrigation Prediction (ML)** | `/irrigation-prediction` | Trained LightGBM + Extra Trees irrigation decision: collects 18 model inputs, gets probability + mm + litres, shows assessment with confidence, 24h watering plan graph, what-if scenarios, and AI chatbot. | `/api/crop-history`, `/api/sensors/latest`, `/api/weather/model-inputs`, `/api/water-availability`, `/api/irrigation-history`, `/api/irrigation-assess`, `/api/irrigation-schedule/optimize`, `/api/ml/predict-irrigation`, `/api/ai/chat` |
+| **Irrigation Recommendations** | `/irrigation-recommendations` | Rule-based irrigation advisory (from sensor/weather summaries) plus separate ML context/results; signals presented distinctly. | `/api/crop-history`, `/api/sensors/summary`, `/api/irrigation-recommend` |
+| **Irrigation Schedule** | `/irrigation-schedule` | Create, edit, complete, and view irrigation schedule sessions (calendar/weekly/list views, status filters). Supports reschedule and missed-reason tracking. | `/api/crop-history`, `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]`, `/api/irrigation-schedule/[id]/complete`, `/api/irrigation-schedule/[id]/reschedule` |
+| **Today's Schedule** | `/today-schedule` | Today's irrigation slots with water usage charts, field report actions, and Sarvam voice controls. | `/api/crop-history`, `/api/sensors/summary`, `/api/irrigation-schedule` |
+| **Prediction History** | `/prediction-history` | Paginated, filterable history of all ML predictions (V1/V2/trained model) with detail view and CSV download. | `/api/crop-history`, `/api/prediction-history` |
+| **Alerts & Notifications** | `/alerts` | Multi-channel alert dashboard: active/resolved field alerts, per-farm thresholds, channel status (Web Push/SMS/Email), farmer contact settings, test notifications, delivery history. | `/api/notifications/push-subscribe`, `/api/notifications/settings`, `/api/notifications/dispatch`, `/api/notifications/resolve`, `/api/crop-history` |
+| **Profile** | `/profile` | Farmer profile: name, mobile, verification status, SMS consent, phone update with OTP. | `/api/me`, `/api/profile/phone` |
+| **Language Settings** | `/language-settings` | Choose UI language (English, Hindi, Kannada); saved on device. | — |
+| **Dataset Management** | `/dataset-management` | View imported/training dataset status, preview rows, and download CSV (when available). | `/api/ml/dataset-summary`, `/api/ml/training-data` |
+| **Reports** | `/reports/field` | Field report generation and export. | `/api/reports/field` |
+| **Farm Images** | `/farm-images` | Upload and view farm photos. | `/api/farm-images` |
+
+> **Auth guard:** All routes except `/`, `/register`, `/login` require a valid `bhoomi_session` cookie enforced by `src/middleware.ts`. Unauthenticated access redirects to `/login`.
 
 ---
 
@@ -358,6 +378,38 @@ Open **http://localhost:3000**.
 | POST | `/predict` | Legacy v1 (17 features, provisional) |
 | POST | `/predict-v2` | V2 classifier (12 features, provisional) |
 | POST | `/predict-v2-regressor` | Experimental regressor (12 features) |
+
+Exact paths/behavior: see `ml-service/main.py` and `ml-service/README.md`.
+
+### Next.js — Notification & schedule APIs
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET/POST/DELETE | `/api/notifications/push-subscribe` | VAPID public key + subscribe/unsubscribe browser push |
+| GET/PUT | `/api/notifications/settings` | Alert thresholds + channel preferences per farm record |
+| GET/POST | `/api/notifications/dispatch` | Evaluate/resolve alerts; send test push/SMS/email; list delivery logs |
+| POST | `/api/notifications/resolve` | Manually resolve an active field alert |
+| GET | `/api/irrigation-schedule` | List schedule sessions (farm-scoped, date filters) |
+| POST | `/api/irrigation-schedule` | Create a schedule session |
+| PATCH | `/api/irrigation-schedule/[id]` | Update schedule status / details |
+| POST | `/api/irrigation-schedule/[id]/complete` | Mark a schedule as completed |
+| POST | `/api/irrigation-schedule/[id]/reschedule` | Reschedule a missed/overdue session |
+| GET | `/api/irrigation-schedule/overdue` | Auto-mark and list overdue sessions |
+| GET | `/api/irrigation-schedule/stats` | Schedule performance stats by period |
+| POST | `/api/irrigation-schedule/missed-recommendations` | Get recommendation for a missed session |
+| POST | `/api/irrigation-schedule/optimize` | Optimize irrigation schedule (water, pump, rainfall) |
+| GET | `/api/water-availability` | Get farm water availability |
+| POST | `/api/water-availability` | Save farm water availability |
+| GET/POST | `/api/irrigation-history` | Last irrigation details per farm record |
+
+### FastAPI (default `http://127.0.0.1:8000`)
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Health and model load state |
+| GET | `/model-info` | Legacy model metadata (as implemented) |
+| POST | `/predict` | Legacy v1 (17 features, provisional) |
+| POST | `/predict-v2` | V2 classifier (12 features, provisional) |
+| POST | `/predict-v2-regressor` | Experimental regressor (12 features) |
+| POST | `/predict-irrigation` | Trained LightGBM + Extra Trees (18 features; threshold 0.30; mm + litres) |
 
 Exact paths/behavior: see `ml-service/main.py` and `ml-service/README.md`.
 
