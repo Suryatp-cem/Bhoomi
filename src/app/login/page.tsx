@@ -105,17 +105,28 @@ export default function LoginPage() {
 
         {/* Right panel - sign-in form */}
         <div className="relative flex items-center justify-center p-4 sm:p-8">
-          <div className="pointer-events-none absolute right-0 top-0 h-64 w-64 rounded-full bg-[var(--leaf)]/10 blur-[100px]" />
-          <div className="pointer-events-none absolute bottom-0 left-0 h-48 w-48 rounded-full bg-[var(--forest)]/10 blur-[100px]" />
+          {/* Decorative background elements */}
+          <div className="pointer-events-none absolute top-0 left-1/4 h-72 w-72 rounded-full bg-[var(--leaf)]/8 blur-[120px]" />
+          <div className="pointer-events-none absolute top-1/4 left-0 h-80 w-80 rounded-full bg-[var(--forest)]/6 blur-[120px]" />
+          <div className="pointer-events-none absolute bottom-0 right-0 h-72 w-72 rounded-full bg-[var(--leaf-light)]/30 blur-[120px]" />
+          <div className="pointer-events-none absolute left-0 top-1/3 h-64 w-64 rounded-full bg-[var(--water)]/8 blur-[100px]" />
+          <div className="pointer-events-none absolute right-1/3 bottom-1/4 h-56 w-56 rounded-full bg-[var(--soil)]/10 blur-[90px] animate-pulse" />
+          {/* Decorative leaf accents in corners */}
+          <div className="pointer-events-none absolute top-6 left-6 h-4 w-4 bg-[var(--leaf)] rounded-full opacity-60" />
+          <div className="pointer-events-none absolute bottom-6 right-6 h-4 w-4 bg-[var(--leaf)] rounded-full opacity-60" />
           <div className="w-full max-w-md animate-fade-up">
             <div className="mb-6 flex items-center justify-between lg:hidden">
               <Brand href="/" />
               <LanguageSwitcher onDark={false} />
             </div>
-            <div className="card p-6 sm:p-8">
-              <div className="hidden justify-end lg:flex">
-                <LanguageSwitcher onDark={false} />
-              </div>
+            <div className="card p-6 sm:p-8 relative overflow-hidden">
+              <div className="absolute top-0 left-0 h-1 w-full bg-gradient-to-r from-[var(--leaf)] via-transparent to-[var(--leaf)]" />
+              <div className="absolute top-0 left-0 h-2 w-full bg-[var(--forest)]/40" />
+              <div className="pointer-events-none absolute top-0 right-0 h-full w-full bg-gradient-to-br from-transparent via-[var(--leaf)]/5 to-transparent" />
+              <div className="relative z-10">
+                <div className="hidden justify-end lg:flex">
+                  <LanguageSwitcher onDark={false} />
+                </div>
               <div className="flex items-center gap-2 mb-2">
                 <div className="h-8 w-8 rounded-xl bg-[var(--leaf-light)] flex items-center justify-center">
                   <Leaf size={20} className="text-[var(--leaf)]" />
@@ -184,6 +195,8 @@ export default function LoginPage() {
                 {t.login.newFarmer}
                 <Link href="/register" className="font-bold text-[var(--leaf)] hover:text-[var(--forest)] transition-colors ml-1">Create account</Link>
               </p>
+              </div>
+              {/* /relative z-10 */}
             </div>
             <p className="mt-6 text-center text-xs text-[var(--ink)]/50">
               © BHOOMI Smart Irrigation — Farmer-first irrigation intelligence
