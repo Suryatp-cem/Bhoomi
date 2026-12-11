@@ -2,7 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Leaf, Sun, Cloud, Droplet, Sparkles } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n";
@@ -45,8 +45,8 @@ export default function LoginPage() {
             data.error === "not_found"
               ? t.login.notFound
               : data.error === "invalid"
-              ? t.login.invalid
-              : "Could not login. Please try again."
+                ? t.login.invalid
+                : "Could not login. Please try again."
           );
         }
         return;
@@ -67,46 +67,71 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-[var(--cream)]">
       <div className="grid min-h-screen lg:grid-cols-2">
-        {/* Left panel - image */}
+        {/* Left panel - hero farm scene */}
         <div className="relative hidden overflow-hidden lg:block">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/images/hero-farmer-checking.jpg" alt="" className="absolute inset-0 h-full w-full object-cover scale-105" />
-          <div className="absolute inset-0 bg-gradient-to-t from-[var(--forest)]/90 via-[var(--forest)]/45 to-[var(--forest)]/20" />
-          <div className="absolute -left-16 -top-16 h-64 w-64 rounded-full bg-[var(--leaf)]/20 blur-3xl animate-float" />
-          <div className="relative z-10 flex h-full flex-col justify-between p-10 text-white">
-            <div className="animate-fade-in"><Brand light href="/" /></div>
+          <img src="/images/hero-farmer-field.jpg" alt="" className="absolute inset-0 h-full w-full object-cover scale-105" />
+          <div className="absolute inset-0 bg-gradient-to-b from-[var(--forest)]/85 via-[var(--forest)]/55 to-[var(--forest)]/40" />
+          <div className="absolute inset-0 bg-[url('/images/hero-rural-landscape.jpg')] opacity-10 object-cover w-full h-full" />
+          {/* Decorative farm elements */}
+          <div className="absolute -top-16 -right-16 h-72 w-72 rounded-full bg-[var(--leaf)]/15 blur-[100px] animate-pulse" />
+          <div className="absolute -bottom-16 -left-16 h-64 w-64 rounded-full bg-[var(--water)]/10 blur-[100px] animate-pulse" />
+          <div className="absolute top-24 left-1/4 h-48 w-48 rounded-full bg-[var(--leaf)]/10 blur-[60px] animate-float" />
+          <div className="relative z-10 flex h-full flex-col justify-between p-12 text-white">
+            <div className="animate-fade-in">
+              <Brand light href="/" />
+            </div>
             <div className="animate-fade-up max-w-lg">
-              <span className="glass-panel inline-flex rounded-full px-3 py-1 text-xs font-bold tracking-wide">BHOOMI</span>
-              <h1 className="mt-4 text-4xl font-black leading-tight xl:text-5xl">{t.login.welcome}</h1>
-              <p className="mt-3 max-w-md text-amber-50/95 text-base leading-relaxed">
-                {(t.login as { dbAuth?: string }).dbAuth || "Login checks your mobile number and password from the BHOOMI database."}
+              <div className="inline-flex items-center gap-2 rounded-full bg-[var(--leaf)]/20 px-4 py-2 text-[var(--leaf-light)] font-bold text-xs tracking-wide border border-[var(--leaf)]/30 backdrop-blur-sm">
+                <Leaf size={16} />
+                <span>Smart Irrigation</span>
+              </div>
+              <h1 className="mt-5 text-5xl font-black leading-tight xl:text-6xl">{t.login.welcome}</h1>
+              <p className="mt-4 max-w-md text-[var(--leaf-light)]/90 text-base leading-relaxed">
+                Connect your farm to intelligent irrigation — moisture, weather, and ML-powered recommendations in one place.
               </p>
+              <div className="mt-8 flex items-center gap-3">
+                <div className="flex items-center gap-2 bg-white/10 px-3 py-2 rounded-lg border border-white/20 backdrop-blur-sm">
+                  <Sparkles size={14} className="text-[var(--leaf-light)]" />
+                  <span className="text-sm font-semibold">AI-powered predictions</span>
+                </div>
+                <div className="flex items-center gap-2 bg-white/10 px-3 py-2 rounded-lg border border-white/20 backdrop-blur-sm">
+                  <Droplet size={14} className="text-[var(--leaf-light)]" />
+                  <span className="text-sm font-semibold">Water-smart scheduling</span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Right panel - form */}
+        {/* Right panel - sign-in form */}
         <div className="relative flex items-center justify-center p-4 sm:p-8">
-          <div className="pointer-events-none absolute right-0 top-10 h-48 w-48 rounded-full bg-[var(--leaf)]/10 blur-3xl" />
-          <div className="pointer-events-none absolute bottom-10 left-0 h-40 w-40 rounded-full bg-[var(--water)]/10 blur-3xl" />
+          <div className="pointer-events-none absolute right-0 top-0 h-64 w-64 rounded-full bg-[var(--leaf)]/10 blur-[100px]" />
+          <div className="pointer-events-none absolute bottom-0 left-0 h-48 w-48 rounded-full bg-[var(--forest)]/10 blur-[100px]" />
           <div className="w-full max-w-md animate-fade-up">
-            {/* Mobile brand + language */}
             <div className="mb-6 flex items-center justify-between lg:hidden">
               <Brand href="/" />
               <LanguageSwitcher onDark={false} />
             </div>
-            <div className="card card-hover p-6 sm:p-8">
+            <div className="card p-6 sm:p-8">
               <div className="hidden justify-end lg:flex">
                 <LanguageSwitcher onDark={false} />
               </div>
-              <h2 className="mt-2 text-2xl font-black text-[var(--forest)] sm:text-3xl">{t.login.title}</h2>
-              <p className="mt-1.5 text-sm text-[var(--ink)]/70 leading-relaxed">
-                {(t.login as { dbAuth?: string }).dbAuth || "Login uses the password you set during registration."}
-              </p>
-              <form onSubmit={onSubmit} className="mt-6 space-y-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="h-8 w-8 rounded-xl bg-[var(--leaf-light)] flex items-center justify-center">
+                  <Leaf size={20} className="text-[var(--leaf)]" />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-black text-[var(--forest)] sm:text-3xl leading-tight">{t.login.title}</h2>
+                  <p className="text-sm text-[var(--ink)]/60 font-medium">Sign in to your BHOOMI farm account</p>
+                </div>
+              </div>
+              <form onSubmit={onSubmit} className="mt-6 space-y-5">
                 {/* Mobile */}
                 <div>
-                  <label className="label" htmlFor="mobile">{t.login.mobile}</label>
+                  <div className="flex items-center gap-2 mb-2">
+                    <label className="label" htmlFor="mobile">{t.login.mobile}</label>
+                    <span className="text-red-600 text-xs font-bold">+91</span>
+                  </div>
                   <input
                     id="mobile"
                     className="field"
@@ -115,12 +140,15 @@ export default function LoginPage() {
                     value={mobile}
                     onChange={(e) => setMobile(e.target.value)}
                     placeholder="9876543210"
+                    maxLength={10}
                   />
                   {errors.mobile && <p className="err">{errors.mobile}</p>}
                 </div>
                 {/* Password */}
                 <div>
-                  <label className="label" htmlFor="password">{t.login.password}</label>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="label" htmlFor="password">{t.login.password}</label>
+                  </div>
                   <div className="relative">
                     <input
                       id="password"
@@ -133,7 +161,7 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={() => setShow((v) => !v)}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)] transition-colors"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)] transition-colors"
                     >
                       {show ? (
                         <><EyeOff size={16} />{t.login.hide}</>
@@ -149,13 +177,17 @@ export default function LoginPage() {
                   <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700 animate-scale-in">{formError}</p>
                 )}
                 <button type="submit" disabled={busy} className="btn-primary w-full text-base disabled:opacity-60">
-                  {busy ? "..." : t.login.submit}
+                  {busy ? <><Sun size={18} className="animate-spin" /></> : t.login.submit}
                 </button>
               </form>
-              <p className="mt-5 text-center text-sm">
-                <Link href="/register" className="font-bold text-[var(--leaf)] hover:text-[var(--forest)] transition-colors">{t.login.newFarmer}</Link>
+              <p className="mt-6 text-center text-sm">
+                {t.login.newFarmer}
+                <Link href="/register" className="font-bold text-[var(--leaf)] hover:text-[var(--forest)] transition-colors ml-1">Create account</Link>
               </p>
             </div>
+            <p className="mt-6 text-center text-xs text-[var(--ink)]/50">
+              © BHOOMI Smart Irrigation — Farmer-first irrigation intelligence
+            </p>
           </div>
         </div>
       </div>
