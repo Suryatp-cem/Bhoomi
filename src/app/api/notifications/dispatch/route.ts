@@ -4,11 +4,14 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { getSessionFarmer } from "@/lib/auth";
 import { execute, query, queryOne } from "@/lib/db";
+import { sanitizeSmsErrorMessage } from "@/lib/smsUi";
 import { normalizeMobileE164 } from "@/lib/validation";
 import {
   type ChannelDispatchOutcome,
   type DeliveryStatus,
   evaluateAndDispatchAlertsForField,
+  getSmsProviderName,
+  getTextbeltConfig,
   getTwilioConfig,
   getVapidConfig,
   isValidEmail,
@@ -16,9 +19,10 @@ import {
   loadFieldAlertSettings,
   logDelivery,
   maskPhoneNumber,
+  refreshTextbeltDeliveryStatuses,
   refreshTwilioDeliveryStatuses,
+  sendAlertSms,
   sendTransactionalEmail,
-  sendTwilioSms,
   sendWebPushToSubscriptions,
 } from "@/lib/notifications";
 
@@ -40,8 +44,11 @@ export async function GET(req: Request) {
     if (!owned) return NextResponse.json({ ok: false, error: "Farm record not found." }, { status: 404 });
   }
 
-  // Refresh any queued/sent Twilio SMS delivery statuses from Twilio API
-  await refreshTwilioDeliveryStatuses(farmer.farmerId).catch(() => undefined);
+  // Refresh any pending Textbelt or Twilio SMS delivery statuses from upstream APIs
+  await Promise.all([
+    refreshTextbeltDeliveryStatuses(farmer.farmerId).catch(() => undefined),
+    refreshTwilioDeliveryStatuses(farmer.farmerId).catch(() => undefined),
+  ]);
 
   const logs = await query<Record<string, unknown>>(
     hasFarm
@@ -134,7 +141,22 @@ export async function GET(req: Request) {
       }
     : null;
 
-  return NextResponse.json({ ok: true, logs, activeAlerts, resolvedAlerts, fieldSnapshot });
+  const safeLogs = logs.map((row) => ({
+    ...row,
+    provider_response:
+      typeof row.provider_response === "string"
+        ? sanitizeSmsErrorMessage(row.provider_response)
+        : row.provider_response,
+  }));
+
+  return NextResponse.json({
+    ok: true,
+    smsProvider: getSmsProviderName(),
+    logs: safeLogs,
+    activeAlerts,
+    resolvedAlerts,
+    fieldSnapshot,
+  });
 }
 
 export async function POST(req: Request) {
@@ -185,6 +207,8 @@ export async function POST(req: Request) {
 
     if (body.mode === "test" || body.mode === "test_push" || body.mode === "test_sms" || body.mode === "test_email") {
       const settings = await loadFieldAlertSettings(farmer.farmerId, farmRecordId);
+      const smsProvider = getSmsProviderName();
+      const textbeltCfg = getTextbeltConfig();
       const twilioCfg = getTwilioConfig();
       const subs = await query<{ endpoint: string; p256dh: string; auth: string }>(
         `SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE farmer_id = $1`,
@@ -266,7 +290,9 @@ export async function POST(req: Request) {
 
         let smsRes: ChannelDispatchOutcome;
         if (useAuthorizedTest) {
-          if (!twilioCfg.testRecipientConfigured) {
+          const authTestPhone = smsProvider === "textbelt" ? textbeltCfg.testRecipient : twilioCfg.testRecipient;
+          const authTestOk = smsProvider === "textbelt" ? textbeltCfg.testRecipientConfigured : twilioCfg.testRecipientConfigured;
+          if (!authTestOk) {
             smsRes = {
               channel: "sms",
               alertCode: smsAlertCode,
@@ -278,7 +304,7 @@ export async function POST(req: Request) {
               detail: "Not Configured — Test recipient number is not configured on the server.",
             };
           } else {
-            smsRes = await sendTwilioSms(twilioCfg.testRecipient, smsMsg);
+            smsRes = await sendAlertSms(authTestPhone, smsMsg);
             smsRes.alertCode = smsAlertCode;
           }
         } else {
@@ -295,7 +321,7 @@ export async function POST(req: Request) {
               detail: "Skipped — SMS consent is not enabled for this farmer account.",
             };
           } else {
-            smsRes = await sendTwilioSms(directTargetPhone, smsMsg);
+            smsRes = await sendAlertSms(directTargetPhone, smsMsg);
             smsRes.alertCode = smsAlertCode;
           }
         }
@@ -344,7 +370,7 @@ export async function POST(req: Request) {
         );
       }
 
-      return NextResponse.json({ ok: true, mode: body.mode, outcomes });
+      return NextResponse.json({ ok: true, mode: body.mode, smsProvider, outcomes });
     }
 
     // Strictly evaluate latest data belonging ONLY to this selected farm_record_id
@@ -406,7 +432,41 @@ export async function POST(req: Request) {
       [farmer.farmerId, farmRecordId]
     ).catch(() => null);
 
-    if (!latestSensor && !latestPred && !latestForecast && !latestWeather && !waterAvailability) {
+    // Registered sensors & 24h reading health for sensor_failure alerts
+    const [registeredSensors, readingHealthStats] = await Promise.all([
+      query<{ sensor_id: string; sensor_name: string | null; status: string | null }>(
+        `SELECT sensor_id, sensor_name, status
+           FROM sensors
+          WHERE farm_id = $1 AND farm_record_id = $2`,
+        [farmer.farmerId, farmRecordId]
+      ).catch(() => []),
+      queryOne<{
+        last_valid_at: string | null;
+        total_24h: string;
+        invalid_24h: string;
+      }>(
+        `SELECT
+            MAX(recorded_at) FILTER (WHERE status = 'valid' AND COALESCE(quality_flag, 'valid') <> 'invalid')::text AS last_valid_at,
+            COUNT(*) FILTER (WHERE recorded_at >= NOW() - INTERVAL '24 hours')::text AS total_24h,
+            COUNT(*) FILTER (
+              WHERE recorded_at >= NOW() - INTERVAL '24 hours'
+                AND (status <> 'valid' OR quality_flag = 'invalid')
+            )::text AS invalid_24h
+           FROM sensor_readings
+          WHERE farm_id = $1 AND farm_record_id = $2`,
+        [farmer.farmerId, farmRecordId]
+      ).catch(() => null),
+    ]);
+
+    const registeredSensorCount = registeredSensors.length;
+    const offlineSensors = registeredSensors
+      .filter((s) => ["offline", "faulty", "inactive", "error"].includes((s.status || "").trim().toLowerCase()))
+      .map((s) => (s.sensor_name ? `${s.sensor_name} (${s.sensor_id})` : s.sensor_id));
+    const recentReadingsTotal24h = Number(readingHealthStats?.total_24h ?? 0);
+    const recentInvalidReadings24h = Number(readingHealthStats?.invalid_24h ?? 0);
+    const lastValidReadingAt = readingHealthStats?.last_valid_at ?? latestSensor?.recorded_at ?? null;
+
+    if (!latestSensor && !latestPred && !latestForecast && !latestWeather && !waterAvailability && registeredSensorCount === 0 && recentReadingsTotal24h === 0) {
       return NextResponse.json({
         ok: true,
         mode: "evaluate",
@@ -414,7 +474,7 @@ export async function POST(req: Request) {
         alerts: [],
         suppressedAlerts: [],
         outcomes: [],
-        message: "No sensor readings, weather records, or ML predictions found for this selected farm yet.",
+        message: "No sensors, sensor readings, weather records, or ML predictions found for this selected farm yet.",
       });
     }
 
@@ -466,6 +526,11 @@ export async function POST(req: Request) {
       recommendedLitres: latestPred?.water_litres ?? null,
       recommendedMm: latestPred?.irrigation_amount_mm ?? null,
       waterAvailabilityL: waterAvailability?.available_water_qty ?? null,
+      registeredSensorCount,
+      offlineSensors,
+      lastValidReadingAt,
+      recentReadingsTotal24h,
+      recentInvalidReadings24h,
     });
 
     return NextResponse.json({
@@ -478,6 +543,11 @@ export async function POST(req: Request) {
         forecastRainMm: fcRain,
         mlIrrigationRequired: latestPred?.irrigation_needed ?? null,
         mlConfidence: latestPred?.irrigation_probability ?? null,
+        registeredSensorCount,
+        offlineSensorsCount: offlineSensors.length,
+        lastValidReadingAt,
+        recentReadingsTotal24h,
+        recentInvalidReadings24h,
       },
       ...result,
     });

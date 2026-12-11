@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { FarmSelector } from "@/components/FarmSelector";
+import { FieldReportActions } from "@/components/FieldReportActions";
 import { TrendChart } from "@/components/TrendChart";
 
 type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
@@ -113,6 +114,12 @@ function Page() {
 
         {!needsSelection && (
           <>
+            <FieldReportActions
+              farmRecordId={selectedRecordId !== "" ? selectedRecordId : selected?.id}
+              farmName={selected?.farm_name || null}
+              defaultDays={7}
+            />
+
             <div className="card p-6">
               <div>
                 <h2 className="text-xl font-black text-[var(--forest)]">Current field conditions (latest readings)</h2>

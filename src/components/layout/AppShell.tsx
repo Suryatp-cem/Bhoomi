@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
   Bell, CalendarClock, ChevronLeft, ChevronRight, CloudSun, Gauge, History, Languages,
@@ -50,7 +50,6 @@ function isActive(pathname: string, href: string) { return pathname === href || 
 
 export function AppShell({ title, children }: { title?: string; children: ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
   const { lang, t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -58,11 +57,17 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
   const extra = EXTRA_LABELS[lang] ?? EXTRA_LABELS.en;
 
   const logout = async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
     try {
-      await fetch("/api/logout", { method: "POST", credentials: "include" });
+      await fetch("/api/logout", { method: "POST", credentials: "include", signal: controller.signal });
+    } catch {
+      // Ignore network errors / timeouts — still clear local state and redirect
     } finally {
+      clearTimeout(timeout);
       clearAuth();
-      router.replace("/login");
+      // Force full navigation so the cleared session cookie takes effect immediately
+      window.location.href = "/login";
     }
   };
 

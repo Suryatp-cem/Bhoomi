@@ -4,8 +4,10 @@ import {
   callConfiguredLlm,
   detectAiConfig,
   isPlaceholderKey,
+  parseSampleRateFromMime,
   resetSarvamCooldownForTests,
   sanitizeProviderError,
+  wrapPcm16AsWavBase64,
 } from "../lib/aiChat";
 
 const mockGetSessionFarmer = vi.fn();
@@ -580,5 +582,62 @@ describe("POST /api/ai/chat route", () => {
     expect(hBody.api_connectivity).toBe("Connected");
     expect(hBody.error).toBeNull();
     healthSpy.mockRestore();
+  });
+
+  it("wraps PCM16 audio into playable WAV and falls back to Gemini TTS on Sarvam 402", async () => {
+    const pcmRaw = Buffer.from([1, 0, 2, 0, 3, 0, 4, 0]).toString("base64");
+    const wavB64 = wrapPcm16AsWavBase64(pcmRaw, 24000);
+    const wavBuf = Buffer.from(wavB64, "base64");
+    expect(wavBuf.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(wavBuf.subarray(8, 12).toString("ascii")).toBe("WAVE");
+    expect(wavBuf.readUInt32LE(24)).toBe(24000);
+    expect(wavBuf.length).toBe(44 + 8);
+    expect(parseSampleRateFromMime("audio/L16;codec=pcm;rate=24000")).toBe(24000);
+
+    const { POST: ttsPost } = await import("../app/api/ai/tts/route");
+    mockGetSessionFarmer.mockResolvedValue({ farmerId: 15, name: "Gireesh", mobile: "6678992650" });
+    process.env.SARVAM_API_KEY = "sk_live_test_sarvam_tts_exhausted";
+    process.env.GEMINI_API_KEY = "AIzaSyTestGeminiTtsKey123456";
+
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: "No credits available.", code: "insufficient_quota_error" } }), {
+          status: 402,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: pcmRaw } }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+    const res = await ttsPost(
+      new Request("http://localhost:3000/api/ai/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Irrigate 1000 litres in Hindi.", language: "hi" }),
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(body.provider).toBe("gemini");
+    expect(body.model).toBe("gemini-2.5-flash-preview-tts");
+    expect(body.mimeType).toBe("audio/wav");
+    expect(body.language).toBe("hi-IN");
+    expect(Buffer.from(body.audioBase64, "base64").subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
   });
 });

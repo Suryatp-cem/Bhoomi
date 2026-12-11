@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 import { getSessionFarmer } from "@/lib/auth";
-import { normalizeChatLang, speakWithSarvam } from "@/lib/aiChat";
+import { normalizeChatLang, speakWithAi } from "@/lib/aiChat";
 
 export async function POST(req: Request) {
   try {
@@ -19,15 +19,16 @@ export async function POST(req: Request) {
     }
 
     const language = normalizeChatLang(typeof body?.language === "string" ? body.language : "en");
-    const res = await speakWithSarvam({ text, language });
+    const res = await speakWithAi({ text, language });
     if (!res.ok) {
-      return NextResponse.json({ ok: false, code: res.code, error: res.error }, { status: res.status });
+      return NextResponse.json({ ok: false, code: res.code, error: res.error, provider: res.provider ?? null }, { status: res.status });
     }
 
     return NextResponse.json({
       ok: true,
       audioBase64: res.audioBase64,
       mimeType: res.mimeType,
+      provider: res.provider,
       model: res.model,
       language: res.language,
     });

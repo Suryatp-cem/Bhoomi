@@ -7,12 +7,16 @@ import { execute, queryOne } from "@/lib/db";
 import {
   getEmailProviderConfig,
   getRuntimeNotificationEnv,
+  getSmsProviderName,
+  getTextbeltConfig,
+  getTextbeltQuota,
   getTwilioConfig,
   getVapidConfig,
   isValidEmail,
   loadFieldAlertSettings,
   maskPhoneNumber,
 } from "@/lib/notifications";
+import { explainSmsFailureReason } from "@/lib/smsUi";
 import { normalizeMobileE164 } from "@/lib/validation";
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -50,10 +54,12 @@ export async function GET(req: Request) {
 
   const env = getRuntimeNotificationEnv();
   const vapid = getVapidConfig(env);
+  const smsProvider = getSmsProviderName(env);
+  const textbeltCfg = getTextbeltConfig(env);
   const twilioCfg = getTwilioConfig(env);
   const emailCfg = getEmailProviderConfig(env);
 
-  const [subCountRow, lastSmsLog, lastPushLog, lastEmailLog] = await Promise.all([
+  const [subCountRow, lastSmsLog, lastPushLog, lastEmailLog, textbeltQuota] = await Promise.all([
     queryOne<{ c: string }>(
       `SELECT COUNT(*)::text AS c FROM push_subscriptions WHERE farmer_id = $1`,
       [farmer.farmerId]
@@ -79,6 +85,9 @@ export async function GET(req: Request) {
         ORDER BY created_at DESC LIMIT 1`,
       [farmer.farmerId, farmRecordId]
     ).catch(() => null),
+    smsProvider === "textbelt"
+      ? getTextbeltQuota(env)
+      : Promise.resolve({ ok: true, quotaRemaining: null, error: null }),
   ]);
 
   const subscriptionCount = Number(subCountRow?.c ?? 0);
@@ -116,6 +125,38 @@ export async function GET(req: Request) {
       ? "failed"
       : "connected";
 
+  const textbeltResp = lastSmsLog?.provider_response || "";
+  const textbeltOutOfQuota =
+    textbeltQuota.quotaRemaining === 0 || /out of quota/i.test(textbeltResp);
+  const textbeltCountryBlocked = /disabled for this country/i.test(textbeltResp);
+  const textbeltState:
+    | "delivered"
+    | "accepted"
+    | "out_of_quota"
+    | "country_restricted"
+    | "failed"
+    | "ready" = textbeltOutOfQuota
+    ? "out_of_quota"
+    : textbeltCountryBlocked
+      ? "country_restricted"
+      : smsEffStatus === "delivered"
+        ? "delivered"
+        : smsEffStatus === "accepted" || smsEffStatus === "sent"
+          ? "accepted"
+          : lastSmsLog?.status === "failed"
+            ? "failed"
+            : "ready";
+
+  const textbeltError = textbeltOutOfQuota
+    ? "Textbelt account has no remaining credits."
+    : textbeltCountryBlocked
+      ? "Free Textbelt SMS is not available for this destination."
+      : textbeltQuota.error
+        ? explainSmsFailureReason(textbeltQuota.error, "textbelt")
+        : lastSmsLog?.status === "failed" && /textbelt/i.test(textbeltResp)
+          ? explainSmsFailureReason(textbeltResp, "textbelt")
+          : null;
+
   const customOverride =
     settings.sms_phone && farmerPhoneRow?.mobile && settings.sms_phone !== farmerPhoneRow.mobile
       ? maskPhoneNumber(settings.sms_phone)
@@ -124,6 +165,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     ok: true,
     farmRecordId,
+    smsProvider,
     settings: {
       ...settings,
       sms_phone: customOverride ?? "",
@@ -140,6 +182,18 @@ export async function GET(req: Request) {
       subscriptionCount,
       lastHttpStatus: lastPushLog?.http_status ?? null,
       error: vapid.error,
+    },
+    textbeltStatus: {
+      configured: textbeltCfg.configured,
+      providerLabel: "Textbelt",
+      endpoint: textbeltCfg.endpoint,
+      usingFreeTestKey: textbeltCfg.usingFreeTestKey,
+      quotaRemaining: textbeltQuota.quotaRemaining,
+      state: textbeltState,
+      testRecipientConfigured: textbeltCfg.testRecipientConfigured,
+      testRecipientMasked: textbeltCfg.testRecipientMasked,
+      lastDeliveryStatus: lastSmsLog?.delivery_status ?? null,
+      error: textbeltError,
     },
     twilioStatus: {
       configured: twilioCfg.configured,
@@ -162,7 +216,7 @@ export async function GET(req: Request) {
     },
     channelsAvailable: {
       push: pushValid,
-      sms: twilioCfg.configured,
+      sms: smsProvider === "textbelt" ? textbeltCfg.configured : twilioCfg.configured,
       email: emailCfg.configured,
     },
   });
@@ -195,6 +249,7 @@ export async function PUT(req: Request) {
     const heatTemp = clampNum(body.heat_stress_temp_c, 25, 55, 38);
     const rainSkip = clampNum(body.rain_skip_mm, 0.5, 100, 5);
     const mlConfMin = clampNum(body.ml_confidence_min, 0.1, 0.99, 0.6);
+    const sensorStaleHours = clampNum(body.sensor_stale_hours, 1, 168, 6);
     const pushEnabled = body.push_enabled !== false;
     const smsEnabled = Boolean(body.sms_enabled);
     const emailEnabled = Boolean(body.email_enabled);
@@ -250,9 +305,9 @@ export async function PUT(req: Request) {
     await execute(
       `INSERT INTO alert_notification_settings (
          farmer_id, farm_record_id, moisture_low_threshold, moisture_high_threshold,
-         heat_stress_temp_c, rain_skip_mm, ml_confidence_min,
+         heat_stress_temp_c, rain_skip_mm, ml_confidence_min, sensor_stale_hours,
          push_enabled, sms_enabled, sms_phone, email_enabled, supervisor_email, updated_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW())
        ON CONFLICT (farmer_id, farm_record_id)
        DO UPDATE SET
          moisture_low_threshold = EXCLUDED.moisture_low_threshold,
@@ -260,6 +315,7 @@ export async function PUT(req: Request) {
          heat_stress_temp_c = EXCLUDED.heat_stress_temp_c,
          rain_skip_mm = EXCLUDED.rain_skip_mm,
          ml_confidence_min = EXCLUDED.ml_confidence_min,
+         sensor_stale_hours = EXCLUDED.sensor_stale_hours,
          push_enabled = EXCLUDED.push_enabled,
          sms_enabled = EXCLUDED.sms_enabled,
          sms_phone = EXCLUDED.sms_phone,
@@ -274,6 +330,7 @@ export async function PUT(req: Request) {
         heatTemp,
         rainSkip,
         mlConfMin,
+        sensorStaleHours,
         pushEnabled,
         smsEnabled,
         resolvedSmsPhone,
@@ -290,6 +347,7 @@ export async function PUT(req: Request) {
     return NextResponse.json({
       ok: true,
       farmRecordId,
+      smsProvider: getSmsProviderName(),
       settings: {
         ...settings,
         sms_phone: customOverride ?? "",

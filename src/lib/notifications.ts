@@ -11,6 +11,9 @@ const RUNTIME_NOTIF_KEYS = new Set([
   "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
   "VAPID_PRIVATE_KEY",
   "VAPID_SUBJECT",
+  "SMS_PROVIDER",
+  "TEXTBELT_API_KEY",
+  "SMS_TEST_PHONE_NUMBER",
   "TWILIO_ACCOUNT_SID",
   "TWILIO_AUTH_TOKEN",
   "TWILIO_PHONE_NUMBER",
@@ -50,6 +53,7 @@ export interface AlertThresholds {
   heat_stress_temp_c: number;
   rain_skip_mm: number;
   ml_confidence_min: number;
+  sensor_stale_hours: number;
   push_enabled: boolean;
   sms_enabled: boolean;
   sms_phone: string | null;
@@ -63,6 +67,7 @@ export const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = {
   heat_stress_temp_c: 38,
   rain_skip_mm: 5,
   ml_confidence_min: 0.6,
+  sensor_stale_hours: 6,
   push_enabled: true,
   sms_enabled: false,
   sms_phone: null,
@@ -82,10 +87,16 @@ export interface AlertEvaluationInput {
   recommendedLitres?: number | null;
   recommendedMm?: number | null;
   waterAvailabilityL?: number | null;
+  registeredSensorCount?: number;
+  offlineSensors?: string[];
+  lastValidReadingAt?: string | null;
+  recentReadingsTotal24h?: number;
+  recentInvalidReadings24h?: number;
+  nowMs?: number;
 }
 
 export interface TriggeredFieldAlert {
-  code: "low_moisture" | "high_moisture" | "heat_stress" | "rain_skip" | "ml_irrigation_needed" | "low_water_availability";
+  code: "low_moisture" | "high_moisture" | "heat_stress" | "rain_skip" | "ml_irrigation_needed" | "low_water_availability" | "sensor_failure";
   severity: "info" | "warning" | "critical";
   title: string;
   reason: string;
@@ -107,6 +118,9 @@ export interface ChannelDispatchOutcome {
   errorCode?: number | null;
   upgradeRequired?: boolean;
   verificationRequired?: boolean;
+  provider?: "textbelt" | "twilio" | string;
+  textId?: string | null;
+  quotaRemaining?: number | null;
 }
 
 export interface FarmOwnerSmsProfile {
@@ -207,6 +221,65 @@ export function evaluateFieldAlertTriggers(
       code: "low_water_availability",
       severity: "critical",
       title: `Low Water Availability — ${input.farmName}`,
+      reason,
+      message: `${label}: ${reason}`,
+    });
+  }
+
+  // Sensor Failure / Health checks
+  const sensorIssues: string[] = [];
+  let sensorCritical = false;
+  const staleLimitHours =
+    Number.isFinite(settings.sensor_stale_hours) && settings.sensor_stale_hours > 0
+      ? settings.sensor_stale_hours
+      : DEFAULT_ALERT_THRESHOLDS.sensor_stale_hours;
+  const regCount = input.registeredSensorCount ?? 0;
+  const offlineList = (input.offlineSensors ?? []).filter(Boolean);
+  const total24h = input.recentReadingsTotal24h ?? 0;
+  const invalid24h = input.recentInvalidReadings24h ?? 0;
+  const nowMs = input.nowMs ?? Date.now();
+
+  if (offlineList.length > 0) {
+    sensorIssues.push(`Offline/faulty sensor(s): ${offlineList.slice(0, 3).join(", ")}${offlineList.length > 3 ? ` (+${offlineList.length - 3} more)` : ""}`);
+    sensorCritical = true;
+  }
+
+  if (regCount > 0 && !input.lastValidReadingAt && total24h === 0) {
+    sensorIssues.push(`${regCount} registered sensor(s) have never reported any readings`);
+    sensorCritical = true;
+  } else if (input.lastValidReadingAt) {
+    const parsedMs = Date.parse(input.lastValidReadingAt);
+    if (Number.isFinite(parsedMs)) {
+      const hoursAgo = (nowMs - parsedMs) / 3_600_000;
+      if (hoursAgo > staleLimitHours) {
+        sensorIssues.push(`No valid sensor reading received for ${hoursAgo.toFixed(1)}h (limit ${staleLimitHours}h)`);
+        if (hoursAgo >= staleLimitHours * 2) {
+          sensorCritical = true;
+        }
+      }
+    }
+  } else if (regCount > 0 && !input.lastValidReadingAt && invalid24h > 0 && total24h < 3) {
+    sensorIssues.push(`No valid sensor readings received yet (${invalid24h} invalid reading(s) in the last 24h)`);
+  }
+
+  if (total24h >= 3) {
+    const invalidRatio = invalid24h / total24h;
+    if (invalidRatio >= 0.5) {
+      const pct = Math.round(invalidRatio * 100);
+      sensorIssues.push(`${pct}% invalid readings (${invalid24h}/${total24h}) in the last 24h`);
+      if (invalidRatio >= 0.75) {
+        sensorCritical = true;
+      }
+    }
+  }
+
+  if (sensorIssues.length > 0) {
+    const action = "Suggested action: Check sensor power/battery, wiring or Wi-Fi connectivity, and probe placement in Field Monitoring.";
+    const reason = `${sensorIssues.join("; ")}. ${action}`;
+    alerts.push({
+      code: "sensor_failure",
+      severity: sensorCritical ? "critical" : "warning",
+      title: `Sensor Failure Alert — ${input.farmName}`,
       reason,
       message: `${label}: ${reason}`,
     });
@@ -316,6 +389,256 @@ export function getVapidConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEn
       ? null
       : `VAPID_SUBJECT (${subject}) uses an invalid or .local domain rejected by push services (e.g. Apple APNs). Use mailto:alerts@bhoomi.app or an https:// origin.`,
   };
+}
+
+export interface TextbeltConfigStatus {
+  configured: boolean;
+  apiKey: string;
+  usingFreeTestKey: boolean;
+  endpoint: string;
+  testRecipient: string;
+  testRecipientConfigured: boolean;
+  testRecipientMasked: string | null;
+  error: string | null;
+}
+
+export function redactTextbeltKey(text: string): string {
+  return text.replace(/([?&]key=)[^&\s"']+/gi, "$1[REDACTED]");
+}
+
+export function getSmsProviderName(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): "textbelt" | "twilio" {
+  const raw = (env.SMS_PROVIDER || "").trim().toLowerCase();
+  if (raw === "twilio") return "twilio";
+  return "textbelt";
+}
+
+export function getTextbeltConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): TextbeltConfigStatus {
+  const configuredKey = (env.TEXTBELT_API_KEY || "").trim();
+  const apiKey = configuredKey || "textbelt";
+  const usingFreeTestKey = apiKey === "textbelt";
+  const testRecipient = (env.SMS_TEST_PHONE_NUMBER || env.TWILIO_TO_PHONE_NUMBER || "").trim();
+
+  return {
+    configured: true,
+    apiKey,
+    usingFreeTestKey,
+    endpoint: "https://textbelt.com/text",
+    testRecipient,
+    testRecipientConfigured: Boolean(normalizeMobileE164(testRecipient)),
+    testRecipientMasked: maskPhoneNumber(testRecipient),
+    error: null,
+  };
+}
+
+export async function getTextbeltQuota(
+  env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()
+): Promise<{ ok: boolean; quotaRemaining: number | null; error: string | null }> {
+  const cfg = getTextbeltConfig(env);
+  try {
+    const res = await fetch(`https://textbelt.com/quota/${encodeURIComponent(cfg.apiKey)}`, {
+      method: "GET",
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      quotaRemaining?: number;
+      error?: string;
+    } | null;
+    if (!res.ok || !data || data.success === false) {
+      return {
+        ok: false,
+        quotaRemaining: typeof data?.quotaRemaining === "number" ? data.quotaRemaining : null,
+        error: redactTextbeltKey(data?.error || `HTTP ${res.status} checking Textbelt quota.`),
+      };
+    }
+    return {
+      ok: true,
+      quotaRemaining: typeof data.quotaRemaining === "number" ? data.quotaRemaining : null,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      quotaRemaining: null,
+      error: err instanceof Error ? err.message : "Failed to reach Textbelt quota endpoint.",
+    };
+  }
+}
+
+export async function sendTextbeltSms(
+  toPhone: string | null | undefined,
+  body: string,
+  env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()
+): Promise<ChannelDispatchOutcome> {
+  const cfg = getTextbeltConfig(env);
+  const rawPhone = (toPhone || "").trim();
+  const normalized = normalizeMobileE164(rawPhone);
+
+  if (!normalized) {
+    return {
+      channel: "sms",
+      alertCode: "sms",
+      provider: "textbelt",
+      status: "failed",
+      deliveryStatus: "failed",
+      twilioSid: null,
+      textId: null,
+      httpStatus: 400,
+      recipient: rawPhone || null,
+      detail: rawPhone
+        ? `Invalid mobile number "${rawPhone}". Use E.164 format with country code (e.g. +91XXXXXXXXXX).`
+        : "No mobile number registered for this farmer.",
+    };
+  }
+
+  try {
+    const params = new URLSearchParams({
+      phone: normalized,
+      message: body.slice(0, 1500),
+      key: cfg.apiKey,
+    });
+
+    const resp = await fetch(cfg.endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: params.toString(),
+      signal: AbortSignal.timeout(12000),
+      cache: "no-store",
+    });
+
+    const rawText = await resp.text();
+    const safeRawText = redactTextbeltKey(rawText);
+    let parsed: {
+      success?: boolean;
+      textId?: string | number;
+      quotaRemaining?: number;
+      error?: string;
+    } | null = null;
+    try {
+      parsed = JSON.parse(rawText) as {
+        success?: boolean;
+        textId?: string | number;
+        quotaRemaining?: number;
+        error?: string;
+      };
+    } catch {
+      parsed = null;
+    }
+
+    const quotaRemaining = typeof parsed?.quotaRemaining === "number" ? parsed.quotaRemaining : null;
+    const textId = parsed?.textId != null ? String(parsed.textId) : null;
+
+    if (!resp.ok || !parsed || parsed.success !== true) {
+      const upstreamErr = parsed?.error ? redactTextbeltKey(String(parsed.error)) : safeRawText || `Textbelt HTTP ${resp.status}`;
+      const isIndiaDisabled = /disabled for this country/i.test(upstreamErr);
+      const isOutOfQuota = /out of quota/i.test(upstreamErr);
+      const friendlyHint = isIndiaDisabled
+        ? "Free Textbelt SMS is not available for this destination."
+        : isOutOfQuota
+          ? "Textbelt account has no remaining credits."
+          : upstreamErr;
+      return {
+        channel: "sms",
+        alertCode: "sms",
+        provider: "textbelt",
+        status: "failed",
+        deliveryStatus: "failed",
+        twilioSid: null,
+        textId,
+        quotaRemaining,
+        httpStatus: isOutOfQuota ? 402 : resp.status,
+        recipient: normalized,
+        detail: `${friendlyHint} [Response: ${safeRawText}]`.slice(0, 480),
+      };
+    }
+
+    // Never mark a message as "delivered" just because Textbelt accepted the request;
+    // record deliveryStatus="accepted" until /status/:textId reports DELIVERED.
+    return {
+      channel: "sms",
+      alertCode: "sms",
+      provider: "textbelt",
+      status: "sent",
+      deliveryStatus: "accepted",
+      twilioSid: textId ? `textbelt:${textId}` : null,
+      textId,
+      quotaRemaining,
+      httpStatus: resp.status,
+      recipient: normalized,
+      detail: `Accepted by Textbelt gateway (textId: ${textId ?? "n/a"}; carrier delivery unconfirmed${quotaRemaining != null ? `; quotaRemaining: ${quotaRemaining}` : ""}). Raw: ${safeRawText}`.slice(0, 480),
+    };
+  } catch (err) {
+    return {
+      channel: "sms",
+      alertCode: "sms",
+      provider: "textbelt",
+      status: "failed",
+      deliveryStatus: "failed",
+      twilioSid: null,
+      textId: null,
+      httpStatus: 502,
+      recipient: normalized,
+      detail: `Textbelt network/request error: ${err instanceof Error ? err.message : "Request failed"}`.slice(0, 300),
+    };
+  }
+}
+
+export async function refreshTextbeltDeliveryStatuses(farmerId: number): Promise<void> {
+  const pendingLogs = await query<{ id: number; twilio_sid: string; delivery_status: string | null }>(
+    `SELECT id, twilio_sid, delivery_status
+       FROM notification_delivery_logs
+      WHERE farmer_id = $1
+        AND channel = 'sms'
+        AND twilio_sid LIKE 'textbelt:%'
+        AND COALESCE(delivery_status, 'accepted') IN ('accepted', 'queued', 'sending', 'sent')
+      ORDER BY created_at DESC
+      LIMIT 10`,
+    [farmerId]
+  ).catch(() => []);
+
+  for (const row of pendingLogs) {
+    const textId = row.twilio_sid.replace(/^textbelt:/, "").trim();
+    if (!textId) continue;
+    try {
+      const res = await fetch(`https://textbelt.com/status/${encodeURIComponent(textId)}`, {
+        method: "GET",
+        signal: AbortSignal.timeout(4000),
+        cache: "no-store",
+      });
+      const json = (await res.json().catch(() => null)) as { status?: string; error?: string } | null;
+      const tbStatusRaw = typeof json?.status === "string" ? json.status.trim().toLowerCase() : "";
+      if (!tbStatusRaw || tbStatusRaw === row.delivery_status) continue;
+      // Only "delivered" from Textbelt /status marks delivered
+      const nextStatus: DeliveryStatus = tbStatusRaw === "failed" ? "failed" : "sent";
+      await execute(
+        `UPDATE notification_delivery_logs
+            SET delivery_status = $1,
+                status = $2,
+                provider_response = $3
+          WHERE id = $4`,
+        [
+          tbStatusRaw,
+          nextStatus,
+          `Textbelt status ${tbStatusRaw.toUpperCase()} (textId: ${textId}): ${JSON.stringify(json)}`.slice(0, 500),
+          row.id,
+        ]
+      ).catch(() => undefined);
+    } catch {
+      // Non-fatal: keep existing delivery_status
+    }
+  }
+}
+
+export async function sendAlertSms(
+  toPhone: string | null | undefined,
+  body: string,
+  env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()
+): Promise<ChannelDispatchOutcome> {
+  if (getSmsProviderName(env) === "twilio") {
+    return sendTwilioSms(toPhone, body);
+  }
+  return sendTextbeltSms(toPhone, body, env);
 }
 
 export interface TwilioConfigStatus {
@@ -742,16 +1065,6 @@ export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotifi
     };
   }
 
-  if (providerRaw && providerRaw !== "resend") {
-    return {
-      configured: false,
-      provider: providerRaw,
-      providerLabel: `${providerRaw} (not connected)`,
-      fromEmailMasked: null,
-      error: `Email provider "${providerRaw}" adapter is not connected yet.`,
-    };
-  }
-
   // providerRaw is "", undefined, or "resend" but resend is not configured
   const resendHint =
     providerRaw === "resend" ? " Set RESEND_API_KEY and RESEND_FROM_EMAIL in .env.local to connect resend." : "";
@@ -1008,10 +1321,10 @@ export async function loadFieldAlertSettings(
   farmerId: number,
   farmRecordId: number
 ): Promise<AlertThresholds> {
-  const row = await queryOne<AlertThresholds>(
+  const row = await queryOne<Partial<AlertThresholds>>(
     `SELECT moisture_low_threshold, moisture_high_threshold, heat_stress_temp_c,
-            rain_skip_mm, ml_confidence_min, push_enabled, sms_enabled,
-            sms_phone, email_enabled, supervisor_email
+            rain_skip_mm, ml_confidence_min, COALESCE(sensor_stale_hours, 6) AS sensor_stale_hours,
+            push_enabled, sms_enabled, sms_phone, email_enabled, supervisor_email
        FROM alert_notification_settings
       WHERE farmer_id = $1 AND farm_record_id = $2
       LIMIT 1`,
@@ -1025,7 +1338,12 @@ export async function loadFieldAlertSettings(
 
   if (row) {
     return {
+      ...DEFAULT_ALERT_THRESHOLDS,
       ...row,
+      sensor_stale_hours:
+        typeof row.sensor_stale_hours === "number" && Number.isFinite(row.sensor_stale_hours) && row.sensor_stale_hours > 0
+          ? row.sensor_stale_hours
+          : DEFAULT_ALERT_THRESHOLDS.sensor_stale_hours,
       // Use saved per-field SMS number when set, otherwise farm owner's registered mobile
       sms_phone: row.sms_phone || farmerRow?.mobile || null,
     };
@@ -1078,6 +1396,7 @@ const ALL_ALERT_CODES: TriggeredFieldAlert["code"][] = [
   "rain_skip",
   "ml_irrigation_needed",
   "low_water_availability",
+  "sensor_failure",
 ];
 
 export async function evaluateAndDispatchAlertsForField(
@@ -1119,18 +1438,26 @@ export async function evaluateAndDispatchAlertsForField(
   const suppressedAlerts: Array<{ code: string; reason: string }> = [];
 
   for (const alert of triggered) {
-    const existing = await queryOne<{ last_sent_at: string | null }>(
-      `SELECT last_sent_at::text
+    const existing = await queryOne<{ last_sent_at: string | null; first_triggered_at: string | null }>(
+      `SELECT last_sent_at::text, first_triggered_at::text
          FROM active_field_alerts
         WHERE farmer_id = $1 AND farm_record_id = $2 AND alert_code = $3 AND resolved_at IS NULL
         LIMIT 1`,
       [farmerId, input.farmRecordId, alert.code]
     ).catch(() => null);
 
+    const firstTriggeredMs = existing?.first_triggered_at ? Date.parse(existing.first_triggered_at) : NaN;
+    const withinCooldown = Number.isFinite(firstTriggeredMs) && Date.now() - firstTriggeredMs < 30 * 60_000;
+
     if (existing?.last_sent_at) {
       suppressedAlerts.push({
         code: alert.code,
         reason: `Already alerted for this unresolved condition at ${new Date(existing.last_sent_at).toLocaleString()}.`,
+      });
+    } else if (withinCooldown && existing?.first_triggered_at) {
+      suppressedAlerts.push({
+        code: alert.code,
+        reason: `Already evaluated and logged for this unresolved condition at ${new Date(existing.first_triggered_at).toLocaleString()} (cooldown active).`,
       });
     } else {
       actionable.push(alert);
@@ -1214,7 +1541,7 @@ export async function evaluateAndDispatchAlertsForField(
           detail: "Skipped — Enable SMS Opt-In Consent in Alerts or Profile to receive SMS alerts.",
         };
       } else {
-        smsRes = await sendTwilioSms(targetPhone, smsBody);
+        smsRes = await sendAlertSms(targetPhone, smsBody);
         smsRes.alertCode = alert.code;
         if (smsRes.recipient) smsRes.recipient = maskPhoneNumber(smsRes.recipient);
       }
@@ -1262,21 +1589,20 @@ export async function evaluateAndDispatchAlertsForField(
       );
     }
 
-    if (anySent) {
-      await execute(
-        `INSERT INTO active_field_alerts
-           (farmer_id, farm_record_id, alert_code, severity, first_triggered_at, last_sent_at, resolved_at, last_message)
-         VALUES ($1,$2,$3,$4,NOW(),NOW(),NULL,$5)
-         ON CONFLICT (farmer_id, farm_record_id, alert_code)
-         DO UPDATE SET
-           severity = EXCLUDED.severity,
-           last_sent_at = NOW(),
-           resolved_at = NULL,
-           last_message = EXCLUDED.last_message`,
-        [farmerId, input.farmRecordId, alert.code, alert.severity, alert.message.slice(0, 1000)]
-      ).catch(() => undefined);
-    }
+    await execute(
+      `INSERT INTO active_field_alerts
+         (farmer_id, farm_record_id, alert_code, severity, first_triggered_at, last_sent_at, resolved_at, last_message)
+       VALUES ($1,$2,$3,$4,NOW(),CASE WHEN $6 THEN NOW() ELSE NULL END,NULL,$5)
+       ON CONFLICT (farmer_id, farm_record_id, alert_code)
+       DO UPDATE SET
+         severity = EXCLUDED.severity,
+         first_triggered_at = CASE WHEN active_field_alerts.resolved_at IS NOT NULL THEN NOW() ELSE active_field_alerts.first_triggered_at END,
+         last_sent_at = CASE WHEN $6 THEN NOW() ELSE active_field_alerts.last_sent_at END,
+         resolved_at = NULL,
+         last_message = EXCLUDED.last_message`,
+      [farmerId, input.farmRecordId, alert.code, alert.severity, alert.message.slice(0, 1000), anySent]
+    ).catch(() => undefined);
   }
 
-  return { alerts: actionable, suppressedAlerts, outcomes };
+  return { alerts: triggered, suppressedAlerts, outcomes };
 }

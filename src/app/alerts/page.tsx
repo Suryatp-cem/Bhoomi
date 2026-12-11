@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -21,7 +21,23 @@ import {
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { FarmSelector } from "@/components/FarmSelector";
+import { FieldReportActions } from "@/components/FieldReportActions";
+import {
+  DeliveryHistoryTable,
+  SmsDeliveryChannelBox,
+  SmsStatusOverviewCard,
+} from "@/components/AlertsSmsSections";
 import { useI18n } from "@/lib/i18n";
+import {
+  explainSmsFailureReason,
+  formatDeliveryStatusLabel,
+  getSmsProviderLabel,
+  isSmsSuccessStatus,
+  smsStatusBadgeClass,
+  type SmsProviderName,
+  type TextbeltStatusSummary,
+  type TwilioStatusSummary,
+} from "@/lib/smsUi";
 
 type FarmRecord = {
   id: number;
@@ -36,6 +52,7 @@ type AlertSettings = {
   heat_stress_temp_c: number;
   rain_skip_mm: number;
   ml_confidence_min: number;
+  sensor_stale_hours: number;
   push_enabled: boolean;
   sms_enabled: boolean;
   sms_phone: string | null;
@@ -58,18 +75,8 @@ type PushStatusInfo = {
   error: string | null;
 };
 
-type TwilioStatusInfo = {
-  configured: boolean;
-  state: "connected" | "trial_restricted" | "ready" | "failed" | "not_configured";
-  senderMasked: string | null;
-  testRecipientConfigured: boolean;
-  testRecipientMasked: string | null;
-  lastErrorCode: number | null;
-  trialRestricted: boolean;
-  upgradeRequired: boolean;
-  verificationRequired: boolean;
-  error: string | null;
-};
+type TwilioStatusInfo = TwilioStatusSummary;
+type TextbeltStatusInfo = TextbeltStatusSummary;
 
 type EmailStatusInfo = {
   configured: boolean;
@@ -148,6 +155,7 @@ const COPY = {
     heatTemp: "Heat Stress Temp (°C)",
     rainSkip: "Rain Delay Threshold (mm)",
     mlConf: "Min ML Confidence (%)",
+    sensorStaleHours: "Sensor Stale / Offline Limit (hrs)",
   },
   hi: {
     title: "अलर्ट और सूचनाएँ",
@@ -175,6 +183,7 @@ const COPY = {
     heatTemp: "गर्मी सीमा (°C)",
     rainSkip: "बारिश स्थगन सीमा (mm)",
     mlConf: "न्यूनतम ML विश्वास (%)",
+    sensorStaleHours: "सेंसर निष्क्रिय / ऑफ़लाइन सीमा (घंटे)",
   },
   kn: {
     title: "ಎಚ್ಚರಿಕೆಗಳು ಮತ್ತು ಅಧಿಸೂಚನೆಗಳು",
@@ -202,6 +211,7 @@ const COPY = {
     heatTemp: "ಶಾಖದ ಮಿತಿ (°C)",
     rainSkip: "ಮಳೆ ವಿಳಂಬ ಮಿತಿ (mm)",
     mlConf: "ಕನಿಷ್ಠ ML ವಿಶ್ವಾಸ (%)",
+    sensorStaleHours: "ಸೆನ್ಸರ್ ನಿಷ್ಕ್ರಿಯ / ಆಫ್‌ಲೈನ್ ಮಿತಿ (ಗಂಟೆಗಳು)",
   },
 } as const;
 
@@ -222,26 +232,6 @@ function arrayBufferToBase64Url(buf: ArrayBuffer | null | undefined): string {
   return window.btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function isSuccessStatus(status: string) {
-  return status === "sent" || status === "delivered" || status === "accepted" || status === "queued";
-}
-
-function statusBadgeClass(status: string) {
-  if (status === "delivered" || status === "sent" || status === "working" || status === "connected") {
-    return "bg-emerald-100 text-emerald-800 border-emerald-200";
-  }
-  if (status === "queued" || status === "accepted" || status === "sending" || status === "ready") {
-    return "bg-sky-100 text-sky-800 border-sky-200";
-  }
-  if (status === "trial_restricted") {
-    return "bg-amber-100 text-amber-900 border-amber-300";
-  }
-  if (status === "failed" || status === "undelivered") {
-    return "bg-red-100 text-red-800 border-red-200";
-  }
-  return "bg-gray-100 text-gray-700 border-gray-200";
-}
-
 function formatAlertCodeLabel(code: string) {
   switch (code) {
     case "low_moisture": return "Low Soil Moisture";
@@ -250,23 +240,13 @@ function formatAlertCodeLabel(code: string) {
     case "rain_skip": return "Rain Forecast Delay";
     case "ml_irrigation_needed": return "ML Irrigation Prediction";
     case "low_water_availability": return "Low Water Availability";
+    case "sensor_failure": return "Sensor Failure";
     case "test_push": return "Test Push";
     case "test_sms": return "Test SMS";
     case "test_email": return "Test Email";
     case "test_alert": return "Test Alert";
     default: return code.replace(/_/g, " ");
   }
-}
-
-function explainTwilioSimple(detail: string | null | undefined) {
-  const txt = detail || "";
-  if (/\b572006\b/.test(txt)) {
-    return "Twilio Trial blocks custom SMS messages (572006). Verifying a phone number alone does not fix this — upgrading your Twilio account is required.";
-  }
-  if (/\b(572002|21608)\b/.test(txt)) {
-    return "Destination number is not verified in Twilio Trial Console. Verify the number in Twilio Verified Caller IDs or upgrade your account.";
-  }
-  return null;
 }
 
 export default function AlertsPage() {
@@ -290,6 +270,7 @@ function AlertsInner() {
     heat_stress_temp_c: 38,
     rain_skip_mm: 5,
     ml_confidence_min: 0.6,
+    sensor_stale_hours: 6,
     push_enabled: true,
     sms_enabled: false,
     sms_phone: "",
@@ -309,6 +290,21 @@ function AlertsInner() {
     state: "not_configured",
     subscriptionCount: 0,
     lastHttpStatus: null,
+    error: null,
+  });
+
+  const [smsProvider, setSmsProvider] = useState<SmsProviderName>("textbelt");
+
+  const [textbeltStatus, setTextbeltStatus] = useState<TextbeltStatusInfo>({
+    configured: true,
+    providerLabel: "Textbelt",
+    endpoint: "https://textbelt.com/text",
+    usingFreeTestKey: true,
+    quotaRemaining: null,
+    state: "ready",
+    testRecipientConfigured: false,
+    testRecipientMasked: null,
+    lastDeliveryStatus: null,
     error: null,
   });
 
@@ -400,8 +396,14 @@ function AlertsInner() {
         supervisor_email: sj.settings.supervisor_email ?? "",
       });
     }
+    if (sj?.smsProvider === "twilio" || sj?.smsProvider === "textbelt") {
+      setSmsProvider(sj.smsProvider);
+    } else if (lj?.smsProvider === "twilio" || lj?.smsProvider === "textbelt") {
+      setSmsProvider(lj.smsProvider);
+    }
     if (sj?.farmerPhone) setFarmerPhone(sj.farmerPhone);
     if (sj?.pushStatus) setPushStatus(sj.pushStatus);
+    if (sj?.textbeltStatus) setTextbeltStatus(sj.textbeltStatus);
     if (sj?.twilioStatus) setTwilioStatus(sj.twilioStatus);
     if (sj?.emailStatus) setEmailStatus(sj.emailStatus);
     if (lj?.ok && Array.isArray(lj.logs)) setLogs(lj.logs);
@@ -557,6 +559,9 @@ function AlertsInner() {
         }),
       });
       const j = await res.json().catch(() => ({}));
+      if (j?.smsProvider === "twilio" || j?.smsProvider === "textbelt") {
+        setSmsProvider(j.smsProvider);
+      }
       if (!res.ok || !j?.ok) {
         setErrorMsg(j?.error || "Alert dispatch failed.");
       } else {
@@ -573,10 +578,18 @@ function AlertsInner() {
         if (j.noFieldData && typeof j.message === "string") {
           setErrorMsg(j.message);
         } else if (outcomes.length > 0) {
+          const activeSmsProv: SmsProviderName =
+            j?.smsProvider === "twilio" || j?.smsProvider === "textbelt" ? j.smsProvider : smsProvider;
           const summary = outcomes
             .map(
-              (o: { channel: string; alertCode: string; status: string; deliveryStatus?: string | null; detail: string }) =>
-                `${o.channel.toUpperCase()} [${formatAlertCodeLabel(o.alertCode)}]: ${o.deliveryStatus || o.status} — ${o.detail}`
+              (o: { channel: string; alertCode: string; status: string; deliveryStatus?: string | null; detail: string; provider?: string }) => {
+                const eff = o.deliveryStatus || o.status;
+                const chName = o.channel === "sms" ? getSmsProviderLabel(o.provider || activeSmsProv) : o.channel.toUpperCase();
+                const cleanReason = o.channel === "sms" && eff === "failed"
+                  ? explainSmsFailureReason(o.detail, o.provider || activeSmsProv) || o.detail
+                  : o.detail;
+                return `${chName} [${formatAlertCodeLabel(o.alertCode)}]: ${formatDeliveryStatusLabel(eff)} — ${cleanReason}`;
+              }
             )
             .join(" | ");
           if (hasFailure || hasNotConfigured) setErrorMsg(summary);
@@ -625,7 +638,7 @@ function AlertsInner() {
       const ch = l.channel.toLowerCase();
       if (channelFilter !== "all" && ch !== channelFilter) return false;
       const eff = (l.delivery_status || l.status || "").toLowerCase();
-      if (statusFilter === "success" && !isSuccessStatus(eff)) return false;
+      if (statusFilter === "success" && !isSmsSuccessStatus(eff)) return false;
       if (statusFilter === "failed" && eff !== "failed" && eff !== "undelivered") return false;
       return true;
     });
@@ -633,9 +646,14 @@ function AlertsInner() {
 
   const visibleLogs = showAllLogs ? filteredLogs : filteredLogs.slice(0, 5);
 
+  const activeTestRecipientConfigured =
+    smsProvider === "textbelt" ? textbeltStatus.testRecipientConfigured : twilioStatus.testRecipientConfigured;
+  const activeTestRecipientMasked =
+    smsProvider === "textbelt" ? textbeltStatus.testRecipientMasked : twilioStatus.testRecipientMasked;
+
   const selectedSmsRecipientLabel =
     testTarget === "authorized_test"
-      ? `Authorized Test Recipient (${twilioStatus.testRecipientMasked || "not set"})`
+      ? `Authorized Test Recipient (${activeTestRecipientMasked || "not set"})`
       : settings.sms_phone && settings.sms_phone.trim()
         ? `Entered SMS Number (${settings.sms_phone.trim()})`
         : `Registered Farmer Mobile (${farmerPhone.mobileMasked || "Not set"}${farmerPhone.mobile_verified ? "" : " · Unverified"})`;
@@ -661,23 +679,6 @@ function AlertsInner() {
     : pushSubscribed
       ? `Active (${pushStatus.subscriptionCount} device${pushStatus.subscriptionCount === 1 ? "" : "s"}).`
       : "Ready — enable Push on this browser.";
-
-  const smsBadgeLabel = !twilioStatus.configured
-    ? "Not Configured"
-    : twilioStatus.state === "connected"
-      ? "Connected"
-      : twilioStatus.state === "trial_restricted"
-        ? "Trial Restricted"
-        : twilioStatus.state === "failed"
-          ? "Failed"
-          : "Ready";
-  const smsSummary = !twilioStatus.configured
-    ? "Twilio credentials not set on server."
-    : twilioStatus.lastErrorCode === 572006
-      ? "Twilio Trial blocks custom SMS (572006); upgrade needed."
-      : twilioStatus.lastErrorCode === 572002 || twilioStatus.lastErrorCode === 21608
-        ? "Destination unverified on Twilio Trial."
-        : `Sender ${twilioStatus.senderMasked || "configured"}.`;
 
   const emailBadgeLabel = !emailStatus.configured
     ? "Not Configured"
@@ -717,6 +718,14 @@ function AlertsInner() {
           />
         )}
 
+        {selectedFarmId !== "" && (
+          <FieldReportActions
+            farmRecordId={selectedFarmId}
+            farmName={selectedFarm?.farm_name || null}
+            defaultDays={7}
+          />
+        )}
+
         {/* Global Action Feedback */}
         {statusMsg && (
           <div className="flex items-start gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm font-semibold text-emerald-900">
@@ -742,7 +751,7 @@ function AlertsInner() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-black text-[var(--forest)]">Web Push</span>
-                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(pushStatus.configured ? pushStatus.state : "not_configured")}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${smsStatusBadgeClass(pushStatus.configured ? pushStatus.state : "not_configured")}`}>
                     {pushBadgeLabel}
                   </span>
                 </div>
@@ -750,20 +759,11 @@ function AlertsInner() {
               </div>
             </div>
 
-            <div className="card p-4 flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-[var(--forest)]">
-                <MessageSquare className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-black text-[var(--forest)]">Twilio SMS</span>
-                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(twilioStatus.state)}`}>
-                    {smsBadgeLabel}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[var(--ink)]/70">{smsSummary}</p>
-              </div>
-            </div>
+            <SmsStatusOverviewCard
+              smsProvider={smsProvider}
+              textbeltStatus={textbeltStatus}
+              twilioStatus={twilioStatus}
+            />
 
             <div className="card p-4 flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700">
@@ -772,7 +772,7 @@ function AlertsInner() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-black text-[var(--forest)]">Email</span>
-                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(emailStatus.state)}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${smsStatusBadgeClass(emailStatus.state)}`}>
                     {emailBadgeLabel}
                   </span>
                 </div>
@@ -985,7 +985,7 @@ function AlertsInner() {
             </button>
 
             <p className="text-xs text-[var(--ink)]/65">
-              Low ≤ {settings.moisture_low_threshold}% · High ≥ {settings.moisture_high_threshold}% · Heat ≥ {settings.heat_stress_temp_c}°C · Rain ≥ {settings.rain_skip_mm} mm · ML ≥ {Math.round(settings.ml_confidence_min * 100)}%
+              Low ≤ {settings.moisture_low_threshold}% · High ≥ {settings.moisture_high_threshold}% · Heat ≥ {settings.heat_stress_temp_c}°C · Rain ≥ {settings.rain_skip_mm} mm · ML ≥ {Math.round(settings.ml_confidence_min * 100)}% · Sensor Stale ≥ {settings.sensor_stale_hours ?? 6}h
             </p>
 
             {thresholdsOpen && (
@@ -1027,7 +1027,7 @@ function AlertsInner() {
                     onChange={(e) => setSettings({ ...settings, rain_skip_mm: Number(e.target.value) })}
                   />
                 </label>
-                <label className="text-xs font-bold text-[var(--forest)] sm:col-span-2">
+                <label className="text-xs font-bold text-[var(--forest)]">
                   {c.mlConf}
                   <input
                     type="number"
@@ -1036,6 +1036,18 @@ function AlertsInner() {
                     className="field mt-1"
                     value={Math.round(settings.ml_confidence_min * 100)}
                     onChange={(e) => setSettings({ ...settings, ml_confidence_min: Number(e.target.value) / 100 })}
+                  />
+                </label>
+                <label className="text-xs font-bold text-[var(--forest)]">
+                  {c.sensorStaleHours}
+                  <input
+                    type="number"
+                    min={1}
+                    max={168}
+                    step={1}
+                    className="field mt-1"
+                    value={settings.sensor_stale_hours ?? 6}
+                    onChange={(e) => setSettings({ ...settings, sensor_stale_hours: Number(e.target.value) })}
                   />
                 </label>
               </div>
@@ -1117,44 +1129,19 @@ function AlertsInner() {
               )}
             </div>
 
-            {/* Twilio SMS Channel */}
-            <div className="rounded-xl border border-[var(--forest)]/15 p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-bold text-sm text-[var(--forest)]">
-                  <MessageSquare className="h-4 w-4" />
-                  <span>Twilio SMS</span>
-                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(twilioStatus.state)}`}>
-                    {smsBadgeLabel}
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.sms_enabled}
-                  onChange={(e) => setSettings({ ...settings, sms_enabled: e.target.checked })}
-                  className="h-5 w-5 accent-[var(--forest)]"
-                  aria-label="Enable Twilio SMS alerts"
-                />
-              </div>
-
-              <input
-                type="tel"
-                placeholder={settings.sms_phone_masked ? `Current: ${settings.sms_phone_masked} (or enter 10-digit / +E.164)` : "Optional field SMS recipient (10-digit or +91...)"}
-                className="field text-xs sm:text-sm"
-                value={settings.sms_phone ?? ""}
-                onChange={(e) => {
-                  setSettings({ ...settings, sms_phone: e.target.value });
-                  setTestTarget("farmer");
-                }}
-              />
-
-              {twilioStatus.trialRestricted && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900">
-                  {twilioStatus.lastErrorCode === 572006
-                    ? "Twilio Trial blocks custom SMS messages (572006). Verifying a destination number alone does not remove this limit — account upgrade is required."
-                    : "Twilio Trial requires recipient numbers to be verified in Twilio Console (572002), and custom SMS messages require an upgraded account."}
-                </div>
-              )}
-            </div>
+            <SmsDeliveryChannelBox
+              smsProvider={smsProvider}
+              textbeltStatus={textbeltStatus}
+              twilioStatus={twilioStatus}
+              smsEnabled={settings.sms_enabled}
+              smsPhone={settings.sms_phone ?? ""}
+              smsPhoneMasked={settings.sms_phone_masked}
+              onToggleEnabled={(checked) => setSettings({ ...settings, sms_enabled: checked })}
+              onChangePhone={(val) => {
+                setSettings({ ...settings, sms_phone: val });
+                setTestTarget("farmer");
+              }}
+            />
 
             {/* Modular Email Channel */}
             <div className="rounded-xl border border-[var(--forest)]/15 p-3.5 space-y-2">
@@ -1162,7 +1149,7 @@ function AlertsInner() {
                 <div className="flex items-center gap-2 font-bold text-sm text-[var(--forest)]">
                   <Mail className="h-4 w-4" />
                   <span>Email (Supervisor)</span>
-                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(emailStatus.state)}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${smsStatusBadgeClass(emailStatus.state)}`}>
                     {emailBadgeLabel}
                   </span>
                 </div>
@@ -1217,7 +1204,7 @@ function AlertsInner() {
                   {!farmerPhone.mobile_verified && !settings.sms_phone?.trim() && " · Unverified"}
                 </span>
               </label>
-              {twilioStatus.testRecipientConfigured && (
+              {activeTestRecipientConfigured && (
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="radio"
@@ -1225,7 +1212,7 @@ function AlertsInner() {
                     checked={testTarget === "authorized_test"}
                     onChange={() => setTestTarget("authorized_test")}
                   />
-                  <span>Separate Configured Test Number ({twilioStatus.testRecipientMasked})</span>
+                  <span>Separate Configured Test Number ({activeTestRecipientMasked})</span>
                 </label>
               )}
             </div>
@@ -1269,7 +1256,12 @@ function AlertsInner() {
                 <div className="text-amber-900">
                   <b>Selected Recipient:</b> {describeConfirmRecipient(pendingConfirm)}
                 </div>
-                {pendingConfirm === "test_sms" && twilioStatus.configured && (
+                {pendingConfirm === "test_sms" && smsProvider === "textbelt" && (
+                  <p className="text-amber-900">
+                    Textbelt API Note: Accepted requests are logged as &ldquo;accepted (unconfirmed)&rdquo; until carrier delivery is verified via Textbelt&apos;s status API. Shared free keys disable India (+91), and quota=0 keys return an error without faking delivery.
+                  </p>
+                )}
+                {pendingConfirm === "test_sms" && smsProvider === "twilio" && twilioStatus.configured && (
                   <p className="text-amber-900">
                     Twilio Trial Note: Unverified destinations return 572002, and custom SMS bodies are blocked on Trial with 572006 unless the Twilio account is upgraded.
                   </p>
@@ -1350,69 +1342,13 @@ function AlertsInner() {
           {visibleLogs.length === 0 ? (
             <p className="text-sm text-[var(--ink)]/65">{c.noHistory}</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b text-left text-[var(--forest)]">
-                    <th className="py-2 pr-3">Channel</th>
-                    <th className="py-2 pr-3">Alert</th>
-                    <th className="py-2 pr-3">Status</th>
-                    <th className="py-2 pr-3">Recipient</th>
-                    <th className="py-2 pr-3">Time</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleLogs.map((l) => {
-                    const effectiveStatus = l.delivery_status || l.status;
-                    const isOpen = expandedLogId === l.id;
-                    const trialNote = l.channel === "sms" ? explainTwilioSimple(l.provider_response) : null;
-                    return (
-                      <Fragment key={l.id}>
-                        <tr
-                          onClick={() => setExpandedLogId(isOpen ? null : l.id)}
-                          className="border-b cursor-pointer hover:bg-[var(--cream)]/40"
-                        >
-                          <td className="py-2.5 pr-3 font-bold uppercase">{l.channel}</td>
-                          <td className="py-2.5 pr-3">{formatAlertCodeLabel(l.alert_code)}</td>
-                          <td className="py-2.5 pr-3">
-                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-bold ${statusBadgeClass(effectiveStatus)}`}>
-                              {effectiveStatus === "not_configured" ? "Not Configured" : effectiveStatus}
-                            </span>
-                          </td>
-                          <td className="py-2.5 pr-3 font-mono text-xs">{l.recipient || "–"}</td>
-                          <td className="py-2.5 pr-3 whitespace-nowrap text-xs">
-                            <span className="inline-flex items-center gap-1">
-                              <span>{new Date(l.created_at).toLocaleString()}</span>
-                              {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                            </span>
-                          </td>
-                        </tr>
-                        {isOpen && (
-                          <tr className="border-b bg-[var(--cream)]/40">
-                            <td colSpan={5} className="p-3 text-xs space-y-1.5">
-                              <div>
-                                <b>Provider Detail:</b> {l.provider_response || "—"}
-                              </div>
-                              <div className="flex flex-wrap gap-4 text-[var(--ink)]/75">
-                                <span><b>HTTP Status:</b> {l.http_status ?? "—"}</span>
-                                {l.twilio_sid && (
-                                  <span><b>Twilio Message SID:</b> <code className="font-mono">{l.twilio_sid}</code></span>
-                                )}
-                              </div>
-                              {trialNote && (
-                                <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-amber-900">
-                                  {trialNote}
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <DeliveryHistoryTable
+              logs={visibleLogs}
+              smsProvider={smsProvider}
+              expandedLogId={expandedLogId}
+              onToggleExpand={setExpandedLogId}
+              formatAlertCodeLabel={formatAlertCodeLabel}
+            />
           )}
 
           {filteredLogs.length > 5 && (

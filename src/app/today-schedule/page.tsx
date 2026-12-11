@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { FieldReportActions } from "@/components/FieldReportActions";
 import { SarvamSpeakButton } from "@/components/SarvamVoiceControls";
 import { WaterUsageRecharts } from "@/components/WaterUsageRecharts";
 import { useI18n } from "@/lib/i18n";
@@ -176,6 +177,7 @@ function TodayScheduleInner() {
   const [schedules, setSchedules] = useState<ScheduleSlot[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [selectedReportFarmId, setSelectedReportFarmId] = useState<number | "">("");
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -222,6 +224,9 @@ function TodayScheduleInner() {
         })
       );
       setFields(summaries);
+      if (summaries.length > 0) {
+        setSelectedReportFarmId((prev) => (prev === "" ? summaries[0].farmId : prev));
+      }
     } finally {
       setLoading(false);
     }
@@ -335,6 +340,19 @@ function TodayScheduleInner() {
             </Link>
           </div>
         </div>
+
+        {/* Unified PDF / CSV Field Report */}
+        {fields.length > 0 && (
+          <FieldReportActions
+            farmRecordId={selectedReportFarmId !== "" ? selectedReportFarmId : fields[0]?.farmId}
+            farmName={
+              fields.find((f) => f.farmId === (selectedReportFarmId !== "" ? selectedReportFarmId : fields[0]?.farmId))?.farmName || null
+            }
+            farms={fields.map((f) => ({ id: f.farmId, farm_name: f.farmName, crop_name: f.cropName }))}
+            onChangeFarmId={setSelectedReportFarmId}
+            defaultDays={7}
+          />
+        )}
 
         {/* Colour-coded Field Status Cards */}
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

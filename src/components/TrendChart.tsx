@@ -234,7 +234,7 @@ export function TrendChart({
 
           {/* Area & Line */}
           {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
-          {data.length >= 2 && (
+          {data.length >= 1 && (
             <path
               d={linePath}
               fill="none"
@@ -251,20 +251,21 @@ export function TrendChart({
               const cx = px(d.x);
               const cy = py(d.y);
               const isHovered = hoveredIdx === i;
+              const isSingle = data.length === 1;
               return (
                 <g
                   key={`pt-${i}-${d.x}`}
                   onMouseEnter={() => setHoveredIdx(i)}
                   className="cursor-pointer"
                 >
-                  <circle cx={cx} cy={cy} r="10" fill="transparent" />
+                  <circle cx={cx} cy={cy} r={isSingle ? 14 : 10} fill="transparent" />
                   <circle
                     cx={cx}
                     cy={cy}
-                    r={isHovered ? "5.5" : "3.5"}
+                    r={isHovered ? "6.5" : isSingle ? "4.5" : "3.5"}
                     fill={color}
                     stroke="#fff"
-                    strokeWidth={isHovered ? "2" : "1.2"}
+                    strokeWidth={isHovered ? "2" : isSingle ? "2" : "1.2"}
                   >
                     <title>{`${new Date(d.x).toLocaleString()}: ${formatTickNumber(d.y)}${unitSuffix}`}</title>
                   </circle>

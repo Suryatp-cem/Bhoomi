@@ -1,514 +1,227 @@
-# BHOOMI — Farmer Dashboard & Smart Agriculture (Web + ML)
+# BHOOMI — Smart Irrigation & AI Farmer Support System (Next.js + PostgreSQL + FastAPI)
 
-BHOOMI is a full-stack web application that helps farmers manage farm/crop records, register sensors, submit and review readings, view weather by location, and get irrigation decision support. It includes a **Next.js (App Router)** web app, a **PostgreSQL** database, and a separate **Python FastAPI ML service** for prediction.
+BHOOMI is a full-stack smart agriculture and irrigation management platform built with **Next.js 16 (App Router)**, **PostgreSQL** (with optional TimescaleDB hypertables), **Python FastAPI** ML inference, **Gemini / Sarvam AI**, and multi-channel notifications (**Web Push**, **Textbelt / Twilio SMS**, and **Resend Email**).
 
-> **Data integrity & safety (read first)**
-> - The app displays stored/API-backed data and does **not** fabricate sensor readings. Missing metrics are shown as `–` / “not recorded”.
-> - **ML outputs are provisional decision support, not scientifically validated.** The active classifier is trained/packaged as a provisional model; labels in the original labeled dataset are documented as threshold-derived in analysis. Do not treat predictions as agronomic ground truth.
-> - Rule-based guidance, FAO-56 water requirement estimates, and ML predictions are presented as **separate** signals where shown (see “Irrigation & water features”).
-
----
-
-## 1) Features (current)
-
-### Authentication & access
-- Farmer registration/login/logout with a secure httpOnly session cookie (`bhoomi_session`, JWT via `jose`), session-scoped APIs, and protected routes.
-
-### Farm & crop records (per-record)
-- Farm profile plus saved crop/farm history records in `crop_history`. Each record can carry its own crop/stage/soil/location and **farm area/unit** (`farm_area`, `area_unit`, migration `006`).
-- **My Farms** lists saved records (deduplicated in the UI flow) and allows **Update** per record (`/farm-registration?recordId=<id>`) to edit that record’s details (including area) used by calculations. A generic add/update path also exists.
-
-### Dashboard & monitoring
-- **Dashboard**: farm-record counts, sensor summary/status, latest field metrics (per selected record context where applicable), irrigation overview (rule-based + ML summaries where available), recent sensor history, and data-readiness messaging.
-- **Field Monitoring**, **Sensor Management**, **Sensor History**, **Sensor Data Input**: register sensors per record, review registered/readings, submit validated readings (only filled fields), view history/charts with clear empty states.
-- **Crop Information** and supporting pages for crop context.
-
-### Weather
-- OpenWeatherMap-backed current weather/forecast via server APIs (`/api/weather`), cached/stored per farm record. Weather Information shows sections per record/location with refresh; UI notes when resolved provider area differs from saved location.
-
-### Irrigation prediction (ML — trained LightGBM model + multi-factor assessment)
-- **`/irrigation-prediction`** uses the trained **LightGBM classifier + Extra Trees regressor** bundle (`ml-service/models/bhoomi_irrigation_model.joblib`) via **`POST /api/ml/predict-irrigation`** → FastAPI **`POST /predict-irrigation`**:
-  - The UI collects all 18 trained-model inputs (crop/stage/soil + numeric features including ET₀, forecast rain, forecast temperature, wind speed), derives engineered features (hour, month, temp_gap, rain_net, dryness), and posts them to the ML service.
-  - The **classifier** decides irrigation (probability ≥ saved threshold **0.30**); when required, the **regressor** estimates water in **mm**, and litres are computed as `mm × field_area_acres × 4046.86`.
-  - **The ML service must be running** (`npm run ml` or `npm run dev:all`). If unreachable, the assessment clearly reports "ML Service Unavailable" — no fallback prediction is fabricated.
-  - Inputs outside the model’s observed training ranges return **warnings** and are **never clipped**. Outputs are labeled as model estimates, not guaranteed prescriptions.
-- **Multi-factor assessment** (`POST /api/irrigation-assess`) combines the ML prediction with FAO-56 agronomic estimates and field conditions into a clear result:
-  - **Irrigation Recommended / Irrigation Not Required / Monitor Your Field / Delay Irrigation — Rain Expected / Excess Soil Moisture**
-  - Shows ML confidence percentage only when genuinely returned by the model
-  - Displays 12 assessment factors: Soil Moisture, Water Loss (ET₀), Rain Forecast, Crop Water Need (ETc), Soil Temperature, Soil pH, Soil EC, Soil Nutrients (NPK), Soil Organic Matter, Soil Water Holding Capacity, Last Irrigation, Water Availability
-  - Each factor shows actual input value and a brief, meaningful explanation
-- **Schedule generation** (`POST /api/irrigation-schedule/optimize`):
-  - **Generate Irrigation Schedule** button creates actual schedule sessions saved to `irrigation_schedules`
-  - Considers water requirement, available water, pump flow rate, daily supply, irrigation efficiency, application rate, pumping hours, field area
-  - Never schedules more water than available supply permits
-  - Shows water deficit warning when available water is insufficient
-- **24-Hour Watering Plan graph**: displays actual generated sessions with date/time, water quantity (L), duration, and tooltips. Empty state when no schedule exists.
-- **Daily Irrigation Summary**: frequency, total water, total duration, available water, water deficit — all computed from actual saved records for the selected farm.
-- **Irrigation Schedule table**: farm, crop, date, start/end time, duration, water (L), depth (mm), method, status, priority, reason, with "Mark Complete" action.
-- **Irrigation History**: actual saved records with source badges ("Demo Data" for system-generated, "Farmer Entered" for manual).
-
-### Irrigation recommendations
-- **`/irrigation-recommendations`** shows **rule-based** advice (from sensor/weather summaries, not ML) alongside **separate ML** context/results when relevant; signals are presented distinctly.
-
-### Water requirement (FAO-56)
-- **`/water-requirement`** calls **`GET /api/water-requirement?farmRecordId=<id>`** for a FAO-56-based estimate (`ETc = ET0 × Kc`, effective rainfall approximation, net irrigation, volume in litres from record area). ET0/rainfall come from **Open-Meteo** (`et0_fao_evapotranspiration`, `precipitation_sum`) using resolvable coordinates. Responses are `ok | partial | unavailable` with explicit missing inputs/assumptions/notes; values are never fabricated. **Gross irrigation/volume is not shown unless a real irrigation efficiency is configured** (currently null in TS path). Kc/stage mappings are configurable/reference/provisional with provenance (some crops/stages may be `provisional_unvalidated`).
-
-### Feedback (verified)
-- Verified irrigation-decision feedback APIs/UI support recording farmer/authorized judgements (e.g. `irrigation_decision_feedback`, migrations `008`/`009`) and can be linked to saved V2 prediction records when applicable; feedback is **not** auto-generated from thresholds/actuators/moisture alone.
-
-### i18n & other
-- Languages: English, Hindi (हिन्दी), Kannada (ಕನ್ನಡ) for navigation/key labels; full coverage across all pages is partial.
-- Other pages/modules: Farmer Profile, Language Settings, etc., as in the app navigation.
-
-### Multi-channel Alerts & Notifications (`/alerts`)
-- **Web Push** (primary): VAPID-authenticated browser Push API via `public/sw.js`; farmers subscribe/unsubscribe; subscriptions stored in `push_subscriptions`; notifications open `/alerts` on click; expired subscriptions auto-removed.
-- **SMS** (Twilio): sends to the farmer's registered mobile (`farms.mobile`) only when SMS consent is on; E.164 normalization (+91); real Twilio response/SID/status logged; trial errors 572006/572002/21608 detected and explained (upgrade/verification required); never fakes delivery; never retries permanent failures.
-- **Email** (Resend, modular): supervisor email alerts; `Not Configured` until `RESEND_API_KEY` + `RESEND_FROM_EMAIL` are set; provider architecture (`EMAIL_PROVIDER`) so other providers can be added later; never fakes delivery. Professional HTML emails with BHOOMI branding, plain-text fallback.
-- **ML alert engine**: evaluates latest sensor/weather/ML data per farm against per-farm thresholds; alert types `low_moisture`, `high_moisture`, `heat_stress`, `rain_skip`, `ml_irrigation_needed`, `low_water_availability`; severities INFO/WARNING/CRITICAL.
-- **Duplicate prevention**: one active alert per farm+alert code; re-notification suppressed until resolved; auto-resolves when condition clears; manual resolve via `/api/notifications/resolve`.
-- **Per-farm thresholds**: editable low/high moisture, heat stress, rain delay, min ML confidence; saved in `alert_notification_settings` per `farm_record_id`.
-- **Farmer contact settings**: masked mobile, verification status, SMS consent, push subscription status.
-- **Delivery logs**: `notification_delivery_logs` with channel, recipient (masked), status, provider response, HTTP status, Twilio SID; latest 5 shown, View All option, channel/status filters, expandable error details.
-- **Test notifications**: separate Send Test Push/SMS/Email with confirm dialog and recipient display.
-- APIs: `POST/GET/DELETE /api/notifications/push-subscribe`, `GET/PUT /api/notifications/settings`, `GET/POST /api/notifications/dispatch`, `POST /api/notifications/resolve`.
-- Backend logic: `src/lib/notifications.ts` (push/Twilio/Resend services, alert engine, dispatcher, threshold loader, delivery logger).
+> **Data Integrity & Clinical/Agronomic Disclaimer**
+> - Sensor readings, weather records, schedules, and alert logs displayed in the UI come strictly from PostgreSQL and upstream API responses — missing metrics are shown as `–` / `"Not recorded"` rather than fabricated.
+> - **ML outputs are decision support, not standalone agronomic ground truth.** Inputs outside observed training ranges produce warnings without silent clipping, and unavailable external services (ML service, OpenWeatherMap, Sarvam, Textbelt) report real error/unavailable states honestly.
 
 ---
 
-## 2) Tech stack
+## 1) Modules Implemented (Weeks 1–6)
+
+### Module 1 (Weeks 1–2): Sensor Data Ingestion & Weather API Integration
+- **REST Sensor Ingestion & Validation:** Farm-scoped endpoints (`/api/sensor-data`, `/api/sensors/readings`, `/api/sensors`) validate ranges, assign `status`/`quality_flag`, and normalize payloads via `src/lib/sensorValidation.ts` and `src/lib/normalize.ts`. Includes simulator script `scripts/simulate-sensors.ts`. *(No MQTT broker is configured; ingestion uses REST APIs.)*
+- **Weather Forecast & Caching:** Server-side integration for **OpenWeatherMap** and **Tomorrow.io** (`src/lib/weather.ts`, `/api/weather`, `/api/weather/model-inputs`) plus **Open-Meteo** reference ET₀ (`et0_fao_evapotranspiration`) for FAO-56 water requirement calculations (`src/lib/waterRequirement.ts`). Responses are cached in `weather_records` and `weather_forecast_cache` to handle API downtime gracefully.
+- **Farm, Crop & Sensor Configuration:** Multi-farm/crop record support in `farms` and `crop_history` (`farm_area`, `area_unit`, crop, growth stage, soil type, coordinates) alongside per-record sensor registration (`sensors`).
+- **Relational & Time-Series Schema:** 23 SQL migrations (`db/migrations/001`–`023`) including conditional TimescaleDB hypertable support (`018_timeseries_hypertable.sql`) for `sensor_readings` and `weather_records`.
+
+### Module 2 (Weeks 3–4): ML-Based Irrigation Scheduling Engine
+- **Feature Engineering:** Combines soil moisture, soil/air temperature, humidity, rainfall, 24h forecast rainfall, wind speed, ET₀, crop type, growth stage, soil type, and derived time/moisture features (`hour`, `month`, `temp_gap`, `rain_net`, `dryness`).
+- **Multi-Model Training & Evaluation (`ml-service/`):**
+  - Active serving bundle (`ml-service/models/bhoomi_irrigation_model.joblib`): **LightGBM classifier + Extra Trees regressor** (18-feature contract, decision threshold `0.30`).
+  - V2 provisional classifier & experimental 24h moisture regressor (`ml-model/bhoomi_irrigation_classifier_provisional.pkl`, `ml-model/bhoomi_future_moisture_regressor.pkl`) and legacy v1 Random Forest backup (`ml-model/bhoomi_irrigation_model.pkl`).
+  - Multi-model volume experiment pipeline (`ml-service/train_all_models.py` & `ml-service/train_lstm.py`) evaluating **Random Forest**, **HistGradientBoosting**, **LightGBM**, and **PyTorch LSTM** on `data/sample_irrigation_dataset.csv`.
+- **MLflow Tracking & Model Versioning:** Tracked via `ml-service/model_registry.py` storing runs in `ml-model/mlflow.db` and `ml-model/mlflow_runs.json`.
+- **Schedule Optimizer & Water Balance:** Converts ML + FAO-56 water demand into morning/evening time-slotted sessions (`src/lib/scheduleAllocator.ts`, `src/lib/rainAdjustment.ts`, `src/lib/waterBalance.ts`) respecting usable water availability, tank level, daily supply, pump flow rate, efficiency, and pumping hours, with `Pending`, `Completed`, `Missed`, `Overdue`, `Skipped`, and `Rescheduled` tracking.
+- **FastAPI Serving Service:** `ml-service/main.py` serves `/health`, `/model-info`, `/predict`, `/predict-v2`, `/predict-v2-regressor`, and `/predict-irrigation` on port `8000`.
+
+### Module 3 (Weeks 5–6): Mobile-First Farmer PWA, Alerts, AI Assistant & Reports
+- **Progressive Web App (PWA):** Custom service worker (`public/sw.js` with push notification click routing), Next.js Web App Manifest (`src/app/manifest.ts`, `#1b5e20` theme), and `192x192` / `512x512` icons in `public/`. *(Implemented natively with Next.js App Router instead of `next-pwa`.)*
+- **Mobile-First Farmer UI & Static i18n:** `/today-schedule` features tap-friendly cards, red/yellow/green soil moisture status indicators, Recharts 7-day water usage visualization (`WaterUsageRecharts`), and static UI translations in **English, Hindi (हिन्दी), and Kannada (ಕನ್ನಡ)** via custom React Context (`src/lib/i18n.tsx`, `src/translations/{en,hi,kn}.ts` instead of `next-i18next`).
+- **AI Assistant, Translation & Voice Read-Aloud (`src/lib/aiChat.ts`, `src/components/BhoomiAiChatbot.tsx`, `src/components/SarvamVoiceControls.tsx`):**
+  - Grounded floating chatbot using actual selected-farm sensors, weather, ML predictions, and schedules via **Google Gemini** (`gemini-3.5-flash-lite`) with **Sarvam AI** (`sarvam-m`) integration.
+  - Translation (`/api/ai/translate`) across English, Hindi, and Kannada.
+  - Voice input via browser `SpeechRecognition` and read-aloud TTS (`/api/ai/tts`) routing Sarvam (`bulbul:v3`) → **Gemini TTS** (`gemini-2.5-flash-preview-tts`, raw PCM16 wrapped to WAV) → browser `window.speechSynthesis` fallback, displaying the active audio source badge.
+- **Multi-Channel Alert Engine (`src/lib/notifications.ts`, `/alerts`):**
+  - Evaluates `low_moisture`, `high_moisture`, `heat_stress`, `rain_skip`, `ml_irrigation_needed`, `low_water_availability`, and **`sensor_failure`** (never-reported sensors, configurable `sensor_stale_hours`, `offline`/`faulty` sensors, and `>= 50%` invalid 24h readings).
+  - Deduplicates active unresolved alerts in `active_field_alerts` with cooldown and auto-resolution.
+  - Channels: **Web Push** (`web-push` VAPID), **Textbelt SMS** (`TEXTBELT_API_KEY`, distinguishing `accepted` from `delivered` via `/status/:textId`, with legacy **Twilio** code preserved as fallback), and **Supervisor Email via Resend** (`resend`, used instead of SendGrid).
+- **Unified PDF & CSV Field Reports (`/api/reports/field`, `src/lib/fieldReport.ts`, `src/components/FieldReportActions.tsx`):**
+  - Generates downloadable 7/14/30-day multi-section CSV and `jsPDF` reports (farm profile, soil moisture, sensor trends, weather & rain forecast, ML prediction, irrigation schedule, water usage summary, and active/resolved alerts) from Field Monitoring, Today's Schedule, and Alerts.
+
+### Module 4: System Integration, Testing & Deployment Status
+- **Automated Verification:** 15 Vitest unit/route/UI test suites (`105/105` passing), TypeScript type checking (`tsc --noEmit`), and 31 Python `pytest` checks in `ml-service/tests/`.
+- **Deployment Status:** Local [docker-compose.yml](file:///Users/suryatp/Desktop/BHOOMI/docker-compose.yml) exists for PostgreSQL + app orchestration, while production cloud `Dockerfile`s and CI/CD workflow files (`.github/workflows/`) are not yet added.
+
+---
+
+## 2) Complete UI Pages Guide (What Each Page Contains)
+
+All authenticated routes are protected by `SessionGuard` and `src/middleware.ts` (`bhoomi_session` httpOnly JWT cookie). Every logged-in page wrapped in `AppShell` also includes the language switcher, mobile bottom navigation bar, and the floating **BHOOMI AI** assistant button.
+
+| Page Route | Module | What Is Inside the UI Page | Key APIs Used |
+|---|---|---|---|
+| `/` | Public Landing | Navigation bar (`SiteNav`), image carousel (`Carousel`), platform feature highlights (`HomeSections`), and footer (`SiteFooter`). No login required. | — |
+| `/login` | Authentication | Farmer login form using registered 10-digit mobile number and password with validation and redirect to `/dashboard`. | `POST /api/login` |
+| `/register` | Authentication | Farmer registration form (name, mobile, password, village, district, state, preferred language, SMS consent checkbox). | `POST /api/register` |
+| `/dashboard` | Core Overview | Multi-farm overview: farm profile summary, registered sensor status/count, latest soil moisture & field metrics, 24h sensor readings preview, overdue irrigation session quick-complete/skip banner, and quick links. | `/api/me`, `/api/crop-history`, `/api/sensors/summary`, `/api/sensors`, `/api/sensors/readings`, `/api/irrigation-schedule/overdue`, `/api/irrigation-schedule/[id]` |
+| `/today-schedule` | Mobile Farmer PWA | Tap-friendly farmer home: colour-coded field status cards (red/yellow/green moisture), **Today's Icon-Driven Schedule** cards (`Morning`/`Evening`, flow rate, litres, duration, **Done** / **Missed** buttons), **7-day Water Usage Recharts** (`WaterUsageRecharts`), **Download PDF/CSV Field Report** bar, and **Read Aloud** speech buttons. | `/api/crop-history`, `/api/sensors/summary`, `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]`, `/api/reports/field`, `/api/ai/tts` |
+| `/farms` | Farm & Crop Setup | Displays farmer account farm summary and full saved crop/farm history records with **Update** links (`/farm-registration?recordId=...`) and **Add New Farm/Crop** button (`/farm-registration?new=1`). | `/api/me`, `/api/crop-history` |
+| `/farm-registration` | Farm & Crop Setup | Create or edit a farm/crop record (`?recordId=<id>` or `?new=1`): farm name, location, village, district, state, farm area + unit, soil type, crop name, growth stage, planting date, and latitude/longitude. | `GET/POST /api/farm` |
+| `/crop-information` | Farm & Crop Setup | Displays current active crop details, full saved crop history table, and an **Add / Update Crop** form scoped to the selected farm. | `/api/me`, `/api/crop-history`, `POST /api/farm` |
+| `/farm-images` | Farm & Crop Setup | Upload farm/crop photos with notes/preview, view uploaded gallery grid per farm, and delete saved images. | `GET/POST/DELETE /api/farm-images` |
+| `/field-monitoring` | Sensors & Monitoring | Farm selector, **Unified PDF/CSV Field Report** download bar (`FieldReportActions`), 6 live condition cards (soil moisture, soil temp, air temp, humidity, rainfall, water level), 24h reading counters, and recent metric `TrendChart`. | `/api/crop-history`, `/api/sensors/summary`, `/api/sensors/readings`, `/api/reports/field` |
+| `/sensor-management` | Sensors & Monitoring | Lists all registered sensors per selected farm (`sensor_id`, `sensor_name`, `sensor_type`, location, installation date, `active`/`offline`/`faulty` status), reading history summary, and link to register/edit sensors. | `/api/crop-history`, `/api/sensors` |
+| `/sensor-registration` | Sensors & Monitoring | Form to add, edit, or remove IoT sensors linked to a selected farm record (ID, name, type, location, installation date, status). | `/api/crop-history`, `GET/POST /api/sensors` |
+| `/sensor-data-input` | Sensors & Monitoring | Manual/test sensor reading submission form (soil moisture, soil/air temperature, humidity, rainfall, water level) with range validation and unit normalization. | `/api/crop-history`, `/api/sensors`, `POST /api/sensor-data` |
+| `/sensor-history` | Sensors & Monitoring | Farm selector, date/status filters, readings summary card, toggleable multi-metric trend charts (soil moisture, air temp, humidity, rainfall), detailed paginated readings table, and **Sensor CSV export**. | `/api/crop-history`, `/api/sensors/readings` |
+| `/weather` | Weather & Water | Current weather & 24h/5-day forecast per farm location (temperature, humidity, rainfall, rain probability, wind speed, resolved location note, and refresh trigger). | `/api/me`, `/api/crop-history`, `/api/weather` |
+| `/water-requirement` | Weather & Water | **FAO-56 Crop Water Requirement** breakdown (`ETc = ET₀ × Kc`), weather/rain inputs from Open-Meteo, net irrigation depth & litres, crop/stage coefficient assumptions, and explicit missing-data reporting (`ok`/`partial`/`unavailable`). | `/api/crop-history`, `/api/water-requirement` |
+| `/irrigation-prediction` | ML & Scheduling | Main smart irrigation workspace: locked/auto-populated Farm/Soil/Weather inputs, **Water Availability & Infrastructure** form (tank/borewell/daily supply/pump capacity/flow rate/efficiency/pumping hours), **Last Irrigation Details**, **Run Assessment** button (`LightGBM + Extra Trees` + FAO-56 + **Explainability Cards**), **What-If Scenario** tester, **Generate Irrigation Schedule** button, **24-Hour Watering Plan chart**, **Daily Irrigation Summary**, **Smart Irrigation Timetable** (morning/evening sessions, `Complete`/`Missed`/`Reschedule` actions, rain adjustment explanations), **30-day Performance Summary**, and **Irrigation History** table. | `/api/crop-history`, `/api/sensors/latest`, `/api/weather/model-inputs`, `/api/water-availability`, `/api/irrigation-history`, `/api/irrigation-assess`, `/api/ml/predict-irrigation`, `/api/irrigation-schedule/optimize`, `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]/complete`, `/api/irrigation-schedule/[id]/reschedule` |
+| `/irrigation-recommendations` | ML & Scheduling | Side-by-side comparison showing **Rule-Based Agronomic Advice** (from latest moisture/weather) separately from **ML Model Prediction** context so farmers see both signals distinctly. | `/api/crop-history`, `/api/sensors/summary`, `/api/irrigation-recommend` |
+| `/irrigation-schedule` | ML & Scheduling | Full schedule manager with List, **Calendar View**, and **Weekly Schedule** tabs, status filters (`pending`, `completed`, `missed`, `overdue`, `rescheduled`), create/edit modal, mark-completed/cannot-irrigate actions, reschedule flow, and delete button. | `/api/crop-history`, `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]`, `/api/irrigation-schedule/[id]/complete`, `/api/irrigation-schedule/[id]/reschedule` |
+| `/prediction-history` | ML & Scheduling | Filterable table of past ML predictions (model source, probability, recommended mm/litres, soil moisture, provisional marker), expandable **Prediction Detail** drawer, and CSV export. | `/api/crop-history`, `/api/prediction-history` |
+| `/alerts` | Alerts & Reports | Multi-channel notification center: farm selector, **Unified PDF/CSV Field Report** buttons, **Notification Channel Status** cards (Web Push, Textbelt/Twilio SMS, Resend Email), **Active & Resolved Field Alerts** (`Evaluate Latest Field Data` button + manual Resolve), **Farmer Contact & SMS Opt-in**, **Per-Field Thresholds** (low/high moisture, heat stress, rain skip, min ML confidence, **Sensor Stale / Offline Limit hrs**), **Delivery Channel toggles**, **Test Notifications** (`Send Test Push` / `Send Test SMS` / `Send Test Email`), and **Recent Delivery History** with inline failure reasons & expandable provider responses. | `/api/crop-history`, `/api/notifications/push-subscribe`, `/api/notifications/settings`, `/api/notifications/dispatch`, `/api/notifications/resolve`, `/api/reports/field` |
+| `/dataset-management` | Data & ML Ops | Shows `ml_datasets` status (migration status, imported datasets, train/val/test split counts, BHOOMI own reading counts), **Prepared dataset preview** table, and CSV export when dataset rows are imported. | `/api/ml/dataset-summary`, `/api/ml/training-data` |
+| `/ml-model` | Data & ML Ops | Client redirect to `/dataset-management`. | — |
+| `/profile` | Account | Farmer profile viewer (`name`, `village`, `district`, `state`, language) plus **SMS Mobile Verification & Consent** management (OTP verification + mobile number update). | `/api/me`, `/api/profile/phone` |
+| `/language-settings` | Account | Language preference selector (`English`, `हिन्दी (Hindi)`, `ಕನ್ನಡ (Kannada)`), persisted locally across the app. | — |
+
+---
+
+## 3) Dataset Contents & ML Data Layout (`data/` & `ml-model/`)
+
+All dataset files and column mapping templates live under `data/`, with corresponding PostgreSQL ingestion schemas in `db/migrations/003_ml_dataset_structure.sql`:
+
+### A. `data/sample_irrigation_dataset.csv`
+- **Type:** Rule-based synthetic CSV dataset generated by `scripts/generate-sample-dataset.ts` (`npm run generate:sample`) for pipeline demonstration, multi-model training (`train_all_models.py`, `train_lstm.py`), and database import (`npm run import:dataset`).
+- **Size & Scope:** **1,440 data rows** (+ 1 header row, `123,726` bytes), spanning **`2025-01-01T06:00:00Z` to `2025-08-28T06:00:00Z`** (240 daily rows × 6 field combinations).
+- **Field Breakdown:**
+  - **Crops (480 rows each):** `rice`, `coconut`, `banana`
+  - **Growth stages (720 rows each):** `growing`, `newly`
+  - **Soil types:** `loamy` (720 rows), `clay` (240 rows), `sandy` (240 rows), `silty` (240 rows)
+  - **Target label balance (`irrigation_needed`):** `0` (not needed) = **1,112 rows**; `1` (needed) = **328 rows**
+- **Exact Columns (15):**
+  1. `date` — ISO timestamp
+  2. `crop` — crop name (`rice`, `coconut`, `banana`)
+  3. `growth_stage` — stage (`growing`, `newly`)
+  4. `soil_type` — texture (`clay`, `loamy`, `sandy`, `silty`)
+  5. `soil_moisture_pct` — simulated soil moisture (%)
+  6. `soil_temp_c` — soil temperature (°C)
+  7. `air_temp_c` — air temperature (°C)
+  8. `humidity_pct` — relative humidity (%)
+  9. `rain_mm` — observed rainfall (mm)
+  10. `rain_forecast_mm` — 24h forecast rainfall (mm)
+  11. `wind_ms` — wind speed (m/s)
+  12. `pressure_hpa` — atmospheric pressure (hPa)
+  13. `days_since_irrigation` — integer day counter since last watering
+  14. `irrigation_needed` — binary classification label (`0` / `1`, derived when moisture < crop minimum & low rain forecast)
+  15. `water_mm` — regression target irrigation depth (mm)
+
+### B. `data/raw/second_dataset_collected.xlsx`
+- **Type:** Raw collected external Excel dataset (`114,698` bytes) stored for exploratory analysis / ingestion reference.
+- **Sheet & Size:** Single sheet `'smart irrigation'` with **3,589 data rows** (+ 1 header row).
+- **Exact Columns (8):** `Time`, `crop type`, `Temperature`, `Humidity`, `Soil Moisture`, `Soil Tempertuer`, `irrigation `, `best time` (e.g., `2023-01-06 15:20`, encoded numeric `crop type`, `16.0`, `73.0`, `46.0`, `13.0`, `1.0`, `0.0`).
+
+### C. `data/mappings/` (Import Schemas for `scripts/import-dataset.ts`)
+- **`data/mappings/synthetic-sample.json`:** Maps `data/sample_irrigation_dataset.csv` columns (`soil_moisture_pct` → `soil_moisture`, `air_temp_c` → `air_temperature`, `rain_mm` → `rainfall_mm`, `irrigation_needed` → boolean label, `water_mm` → `water_volume_mm`) with `isSynthetic: true`.
+- **`data/mappings/kaggle-template.json`:** Reusable template for importing external Kaggle irrigation CSVs (specifying `name`, `sourceUrl`, `license`, unit hints `C`/`mm`/`%`, and `trueValues` mapping).
+
+### D. Database ML Tables & Multi-Model Evaluation Artifacts
+- **PostgreSQL Tables (`003_ml_dataset_structure.sql`):**
+  - `ml_datasets` — dataset registry (source, synthetic flag, column mappings, imported/rejected counts). *(Empty by default until `npm run import:dataset` is executed.)*
+  - `ml_training_data` — normalized observations with `train` / `validation` / `test` split tags and raw JSON provenance.
+  - `ml_features_bhoomi` (SQL View) — joins BHOOMI's own live validated `sensor_readings` with `weather_records` into the same feature layout.
+  - `ml_prediction_history` (`007`, `013`) & `irrigation_decision_feedback` (`008`, `009`) — logs live model predictions and verified farmer feedback.
+- **Multi-Model Evaluation Ledger (`ml-model/v2/multi_model_evaluation.json`):**
+  Evaluated on **1,428 rows** of `data/sample_irrigation_dataset.csv` targeting `water_mm` (all logged to MLflow `ml-model/mlflow.db`):
+  - **LightGBM (`bhoomi_volume_lightgbm.pkl`):** Holdout `MAE = 0.55`, `RMSE = 1.00`, `R² = 0.965`
+  - **Random Forest (`bhoomi_volume_random_forest.pkl`):** Holdout `MAE = 0.54`, `RMSE = 1.21`, `R² = 0.949`
+  - **HistGradientBoosting (`bhoomi_volume_hist_gradient_boosting.pkl`):** Holdout `MAE = 0.63`, `RMSE = 1.26`, `R² = 0.945`
+  - **PyTorch LSTM (`bhoomi_irrigation_volume_lstm.pt`):** Holdout `MAE = 1.31`, `RMSE = 3.10`, `R² = 0.664`
+- **Production Serving Bundle (`ml-service/models/bhoomi_irrigation_model.joblib`):**
+  Trained on **16,000 rows** with 18 features (15 numeric + 3 categorical: `crop_type`, `growth_stage`, `soil_type`), decision threshold `0.30`, combining **LightGBM classifier + Extra Trees regressor**.
+
+---
+
+## 4) Tech Stack
 
 | Layer | Technology |
 |---|---|
-| Frontend | Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS, lucide-react |
-| Web API | Next.js Route Handlers (`src/app/api/**/route.ts`) |
-| ML service | Python FastAPI (`ml-service/`), joblib/scikit-learn/XGBoost as packaged by artifacts (see below) |
-| Database | PostgreSQL via `pg` (`src/lib/db.ts`) |
-| Auth | `jose` JWT in httpOnly cookie (`src/lib/auth.ts`) |
-| Weather (app) | OpenWeatherMap server-side (`src/lib/weather.ts`, `/api/weather`) |
-| Water requirement (FAO-56) | Open-Meteo for daily ET0/precipitation in water-requirement logic (`src/lib/waterRequirement.ts`, agronomic routes/services) |
-| Validation | Sensor validation/normalization (`src/lib/sensorValidation.ts`) |
-| i18n | `src/lib/i18n.tsx`, `src/translations/{en,hi,kn}.ts` |
-| Tests | Vitest (`npm test`, integration config available), ML service has `pytest` under `ml-service/tests/` |
-
-Key directories: `src/app`, `src/components`, `src/lib`, `src/translations`, `db/migrations`, `ml-model`, `ml-service`, `scripts`, `docs`.
+| Frontend | Next.js `16.4.5` (App Router), React `19.3`, TypeScript, Tailwind CSS `4`, `lucide-react`, `recharts` |
+| Backend APIs | Next.js Route Handlers (`src/app/api/**/route.ts`) |
+| ML Service | Python FastAPI (`ml-service/main.py`), `joblib`, `scikit-learn`, `lightgbm`, `torch`, `mlflow` |
+| Database | PostgreSQL via `pg` (`src/lib/db.ts`), 23 SQL migrations (`db/migrations/001`–`023`) |
+| Auth | `jose` HS256 JWT in `bhoomi_session` httpOnly cookie (`src/lib/auth.ts`) |
+| Weather & ET₀ | OpenWeatherMap & Tomorrow.io (`src/lib/weather.ts`), Open-Meteo (`src/lib/waterRequirement.ts`) |
+| AI / Voice | Google Gemini (`@google/genai`, `gemini-3.5-flash-lite` + `gemini-2.5-flash-preview-tts`), Sarvam AI (`sarvamai`), browser `SpeechRecognition` & `speechSynthesis` |
+| Alerts | `web-push` (VAPID), Textbelt REST (`https://textbelt.com/text`), Twilio fallback (`twilio`), Resend Email (`resend`) |
+| Reports | `jspdf` + `jspdf-autotable` (PDF), structured RFC-4180 CSV (`src/lib/fieldReport.ts`) |
+| Tests | Vitest (`npm test`, `15` files / `105` tests) + Python `pytest` (`ml-service/tests/`, `31` tests) |
 
 ---
 
-## 3) ML models & services
+## 5) Setup & Running Locally
 
-### Artifacts in `ml-model/` and `ml-service/models/`
-| Artifact | Role (current) | Notes |
-|---|---|---|
-| `ml-service/models/bhoomi_irrigation_model.joblib` | **Active trained irrigation model** (LightGBM classifier + Extra Trees regressor, single bundle) | 18-feature contract (15 numeric + 3 categorical); saved decision threshold **0.30**; `dataset_rows` 16,000. Loaded once at ML-service startup. Trained externally (Colab); **not** retrained/substituted by the app. |
-| `bhoomi_irrigation_classifier_provisional.pkl` | **V2 classifier** (loaded by FastAPI as classifier v2) | 12-feature contract; bundled with metadata. **Provisional** (labels/threshold history documented in project analysis). |
-| `bhoomi_future_moisture_regressor.pkl` | **Experimental V2 regressor** (separate endpoint) | 24h soil-moisture estimate; treat as experimental, not validated. |
-| `model_metadata.json` | Metadata for V2 bundle/models | Referenced by ML service and repo copies under `ml-model/` and related tooling. |
-| `bhoomi_irrigation_model.pkl` | **Legacy v1 Random Forest** (kept as backup) | 17-feature contract used by legacy `POST /predict` path in ML service; **not** the active website flow. |
+### Prerequisites
+- Node.js 18+ and npm
+- PostgreSQL 16 (`createdb bhoomi`)
+- Python 3.10+ with `ml-service/.venv` (`pip install -r ml-service/requirements.txt`)
 
-### FastAPI service (`ml-service/`)
-- Default model path env: `BHOOMI_MODEL_PATH` (legacy). V2 paths configurable via env in `ml-service/main.py` (e.g. `BHOOMI_CLASSIFIER_V2_PATH`, `BHOOMI_REGRESSOR_V2_PATH`, `BHOOMI_CLASSIFIER_V2_META_PATH`). Trained irrigation bundle path env: `BHOOMI_IRRIGATION_MODEL_PATH` (default `ml-service/models/bhoomi_irrigation_model.joblib`).
-- Dependencies: `requirements.txt` includes `lightgbm` (required to load the trained bundle).
-- Typical endpoints include:
-  - `GET /health` — service/model load status (including trained irrigation + V2 model status)
-  - `GET /model-info` — legacy/v1 model info where applicable
-  - `POST /predict` — **legacy v1** 17-feature prediction (provisional)
-  - `POST /predict-v2` — **V2 classifier** (12 features)
-  - `POST /predict-v2-regressor` — **experimental regressor** (12 features)
-  - `POST /predict-irrigation` — **trained LightGBM classifier + Extra Trees regressor** (18 features; threshold 0.30; returns mm + litres + range warnings)
-  - Agronomic/FAO-56 related endpoints may exist in the service (e.g. `/agronomic/decision`) used by Next.js agronomic APIs
-
-See `ml-service/README.md` for the legacy v1 contract summary; V2 and trained-model behavior are implemented in `ml-service/main.py`.
-
-### Trained irrigation model feature contract (18 features)
-Numeric (15): `field_area_acres, soil_moisture, soil_temperature, air_temperature, air_humidity, rainfall_mm, forecast_rainfall_mm, wind_speed, forecast_temperature, et0_mm, hour, month, temp_gap, rain_net, dryness`
-Categorical (3): `crop_type, growth_stage, soil_type`
-
-Engineered features (exact training formulas):
-- `month = timestamp.month`, `hour = timestamp.hour`
-- `temp_gap = air_temperature - soil_temperature`
-- `rain_net = rainfall_mm + forecast_rainfall_mm - et0_mm`
-- `dryness = et0_mm * (100 - air_humidity) / 100`
-
-Observed training ranges (from bundle) are used for **warnings only** (no clipping). Key: soil moisture **15.8–73.6%**.
-
-### V2 classifier feature contract (12 features)
-The website V2 flow uses:
-`zone_id, soil_moisture, soil_temperature_0-7cm, soil_temperature_7-18cm, ec, ph, weather_temp, weather_humidity, weather_rain, weather_pressure, weather_wind_speed, weather_radiation`
-
-Notes:
-- `zone_id` is treated as a string/categorical in the API contract (e.g. `Zone 1`).
-- Unknown numeric fields may be sent as `null`; missingness is reported by the service/UI where applicable.
-- **Rainfall semantics:** training/app alignment is documented as a known risk in project analysis; do not assume OpenWeather current `rain.1h`/`3h` mm is equivalent to the dataset’s undocumented interval semantics without validation.
-
-### `ml-model/v2/` (optional candidate)
-The repo may contain a `ml-model/v2/` candidate (e.g. 24h soil-moisture regression experiments) that is **not** the same as the bundled provisional classifier/regressor files listed above unless explicitly documented. Treat candidates as experimental until promoted.
-
-### Combined decision (V2 ML + FAO-56 agronomic)
-- **V4 has been removed from the active application.** The `ml-model/bhoomi_v4_model.pkl` artifact is kept as an offline backup only; no active UI button, frontend API call, Next.js route, or FastAPI endpoint references V4.
-- **V2 is the only active ML irrigation classifier.** The `/irrigation-prediction` page runs the V2 classifier and displays its original result unchanged (label, confidence, probabilities, provisional disclaimer).
-- **FAO-56 agronomic decision** runs independently from the existing agronomic module (same `POST /api/agronomic/decision` / FastAPI `/agronomic/decision`, same settings UI) when a farm record is selected.
-- A **combined decision layer** compares the two independent results client-side and shows one of:
-  - **Agreement** — V2 and FAO-56 both recommend or both decline irrigation.
-  - **Disagreement** — V2 and FAO-56 differ; both original results are shown with agronomic factors and no silent overwrite.
-  - **Insufficient agronomic data** — FAO-56 cannot compute a reliable result (missing soil parameters, ET0, rainfall, Kc, etc.); V2 is still shown and the combined status is marked incomplete.
-- Neither result is ever altered to match the other. ML confidence is not treated as scientific certainty. Missing agronomic inputs are reported explicitly rather than invented.
-
----
-
-## 4) Prerequisites
-
-- **Node.js** 18+ (per `package.json` tooling expectations)
-- **npm**
-- **PostgreSQL**
-- **Python** 3.10+ (for ML service; local venv may use a newer patch in practice)
-- **OpenWeatherMap API key** (live app weather)
-- Optional: system tools such as `lsof` (used by `scripts/dev-all.sh` to detect port 8000)
-
----
-
-## 5) Setup
-
-### Install web app dependencies
-```bash
-npm install
-```
-
-### Environment variables (`.env.local`)
-Create `.env.local` in the project root (example keys):
-
+### Environment Variables (`.env.local`)
 ```env
-# Required (database)
 DATABASE_URL=postgresql://<user>:<password>@localhost:5432/bhoomi
-
-# Required (auth) — at least 32 characters
-AUTH_SECRET=<long-random-secret>
-
-# Required for live weather (OpenWeatherMap, server-side)
-OPENWEATHER_API_KEY=<your_openweathermap_api_key>
-
-# Optional: Next.js → FastAPI base URL (default in code is often http://127.0.0.1:8000)
+AUTH_SECRET=<32+-char-random-secret>
+OPENWEATHER_API_KEY=<key>
+TOMORROW_API_KEY=<optional_key>
 ML_SERVICE_URL=http://127.0.0.1:8000
 
-# Optional (ML service): override model paths (see ml-service/main.py)
-# BHOOMI_MODEL_PATH=../ml-model/bhoomi_irrigation_model.pkl
-# BHOOMI_CLASSIFIER_V2_PATH=../ml-model/bhoomi_irrigation_classifier_provisional.pkl
-# BHOOMI_REGRESSOR_V2_PATH=../ml-model/bhoomi_future_moisture_regressor.pkl
-# BHOOMI_CLASSIFIER_V2_META_PATH=../ml-model/model_metadata.json
+# AI Assistant, Translation & TTS
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=<key>
+GEMINI_MODEL=gemini-3.5-flash-lite
+SARVAM_API_KEY=<optional_key>
 
-# Optional: Web Push (VAPID) — generate with `web-push generate-vapid-keys` or `npm run` helper
-NEXT_PUBLIC_VAPID_PUBLIC_KEY=<base64url public key>
-VAPID_PRIVATE_KEY=<base64url private key>
+# Web Push Notifications
+NEXT_PUBLIC_VAPID_PUBLIC_KEY=<vapid_public>
+VAPID_PRIVATE_KEY=<vapid_private>
 VAPID_SUBJECT=mailto:alerts@bhoomi.app
 
-# Optional: SMS Alerts (Twilio)
-TWILIO_ACCOUNT_SID=ACxxxx
-TWILIO_AUTH_TOKEN=xxxx
-TWILIO_PHONE_NUMBER=+17372212163
-TWILIO_TO_PHONE_NUMBER=+918921068576   # authorized test recipient only
+# SMS Notifications (Textbelt primary, Twilio legacy fallback)
+SMS_PROVIDER=textbelt
+TEXTBELT_API_KEY=<key_or_textbelt_for_free_test>
+# TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_PHONE_NUMBER / TWILIO_TO_PHONE_NUMBER
 
-# Optional: Supervisor Email Alerts (Resend)
-RESEND_API_KEY=re_your_resend_api_key
+# Supervisor Email (Resend)
+EMAIL_PROVIDER=resend
+RESEND_API_KEY=<key>
 RESEND_FROM_EMAIL=alerts@bhoomi.example.com
-VERIFIED_FROM_EMAIL=alerts@bhoomi.example.com   # alternative from-email env var
-EMAIL_PROVIDER=resend   # or "none"/"disabled" to show Not Configured
 ```
 
-Generate a strong `AUTH_SECRET`, for example:
+### Start Services & Run Checks
 ```bash
-openssl rand -base64 32
-```
-
-Restart `npm run dev` after changing `.env.local`.
-
-### Database
-```bash
-createdb bhoomi
+# 1. Apply all 23 database migrations
 npm run migrate
-```
 
-Migrations live in `db/migrations/` (run in order by filename). Recent files include agronomic/settings and feedback tables (`008`, `009`) alongside earlier schema/scoping/history migrations.
-
-### ML service setup
-```bash
-cd ml-service
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-Ensure model files exist under `ml-model/` as expected by `ml-service/main.py` (default paths point to `../ml-model/...` from `ml-service/`).
-
-### Notification system setup (Web Push / SMS / Email)
-- **Web Push**: generate VAPID keys and set `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` in `.env.local`. The service worker at `public/sw.js` is auto-registered by `PwaManager`. Farmers click "Enable Push Notifications" on `/alerts` to subscribe.
-- **SMS (Twilio)**: set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`. On a Twilio Trial account, custom SMS bodies are blocked (572006) and unverified recipients are rejected (572002/21608) — upgrade or verify via Twilio Console. SMS only goes to the farmer's registered mobile with consent.
-- **Email (Resend)**: set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` (or `VERIFIED_FROM_EMAIL`). Until configured, email shows "Not Configured" and is never faked. Use `EMAIL_PROVIDER=none` to explicitly disable. The official Resend Node.js SDK is used. Professional HTML emails include farm name, crop, stage, alert type/severity, soil moisture, temperature, rainfall forecast, ML prediction/confidence, and recommended action.
-- Run `npm run migrate` to create alert/threshold/push-subscription/delivery-log tables (migrations `020`–`022`).
-- Tests: `npm test` (covers alert thresholds, Twilio error mapping, Resend modular config, VAPID validation, phone normalization).
-
----
-
-## 6) Run locally
-
-### Option A (recommended): web + ML together
-From repo root:
-```bash
+# 2. Run both Next.js (:3000) and FastAPI ML service (:8000) together
 npm run dev:all
-```
-- Starts FastAPI on **http://127.0.0.1:8000** if `ml-service/.venv/bin/uvicorn` exists and port is free (otherwise warns and continues with Next.js only).
-- Starts Next.js on **http://localhost:3000** (Turbopack dev via `next dev`).
-- Ctrl+C stops both processes (trap in `scripts/dev-all.sh`).
 
-### Option B: run separately
+# Or run separately:
+npm run ml          # FastAPI on http://127.0.0.1:8000
+npm run dev         # Next.js on http://localhost:3000
 
-**Terminal 1 — ML service**
-```bash
-npm run ml        # production-style: uvicorn without --reload
-# or
-npm run ml:dev    # uvicorn --reload
-```
-Manual equivalent:
-```bash
-cd ml-service
-source .venv/bin/activate
-uvicorn main:app --host 127.0.0.1 --port 8000
+# Verification commands:
+npx tsc --noEmit                               # TypeScript typecheck
+npm test                                       # Vitest unit/route/UI suite
+./ml-service/.venv/bin/pytest ml-service/tests # FastAPI ML test suite
 ```
 
-Quick checks:
-- `GET http://127.0.0.1:8000/health`
-- `GET http://127.0.0.1:8000/model-info` (legacy/v1 info; V2 details depend on implementation)
+---
 
-**Terminal 2 — Next.js**
-```bash
-npm run dev
-```
-Open **http://localhost:3000**.
+## 6) Next.js & FastAPI Endpoint Reference
 
-### Other useful commands
-| Command | Purpose |
-|---|---|
-| `npm run build` | Production build |
-| `npm run start` | Run production server (after build) |
-| `npm run lint` | ESLint |
-| `npm test` | Vitest (default config) |
-| `npm run test:integration` | Vitest integration config |
-| `npm run migrate` | Apply SQL migrations in `db/migrations/` |
-| `npm run generate:sample` | Generate sample dataset (script) |
-| `npm run import:dataset` | Import dataset (script) |
-| `npm run simulate` | Simulate sensors (script) |
+- **Auth & Profile:** `/api/register`, `/api/login`, `/api/logout`, `/api/me`, `/api/profile/phone`
+- **Farms & Assets:** `/api/farm`, `/api/crop-history`, `/api/farm-images`
+- **Sensors & Weather:** `/api/sensors`, `/api/sensors/readings`, `/api/sensors/summary`, `/api/sensors/latest`, `/api/sensor/latest`, `/api/sensor-data`, `/api/weather`, `/api/weather/model-inputs`, `/api/water-requirement`
+- **ML & Agronomic:** `/api/ml/predict`, `/api/ml/predict-v2-regressor`, `/api/ml/predict-irrigation`, `/api/ml/dataset-summary`, `/api/ml/training-data`, `/api/irrigation-assess`, `/api/irrigation-recommend`, `/api/prediction-history`, `/api/agronomic/*`, `/api/feedback/*`
+- **Scheduling & Water Balance:** `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]`, `/api/irrigation-schedule/[id]/complete`, `/api/irrigation-schedule/[id]/reschedule`, `/api/irrigation-schedule/optimize`, `/api/irrigation-schedule/overdue`, `/api/irrigation-schedule/stats`, `/api/irrigation-schedule/missed-recommendations`, `/api/water-availability`, `/api/irrigation-history`
+- **AI, Notifications & Reports:** `/api/llm/health`, `/api/ai/chat`, `/api/ai/translate`, `/api/ai/tts`, `/api/notifications/push-subscribe`, `/api/notifications/settings`, `/api/notifications/dispatch`, `/api/notifications/resolve`, `/api/reports/field`
+- **FastAPI (`:8000`):** `GET /health`, `GET /model-info`, `POST /predict`, `POST /predict-v2`, `POST /predict-v2-regressor`, `POST /predict-irrigation`, `POST /agronomic/decision`
 
 ---
 
-## 7) How it works (data flow)
-
-1. **Auth:** login sets session cookie; APIs resolve the farmer from the verified session (not client-supplied IDs). Data is scoped by farmer and farm record where applicable.
-2. **Farm records:** `farms` + `crop_history` (with per-record area). “Update” from My Farms targets a specific record (`?recordId=` / `farmRecordId`) so calculations use the right record.
-3. **Sensors:** registration stored per record; readings validated/normalized and written to `sensor_readings` (append-only, scoped).
-4. **Weather (app):** `/api/weather` resolves coordinates (stored or geocoded), fetches OpenWeatherMap, caches/stores per record.
-5. **ML (trained model + V2):** the trained-model section posts 18-feature payload to `POST /api/ml/predict-irrigation` → ML service `POST /predict-irrigation` (classifier decides; regressor estimates mm → litres). The V2 flow posts 12-feature payload to `POST /api/ml/predict` → `POST /predict-v2`; results/history stored with V2 markers. Regressor uses `POST /api/ml/predict-v2-regressor`.
-6. **Water requirement:** `GET /api/water-requirement?farmRecordId=...` uses record context + Open-Meteo ET0/precipitation + configured Kc/effective-rainfall logic → `ok|partial|unavailable` with transparent assumptions/missing items.
-
----
-
-## 8) Main routes (UI) — module by module
-
-| Module | Route | What it does | Key APIs used |
-|---|---|---|---|
-| **Home / Landing** | `/` | Public landing page with navigation carousel and feature highlights. No auth required. | — |
-| **Auth** | `/register`, `/login`, `/logout` | Farmer registration, login, and session logout. Sets/clears the `bhoomi_session` httpOnly cookie. | `/api/register`, `/api/login`, `/api/logout` |
-| **Dashboard** | `/dashboard` | Farm overview: latest sensor readings, 24h summary, farm records, overdue irrigation sessions, quick actions. | `/api/me`, `/api/sensors/summary`, `/api/sensors`, `/api/sensors/readings`, `/api/crop-history`, `/api/irrigation-schedule/overdue` |
-| **Farms** | `/farms` | View current farm profile and full saved crop history for the account. | `/api/me`, `/api/crop-history` |
-| **Farm Registration** | `/farm-registration?recordId=<id>` or `?new=1` | Create or edit a farm/crop record (name, location, village, district, state, area, soil type, crop, stage, planting date, lat/lon). | `/api/farm` |
-| **Crop Information** | `/crop-information` | View and save crop details for the selected farm record; shows crop history list. | `/api/me`, `/api/crop-history`, `/api/farm` |
-| **Field Monitoring** | `/field-monitoring` | Real-time field status cards (moisture, soil temp, air temp, humidity, rainfall, water level) and trend charts from stored sensor readings. | `/api/crop-history`, `/api/sensors/summary`, `/api/sensors/readings` |
-| **Sensor Management** | `/sensor-management` | List registered sensors per farm record with status, location, installation date, and reading history. | `/api/crop-history`, `/api/sensors` |
-| **Sensor Registration** | `/sensor-registration` | Register new sensors (ID, name, type, location, installation date, status) linked to a farm record. | `/api/crop-history`, `/api/sensors` |
-| **Sensor Data Input** | `/sensor-data-input` | Submit validated sensor readings (moisture, temperatures, humidity, rainfall, water level) for a selected farm record. | `/api/crop-history`, `/api/sensor-data`, `/api/sensors` |
-| **Sensor History** | `/sensor-history` | Paginated, filterable history of all sensor readings with chart metric selection (moisture, air temperature, humidity, rainfall) and CSV download. | `/api/crop-history`, `/api/sensors/readings` |
-| **Weather** | `/weather` | Current weather and forecast per farm record/location via OpenWeatherMap; shows resolved location, temperature, humidity, rain, wind. | `/api/weather`, `/api/crop-history` |
-| **Water Requirement** | `/water-requirement` | FAO-56-based water requirement estimate (ETc = ET₀ × Kc, net/gross irrigation, volume in litres) with transparent missing-input reporting. | `/api/water-requirement`, `/api/crop-history` |
-| **Irrigation Prediction (ML)** | `/irrigation-prediction` | Trained LightGBM + Extra Trees irrigation decision: collects 18 model inputs, gets probability + mm + litres, shows assessment with confidence, 24h watering plan graph, what-if scenarios, and AI chatbot. | `/api/crop-history`, `/api/sensors/latest`, `/api/weather/model-inputs`, `/api/water-availability`, `/api/irrigation-history`, `/api/irrigation-assess`, `/api/irrigation-schedule/optimize`, `/api/ml/predict-irrigation`, `/api/ai/chat` |
-| **Irrigation Recommendations** | `/irrigation-recommendations` | Rule-based irrigation advisory (from sensor/weather summaries) plus separate ML context/results; signals presented distinctly. | `/api/crop-history`, `/api/sensors/summary`, `/api/irrigation-recommend` |
-| **Irrigation Schedule** | `/irrigation-schedule` | Create, edit, complete, and view irrigation schedule sessions (calendar/weekly/list views, status filters). Supports reschedule and missed-reason tracking. | `/api/crop-history`, `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]`, `/api/irrigation-schedule/[id]/complete`, `/api/irrigation-schedule/[id]/reschedule` |
-| **Today's Schedule** | `/today-schedule` | Today's irrigation slots with water usage charts, field report actions, and Sarvam voice controls. | `/api/crop-history`, `/api/sensors/summary`, `/api/irrigation-schedule` |
-| **Prediction History** | `/prediction-history` | Paginated, filterable history of all ML predictions (V1/V2/trained model) with detail view and CSV download. | `/api/crop-history`, `/api/prediction-history` |
-| **Alerts & Notifications** | `/alerts` | Multi-channel alert dashboard: active/resolved field alerts, per-farm thresholds, channel status (Web Push/SMS/Email), farmer contact settings, test notifications, delivery history. | `/api/notifications/push-subscribe`, `/api/notifications/settings`, `/api/notifications/dispatch`, `/api/notifications/resolve`, `/api/crop-history` |
-| **Profile** | `/profile` | Farmer profile: name, mobile, verification status, SMS consent, phone update with OTP. | `/api/me`, `/api/profile/phone` |
-| **Language Settings** | `/language-settings` | Choose UI language (English, Hindi, Kannada); saved on device. | — |
-| **Dataset Management** | `/dataset-management` | View imported/training dataset status, preview rows, and download CSV (when available). | `/api/ml/dataset-summary`, `/api/ml/training-data` |
-| **Reports** | `/reports/field` | Field report generation and export. | `/api/reports/field` |
-| **Farm Images** | `/farm-images` | Upload and view farm photos. | `/api/farm-images` |
-
-> **Auth guard:** All routes except `/`, `/register`, `/login` require a valid `bhoomi_session` cookie enforced by `src/middleware.ts`. Unauthenticated access redirects to `/login`.
-
----
-
-## 9) API overview (selected)
-
-### Next.js (`/api/*`)
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/api/register`, `/api/login`, `/api/logout` | Auth |
-| GET | `/api/me` | Session + profile context |
-| GET/POST | `/api/farm` | Farm/profile and crop-history (supports `farmRecordId`) |
-| GET | `/api/crop-history` | Saved records |
-| GET/POST | `/api/sensors` | Sensors per record |
-| GET/POST | `/api/sensors/readings`, `/api/sensor-data` | Readings ingest/history |
-| GET | `/api/sensors/summary` | Aggregated summaries |
-| GET | `/api/weather` | Weather/current+forecast flows |
-| GET/POST | `/api/ml/predict` | V2 context + prediction (calls ML service `/predict-v2`) |
-| POST | `/api/ml/predict-v2-regressor` | Experimental 24h moisture forecast (proxy to ML service) |
-| POST | `/api/ml/predict-irrigation` | Trained LightGBM + Extra Trees prediction (proxy to ML service `/predict-irrigation`) |
-| GET | `/api/water-requirement` | FAO-56 estimate (`farmRecordId`) |
-| GET/POST | `/api/agronomic/*`, `/api/feedback/*` | Agronomic decision/settings and verified feedback (where enabled) |
-| GET | `/api/ml/dataset-summary` | Dataset/training summary (if available) |
-| GET | `/api/notifications/push-subscribe` | VAPID public key + push subscription status |
-| POST | `/api/notifications/push-subscribe` | Subscribe browser to push notifications |
-| DELETE | `/api/notifications/push-subscribe` | Unsubscribe browser from push notifications |
-| GET | `/api/notifications/settings` | Alert thresholds + channel status per farm record |
-| PUT | `/api/notifications/settings` | Save thresholds + channel preferences |
-| GET | `/api/notifications/dispatch` | Alert delivery logs + active/resolved alerts |
-| POST | `/api/notifications/dispatch` | Evaluate alerts or send test notification (push/SMS/email) |
-| POST | `/api/notifications/resolve` | Manually resolve an active field alert |
-
-### FastAPI (default `http://127.0.0.1:8000`)
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/health` | Health and model load state |
-| GET | `/model-info` | Legacy model metadata (as implemented) |
-| POST | `/predict` | Legacy v1 (17 features, provisional) |
-| POST | `/predict-v2` | V2 classifier (12 features, provisional) |
-| POST | `/predict-v2-regressor` | Experimental regressor (12 features) |
-
-Exact paths/behavior: see `ml-service/main.py` and `ml-service/README.md`.
-
-### Next.js — Notification & schedule APIs
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET/POST/DELETE | `/api/notifications/push-subscribe` | VAPID public key + subscribe/unsubscribe browser push |
-| GET/PUT | `/api/notifications/settings` | Alert thresholds + channel preferences per farm record |
-| GET/POST | `/api/notifications/dispatch` | Evaluate/resolve alerts; send test push/SMS/email; list delivery logs |
-| POST | `/api/notifications/resolve` | Manually resolve an active field alert |
-| GET | `/api/irrigation-schedule` | List schedule sessions (farm-scoped, date filters) |
-| POST | `/api/irrigation-schedule` | Create a schedule session |
-| PATCH | `/api/irrigation-schedule/[id]` | Update schedule status / details |
-| POST | `/api/irrigation-schedule/[id]/complete` | Mark a schedule as completed |
-| POST | `/api/irrigation-schedule/[id]/reschedule` | Reschedule a missed/overdue session |
-| GET | `/api/irrigation-schedule/overdue` | Auto-mark and list overdue sessions |
-| GET | `/api/irrigation-schedule/stats` | Schedule performance stats by period |
-| POST | `/api/irrigation-schedule/missed-recommendations` | Get recommendation for a missed session |
-| POST | `/api/irrigation-schedule/optimize` | Optimize irrigation schedule (water, pump, rainfall) |
-| GET | `/api/water-availability` | Get farm water availability |
-| POST | `/api/water-availability` | Save farm water availability |
-| GET/POST | `/api/irrigation-history` | Last irrigation details per farm record |
-
-### FastAPI (default `http://127.0.0.1:8000`)
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/health` | Health and model load state |
-| GET | `/model-info` | Legacy model metadata (as implemented) |
-| POST | `/predict` | Legacy v1 (17 features, provisional) |
-| POST | `/predict-v2` | V2 classifier (12 features, provisional) |
-| POST | `/predict-v2-regressor` | Experimental regressor (12 features) |
-| POST | `/predict-irrigation` | Trained LightGBM + Extra Trees (18 features; threshold 0.30; mm + litres) |
-
-Exact paths/behavior: see `ml-service/main.py` and `ml-service/README.md`.
-
----
-
-## 10) Database (high level)
-
-Tables/migrations of note (non-exhaustive):
-- `farms`, `crop_history` (including `farm_area`, `area_unit`)
-- `sensors`, `sensor_readings`
-- `weather_records`, `weather_forecast_cache`
-- `ml_prediction_history` (007) and feedback/settings migrations (008, 009)
-
-Run `npm run migrate` after pulling schema changes or on a new database.
-
----
-
-## 11) Troubleshooting
-
-- **ML predictions unavailable (“could not predict the irrigation” / “could not reach…”):** the **FastAPI ML service must be running**. Start it with `npm run ml` or `npm run dev:all`, verify `ML_SERVICE_URL` and `GET /health` (expect `irrigation_model.loaded = true`). If the service stopped, predictions fail until restarted — no fallback estimate is shown.
-- **Schedule not generating:** ensure you ran assessment first (ML prediction saved to `ml_prediction_history`), then click **Generate Irrigation Schedule**. The optimizer reads the latest assessment for the selected farm record. Check `GET /api/irrigation-schedule?farmRecordId=<id>` to verify saved schedules.
-- **24-hour graph empty:** no schedule has been generated yet for today. Click **Generate Irrigation Schedule** after assessment. Graph data comes from `irrigation_schedules` table, not hardcoded values.
-- **Water deficit shown:** available water (from saved Water Availability form) is less than estimated requirement. Schedule is limited to feasible water quantity; add more water availability or reduce expectation.
-- **“No irrigation data available” for farm:** schedules are farm-scoped. Verify you're viewing the correct farm record. Switch farms via the selector; each farm shows only its own schedules.
-- **Trained model errors:** ensure `ml-service/models/bhoomi_irrigation_model.joblib` exists and `lightgbm` is installed (`pip install -r ml-service/requirements.txt`). Missing file returns HTTP 503 (no silent substitution).
-- **No ML data / missing features:** submit sensor readings for the selected farm record and ensure required weather/context is available; the trained model requires all 10 numeric inputs + crop/stage/soil (missing → 422).
-- **Water requirement `partial`/`unavailable`:** set crop, growth stage, and **per-record** area/unit (via My Farms → Update for that record). Ensure resolvable coordinates for Open-Meteo; efficiency not configured means gross irrigation/volume may be omitted. Unsupported crops/stages are reported explicitly.
-- **Weather issues:** set `OPENWEATHER_API_KEY`, restart dev server, use a geocodable location or stored coordinates; refresh after changes.
-- **DB errors / missing columns:** run `npm run migrate` and confirm `DATABASE_URL`.
-- **Auth issues:** set `AUTH_SECRET` (≥32 chars), clear cookies if testing across env changes.
-- **Next.js warning:** deprecation notices about `middleware` convention may appear depending on Next.js version; behavior is otherwise as configured.
-
----
-
-## 12) Repository notes & limitations
-
-- V2 classifier is **provisional**; the original labeled dataset used for analysis had threshold-derived labels (documented in repo investigation notes). Do **not** present outputs as validated agronomic decisions.
-- Rainfall feature semantics (training vs app sources such as OpenWeather intervals) are a known risk; treat cross-source values carefully.
-- `ml-model/bhoomi_irrigation_model.pkl` remains in the repo as a legacy/backup artifact. The active flows are the **trained** `ml-service/models/bhoomi_irrigation_model.joblib` (LightGBM + Extra Trees) and the **V2** endpoints.
-- The trained model was pickled with scikit-learn 1.9.1; the venv pins 1.6.1, so an `InconsistentVersionWarning` may appear on load (predictions verified working). Pin `scikit-learn==1.9.1` to silence it.
-- Trained-model numeric inputs `et0_mm`, `forecast_rainfall_mm`, `forecast_temperature` are user-entered (no stored DB/weather source mapped yet); sensor/weather/farm fields that exist are prefilled.
-- i18n is partial outside key navigation/labels in some areas.
-- Some experimental assets (e.g. `ml-model/v2/`, notebooks under repo/docs paths) may not be wired into production flows.
-
----
-
-## 14) Milestone 2 Completion Report
-
-### Verification (all passing)
-- `npx tsc --noEmit`: **pass** (exit 0)
-- `npm test` (vitest): **pass** (6 files, 62 tests)
-- `npm run build`: **pass** (exit 0, production build)
-- `npm run migrate`: **pass** (migration 011 applied)
-
-### Milestone 2 completion table
-
-| Requirement | Status | Implementation | Verification |
-|---|---|---|---|
-| Weather integration | Complete | OpenWeatherMap (current + forecast) + Open-Meteo ET₀; `/api/weather/model-inputs` returns ET₀/forecast rain/temp with source & timestamp; missing values reported as missing, never zeroed | `/api/weather/model-inputs` tested; health OK |
-| Weather input preparation for ML | Complete | `/api/irrigation-assess` maps ET₀, forecast rain (24h), forecast temp, rainfall to the trained model's 18-feature contract; effective rainfall via FAO-56 | tsc/build pass; endpoint responds |
-| Historical data validation | Partial | Sensor readings validated via `sensorValidation.ts`; weather stored per farm record; prediction history saved in `ml_prediction_history` | Existing tests pass (62) |
-| Sensor validation | Complete | `src/lib/sensorValidation.ts` validates/normalizes readings; missing/stale shown as unavailable, never fabricated | Tests pass |
-| Farm-specific historical records | Complete | All queries scoped by `farmer_id` + `farm_record_id`; `irrigation_schedules`, `ml_prediction_history`, `weather_records` farm-scoped | Route-level ownership checks |
-| ML dataset preparation | Complete | Trained bundle (`bhoomi_irrigation_model.joblib`, 18 features, threshold 0.30) loaded once at startup; feature contract documented | `/health` reports `irrigation_model.loaded = true` |
-| Prediction input consistency | Complete | Frontend sends exactly the 18 trained features; advanced inputs (pH/EC/NPK/texture/water availability) are supporting signals only, never sent to the ML model | `/api/irrigation-assess` enforces contract |
-| Model integration | Complete | LightGBM classifier + Extra Trees regressor via `/api/ml/predict-irrigation`; classifier decides (≥0.30), regressor estimates mm → litres | ML service healthy; predict-irrigation responds |
-| Prediction API | Complete | `POST /api/irrigation-assess` (multi-factor: ML + FAO-56 + decision layer + explanation); `POST /api/ml/predict-irrigation` (raw model) | tsc/build pass; endpoints respond |
-| Water requirement calculation | Complete | FAO-56 ETc = ET₀ × Kc; effective rainfall; net/gross irrigation; litres = mm × area × 4046.86; assumptions shown, labelled indicative | `/api/irrigation-assess` returns fao + water blocks |
-| Prediction explanation | Complete | "Why This Recommendation?" reason cards (soil moisture, ET₀, forecast rain, ETc, ML output, water availability) with source tags; no fabricated confidence | UI renders reasons with actual values |
-| Schedule optimizer | Complete | `POST /api/irrigation-schedule/optimize`: multi-field optimization, rainfall postponement, pump time windows, shared-pump serialization, daily water limit, duplicate prevention, explainable reasons | tsc/build pass; endpoint responds |
-| Multi-field scheduling | Complete | Optimizer iterates all farm records, prioritizes by urgency/dryness, serializes shared pump, enforces daily water limit | Endpoint returns per-field slots |
-| Weekly calendar | Complete | `GET /api/irrigation-schedule?from_date=&to_date=` returns schedules in a date range for calendar rendering | GET route updated with date filters |
-| Schedule management | Complete | `PATCH`/`POST .../complete/[id]`: approve (completed), postpone (not_yet), skip with reason (cannot); schedule CRUD via `/api/irrigation-schedule` | Routes implemented; farm-scoped |
-
-### Files created
-- `db/migrations/011_irrigation_infrastructure.sql` — pump config, daily water limit, shared pump; schedule status/priority/explanation columns
-- `db/migrations/014_water_availability_extra_fields.sql` — water availability fields on `irrigation_infrastructure`; source/type/status on `irrigation_events`
-- `db/migrations/015_irrigation_infrastructure_pump_capacity.sql` — pump_capacity_hp column
-- `src/app/api/irrigation-schedule/optimize/route.ts` — Schedule Optimizer API
-
-### Files modified
-- `src/app/api/irrigation-assess/route.ts` — removed ML soil-moisture fallback; simplified assessment factors (no source labels/repetitive text); added ML confidence/prediction_source; water requirement from ML regressor or FAO-56
-- `src/app/api/water-availability/route.ts` — GET/POST for water availability (source, available qty, storage, tank level, daily supply, flow rate, pumping hours, application rate, system, efficiency, pump capacity)
-- `src/app/api/irrigation-history/route.ts` — GET/POST for last irrigation details (date, time, duration, water qty, method, type, status, notes, not_irrigated_yet); farm-scoped, no duplicates
-- `src/app/api/irrigation-schedule/route.ts` — schedule CRUD with farm-scoped filtering
-- `src/app/api/irrigation-schedule/[id]/route.ts` — PATCH schedule status (completed/skipped/scheduled)
-- `src/app/api/irrigation-schedule/optimize/route.ts` — uses water availability fields; persists generated schedules to DB
-- `src/app/irrigation-prediction/page.tsx` — professional multi-factor UI with: clear assessment result (decision + confidence), simplified factors grid, water requirement card, Generate Schedule button, 24-hour graph with actual data, daily summary, schedule table with status management, irrigation history section
-- `src/app/api/irrigation-schedule/route.ts` — added `from_date`/`to_date` filters for weekly calendar
-- `README.md` — this report
-
-### Remaining limitations
-- Original LightGBM training dataset/notebook not in repo; independent precision/recall/F1 evaluation not possible without it (documented as a limitation).
-- i18n partial outside key navigation/labels.
-- ML service connectivity required for predictions — if stopped, assessment reports unavailable rather than fabricating results.
-- Water Conservation Insights section, Smart Alerts, and Sarvam AI chatbot integration are not implemented to avoid fabricating unverified behavior.
-
----
-
-## 13) License
-
-No `LICENSE` file is currently included in the repository root. Add one if you plan to distribute or open-source formally.
+## 7) Known Limitations & External Dependencies
+- **Textbelt SMS:** The shared `"textbelt"` test key blocks Indian (`+91`) destinations, and funded keys require available quota (`quotaRemaining > 0`); accepted gateway responses stay marked `"Accepted (Unconfirmed)"` unless carrier delivery confirms `DELIVERED`.
+- **Sarvam AI / Gemini TTS Quotas:** Sarvam returns `HTTP 402` when account credits are zero; Gemini TTS (`gemini-2.5-flash-preview-tts`) is subject to free-tier rate limits (`HTTP 429`), with browser `speechSynthesis` acting as the final fallback.
+- **Deployment:** Production cloud `Dockerfile`s and GitHub Actions CI/CD workflows are not yet present in the repository.

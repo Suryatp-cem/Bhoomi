@@ -115,6 +115,7 @@ const RUNTIME_LLM_KEYS = new Set([
   "GEMINI_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "GEMINI_MODEL",
+  "GEMINI_TTS_MODEL",
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_MODEL",
   "OLLAMA_BASE_URL",
@@ -533,7 +534,7 @@ async function callGemini(
         : { ok: false, status: 502, code: "llm_empty_response", provider: "gemini", error: "Gemini returned an empty response." };
     } catch (err) {
       const { status, message } = extractGeminiErrorDetail(err);
-      if (status === 404 && i < modelsToTry.length - 1) continue;
+      if ((status === 404 || status === 503) && i < modelsToTry.length - 1) continue;
       const isAuthErr =
         status === 401 ||
         status === 403 ||
@@ -951,8 +952,171 @@ export async function translateWithSarvam(params: {
 }
 
 export type SarvamTtsResult =
-  | { ok: true; audioBase64: string; mimeType: string; model: string; language: string }
-  | { ok: false; status: number; code: string; error: string };
+  | { ok: true; audioBase64: string; mimeType: string; provider: "sarvam" | "gemini"; model: string; language: string }
+  | { ok: false; status: number; code: string; error: string; provider?: "sarvam" | "gemini" };
+
+export function parseSampleRateFromMime(mimeType: string | null | undefined, fallback = 24000): number {
+  const m = String(mimeType || "").match(/rate=(\d{4,6})/i);
+  if (!m) return fallback;
+  const parsed = Number(m[1]);
+  return Number.isFinite(parsed) && parsed >= 8000 && parsed <= 96000 ? parsed : fallback;
+}
+
+/**
+ * Wraps raw signed 16-bit little-endian mono/stereo PCM bytes (returned by Gemini TTS
+ * as `audio/L16;codec=pcm;rate=24000`) into a standard RIFF/WAV container so browsers
+ * can play it directly via `<audio>`.
+ */
+export function wrapPcm16AsWavBase64(
+  pcmBase64: string,
+  sampleRate = 24000,
+  channels = 1,
+  bitsPerSample = 16
+): string {
+  const pcm = Buffer.from(pcmBase64, "base64");
+  const byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16); // PCM subchunk size
+  header.writeUInt16LE(1, 20); // AudioFormat = 1 (PCM)
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]).toString("base64");
+}
+
+export async function speakWithGemini(params: {
+  text: string;
+  language: string;
+  voiceName?: string;
+}): Promise<SarvamTtsResult> {
+  const cleaned = params.text.replace(/\s+/g, " ").trim().slice(0, 2500);
+  if (!cleaned) {
+    return { ok: false, status: 400, code: "empty_text", error: "Text for speech generation is required.", provider: "gemini" };
+  }
+  const env = getRuntimeLlmEnv();
+  const key = (env.GOOGLE_GENERATIVE_AI_API_KEY || env.GEMINI_API_KEY || "").trim();
+  if (isPlaceholderKey(key)) {
+    return { ok: false, status: 503, code: "llm_not_configured", error: "GEMINI_API_KEY is not configured on the server.", provider: "gemini" };
+  }
+
+  const languageCode = toSarvamBcp47(params.language);
+  const configuredTts = (env.GEMINI_TTS_MODEL || "").trim();
+  const modelsToTry = Array.from(
+    new Set(
+      configuredTts
+        ? [configuredTts, "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"]
+        : ["gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"]
+    )
+  );
+  const voiceName = (params.voiceName || "Kore").trim();
+
+  let lastStatus = 502;
+  let lastCode = "tts_unavailable";
+  let lastError = "Gemini TTS could not generate audio.";
+
+  for (let i = 0; i < modelsToTry.length; i += 1) {
+    const model = modelsToTry[i];
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: cleaned }] }],
+            generationConfig: {
+              response_modalities: ["AUDIO"],
+              speech_config: {
+                voice_config: {
+                  prebuilt_voice_config: { voice_name: voiceName },
+                },
+              },
+            },
+          }),
+          signal: AbortSignal.timeout(25000),
+        }
+      );
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if ((res.status === 404 || res.status === 503) && i < modelsToTry.length - 1) continue;
+        const rawMsg = typeof j?.error?.message === "string" ? j.error.message : `Gemini TTS returned status ${res.status}`;
+        if (res.status === 401 || res.status === 403 || (res.status === 400 && /api[_ ]?key|invalid key/i.test(rawMsg))) {
+          return {
+            ok: false,
+            status: 502,
+            code: "llm_auth_failed",
+            provider: "gemini",
+            error: "Invalid Google Gemini API key for TTS. Check GEMINI_API_KEY in .env.local.",
+          };
+        }
+        if (res.status === 429) {
+          return {
+            ok: false,
+            status: 429,
+            code: "llm_rate_limited",
+            provider: "gemini",
+            error: "Gemini TTS rate limit reached (429). Using browser speech fallback.",
+          };
+        }
+        lastStatus = res.status >= 400 && res.status < 500 ? 400 : 502;
+        lastCode = "tts_unavailable";
+        lastError = sanitizeProviderError(rawMsg);
+        break;
+      }
+
+      const parts = j?.candidates?.[0]?.content?.parts;
+      const audioPart = Array.isArray(parts)
+        ? parts.find(
+            (p: unknown) =>
+              p &&
+              typeof p === "object" &&
+              "inlineData" in p &&
+              typeof (p as { inlineData?: { data?: unknown } }).inlineData?.data === "string"
+          )
+        : null;
+      const inlineData = audioPart ? (audioPart as { inlineData: { data: string; mimeType?: string } }).inlineData : null;
+      if (!inlineData?.data) {
+        lastStatus = 502;
+        lastCode = "tts_empty_response";
+        lastError = "Gemini TTS returned no audio data.";
+        continue;
+      }
+
+      const rawMime = String(inlineData.mimeType || "audio/L16;codec=pcm;rate=24000");
+      const isRawPcm = /audio\/l16|audio\/pcm/i.test(rawMime);
+      const audioBase64 = isRawPcm
+        ? wrapPcm16AsWavBase64(inlineData.data.trim(), parseSampleRateFromMime(rawMime, 24000))
+        : inlineData.data.trim();
+      const mimeType = isRawPcm ? "audio/wav" : rawMime.split(";")[0].trim() || "audio/wav";
+
+      return {
+        ok: true,
+        audioBase64,
+        mimeType,
+        provider: "gemini",
+        model,
+        language: languageCode,
+      };
+    } catch (err) {
+      const msg = sanitizeProviderError(err instanceof Error ? err.message : "Gemini TTS request failed");
+      lastStatus = 502;
+      lastCode = "tts_unavailable";
+      lastError = msg;
+    }
+  }
+
+  console.error("[BHOOMI AI] Gemini TTS failure:", lastStatus, lastCode, lastError);
+  return { ok: false, status: lastStatus, code: lastCode, error: lastError, provider: "gemini" };
+}
 
 export async function speakWithSarvam(params: {
   text: string;
@@ -961,7 +1125,7 @@ export async function speakWithSarvam(params: {
 }): Promise<SarvamTtsResult> {
   const cleaned = params.text.replace(/\s+/g, " ").trim().slice(0, 2500);
   if (!cleaned) {
-    return { ok: false, status: 400, code: "empty_text", error: "Text for speech generation is required." };
+    return { ok: false, status: 400, code: "empty_text", error: "Text for speech generation is required.", provider: "sarvam" };
   }
   const env = getRuntimeLlmEnv();
   const cfg = detectAiConfig(env);
@@ -971,6 +1135,7 @@ export async function speakWithSarvam(params: {
       ok: false,
       status: 503,
       code: "llm_not_configured",
+      provider: "sarvam",
       error: "SARVAM_API_KEY is not configured on the server.",
     };
   }
@@ -979,7 +1144,8 @@ export async function speakWithSarvam(params: {
       ok: false,
       status: 402,
       code: "llm_insufficient_credits",
-      error: "Sarvam AI voice synthesis is unavailable because Sarvam account credits are exhausted (HTTP 402). Chat continues working via Gemini.",
+      provider: "sarvam",
+      error: "Sarvam AI voice synthesis is unavailable because Sarvam account credits are exhausted (HTTP 402).",
     };
   }
   const languageCode = toSarvamBcp47(params.language);
@@ -1002,15 +1168,65 @@ export async function speakWithSarvam(params: {
         ok: true,
         audioBase64: audio.trim(),
         mimeType: "audio/wav",
+        provider: "sarvam",
         model,
         language: languageCode,
       };
     }
-    return { ok: false, status: 502, code: "tts_empty_response", error: "Sarvam TTS returned no audio." };
+    return { ok: false, status: 502, code: "tts_empty_response", provider: "sarvam", error: "Sarvam TTS returned no audio." };
   } catch (err) {
     const mapped = mapSarvamError(err);
     if (mapped.code === "llm_insufficient_credits") markSarvamQuotaExhausted(env);
     console.error("[BHOOMI AI] TTS failure:", mapped.status, mapped.code, mapped.error);
-    return { ok: false, status: mapped.status, code: mapped.code, error: mapped.error };
+    return { ok: false, status: mapped.status, code: mapped.code, error: mapped.error, provider: "sarvam" };
   }
+}
+
+/**
+ * Generates server-side spoken audio: tries Sarvam TTS when available and funded,
+ * automatically falls back to Gemini TTS (`gemini-2.5-flash-preview-tts`) when
+ * Sarvam returns 402 or is unavailable, and returns structured failure if neither
+ * succeeds so the frontend can use browser `speechSynthesis` as final fallback.
+ */
+export async function speakWithAi(params: {
+  text: string;
+  language: string;
+  speaker?: string;
+}): Promise<SarvamTtsResult> {
+  const cleaned = params.text.replace(/\s+/g, " ").trim().slice(0, 2500);
+  if (!cleaned) {
+    return { ok: false, status: 400, code: "empty_text", error: "Text for speech generation is required." };
+  }
+  const env = getRuntimeLlmEnv();
+  const cfg = detectAiConfig(env);
+
+  let sarvamErr: SarvamTtsResult | null = null;
+  if (cfg.sarvamKeyStatus === "configured" && !isSarvamQuotaExhausted(env)) {
+    const sRes = await speakWithSarvam({ text: cleaned, language: params.language, speaker: params.speaker });
+    if (sRes.ok) return sRes;
+    sarvamErr = sRes;
+  } else if (cfg.sarvamKeyStatus === "configured" && isSarvamQuotaExhausted(env)) {
+    sarvamErr = {
+      ok: false,
+      status: 402,
+      code: "llm_insufficient_credits",
+      provider: "sarvam",
+      error: "Sarvam AI account credits are exhausted (HTTP 402).",
+    };
+  }
+
+  if (cfg.geminiKeyStatus === "configured") {
+    const gRes = await speakWithGemini({ text: cleaned, language: params.language });
+    if (gRes.ok) return gRes;
+    return gRes;
+  }
+
+  return (
+    sarvamErr ?? {
+      ok: false,
+      status: 503,
+      code: "llm_not_configured",
+      error: "Configure GEMINI_API_KEY or funded SARVAM_API_KEY in .env.local for server-side audio.",
+    }
+  );
 }

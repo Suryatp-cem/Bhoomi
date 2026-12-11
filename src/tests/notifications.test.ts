@@ -8,11 +8,14 @@ import {
   formatFarmAlertSms,
   getEmailProviderConfig,
   getResendConfig,
+  getSmsProviderName,
+  getTextbeltConfig,
   getTwilioConfig,
   getVapidConfig,
   isValidEmail,
   mapTwilioErrorMessage,
   sendResendEmail,
+  sendTextbeltSms,
   sendTransactionalEmail,
   sendTwilioSms,
   sendWebPushToSubscriptions,
@@ -243,5 +246,151 @@ describe("Multi-channel Alert Thresholds & Delivery", () => {
     const skippedEmail = await sendResendEmail("invalid-email", "Subject", "Body");
     expect(skippedEmail.status).toBe("skipped");
     expect(skippedEmail.detail).toContain("supervisor email");
+  });
+
+  it("triggers sensor_failure for offline/faulty, never-reported, stale, and high-invalid sensors, and stays clear when healthy", () => {
+    const nowMs = Date.parse("2026-12-09T12:00:00.000Z");
+
+    const neverReported = evaluateFieldAlertTriggers(
+      {
+        farmRecordId: 7,
+        farmName: "South Block",
+        cropName: "Rice",
+        registeredSensorCount: 2,
+        offlineSensors: [],
+        lastValidReadingAt: null,
+        recentReadingsTotal24h: 0,
+        recentInvalidReadings24h: 0,
+        nowMs,
+      },
+      DEFAULT_ALERT_THRESHOLDS
+    );
+    const nrAlert = neverReported.find((a) => a.code === "sensor_failure");
+    expect(nrAlert).toBeDefined();
+    expect(nrAlert?.severity).toBe("critical");
+    expect(nrAlert?.reason).toContain("never reported");
+    expect(nrAlert?.reason).toContain("Suggested action:");
+
+    const staleAndOffline = evaluateFieldAlertTriggers(
+      {
+        farmRecordId: 7,
+        farmName: "South Block",
+        cropName: "Rice",
+        registeredSensorCount: 2,
+        offlineSensors: ["Probe-1 (S-01)"],
+        lastValidReadingAt: "2026-12-09T02:00:00.000Z", // 10h old
+        recentReadingsTotal24h: 5,
+        recentInvalidReadings24h: 4, // 80% invalid
+        nowMs,
+      },
+      { ...DEFAULT_ALERT_THRESHOLDS, sensor_stale_hours: 4 }
+    );
+    const sfAlert = staleAndOffline.find((a) => a.code === "sensor_failure");
+    expect(sfAlert).toBeDefined();
+    expect(sfAlert?.severity).toBe("critical");
+    expect(sfAlert?.reason).toContain("Offline/faulty sensor(s): Probe-1 (S-01)");
+    expect(sfAlert?.reason).toContain("10.0h (limit 4h)");
+    expect(sfAlert?.reason).toContain("80% invalid readings (4/5)");
+
+    const mildlyStale = evaluateFieldAlertTriggers(
+      {
+        farmRecordId: 7,
+        farmName: "South Block",
+        registeredSensorCount: 1,
+        offlineSensors: [],
+        lastValidReadingAt: "2026-12-09T04:00:00.000Z", // 8h old vs 6h threshold (< 2x)
+        recentReadingsTotal24h: 2,
+        recentInvalidReadings24h: 0,
+        nowMs,
+      },
+      { ...DEFAULT_ALERT_THRESHOLDS, sensor_stale_hours: 6 }
+    );
+    expect(mildlyStale.find((a) => a.code === "sensor_failure")?.severity).toBe("warning");
+
+    const healthy = evaluateFieldAlertTriggers(
+      {
+        farmRecordId: 7,
+        farmName: "South Block",
+        soilMoisture: 45,
+        registeredSensorCount: 1,
+        offlineSensors: [],
+        lastValidReadingAt: "2026-12-09T11:30:00.000Z", // 0.5h old
+        recentReadingsTotal24h: 10,
+        recentInvalidReadings24h: 1, // 10% invalid
+        nowMs,
+      },
+      { ...DEFAULT_ALERT_THRESHOLDS, sensor_stale_hours: 6 }
+    );
+    expect(healthy.find((a) => a.code === "sensor_failure")).toBeUndefined();
+  });
+
+  it("supports Textbelt SMS config fallback, accepted (unconfirmed) status, and key redaction on quota/country errors", async () => {
+    delete process.env.TEXTBELT_API_KEY;
+    delete process.env.SMS_PROVIDER;
+
+    expect(getSmsProviderName(process.env)).toBe("textbelt");
+    const defaultCfg = getTextbeltConfig(process.env);
+    expect(defaultCfg.apiKey).toBe("textbelt");
+    expect(defaultCfg.usingFreeTestKey).toBe(true);
+    expect(defaultCfg.endpoint).toBe("https://textbelt.com/text");
+
+    process.env.TEXTBELT_API_KEY = "tb_custom_secret_key";
+    const customCfg = getTextbeltConfig(process.env);
+    expect(customCfg.apiKey).toBe("tb_custom_secret_key");
+    expect(customCfg.usingFreeTestKey).toBe(false);
+
+    const badNum = await sendTextbeltSms("123", "Hello", process.env);
+    expect(badNum.status).toBe("failed");
+    expect(badNum.httpStatus).toBe(400);
+
+    // Accepted by gateway -> deliveryStatus MUST be 'accepted', never 'delivered'
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ success: true, textId: "776655", quotaRemaining: 4 }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const accepted = await sendTextbeltSms("9876543210", "BHOOMI alert", process.env);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://textbelt.com/text",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(accepted.status).toBe("sent");
+    expect(accepted.deliveryStatus).toBe("accepted");
+    expect(accepted.deliveryStatus).not.toBe("delivered");
+    expect(accepted.twilioSid).toBe("textbelt:776655");
+    expect(accepted.detail).toContain("carrier delivery unconfirmed");
+
+    // Out of quota with key inside URL -> failed + redacted key
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: "Out of quota. Refill at https://textbelt.com/purchase?key=tb_custom_secret_key",
+          quotaRemaining: 0,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const noQuota = await sendTextbeltSms("+919876543210", "BHOOMI alert", process.env);
+    expect(noQuota.status).toBe("failed");
+    expect(noQuota.deliveryStatus).toBe("failed");
+    expect(noQuota.httpStatus).toBe(402);
+    expect(noQuota.detail).not.toContain("tb_custom_secret_key");
+    expect(noQuota.detail).toContain("[REDACTED]");
+
+    // Country blocked with free test key
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: "Sorry, free SMS are disabled for this country due to abuse.",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const countryBlocked = await sendTextbeltSms("+919876543210", "BHOOMI alert", process.env);
+    expect(countryBlocked.status).toBe("failed");
+    expect(countryBlocked.detail).toContain("disabled for this country");
   });
 });

@@ -28,6 +28,7 @@ export function SarvamSpeakButton({
 }) {
   const [loading, setLoading] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [audioSource, setAudioSource] = useState<"sarvam" | "gemini" | "browser" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -42,6 +43,7 @@ export function SarvamSpeakButton({
         setPlaying(false);
         setError("Browser could not play speech.");
       };
+      setAudioSource("browser");
       setPlaying(true);
       window.speechSynthesis.speak(utter);
       return true;
@@ -92,20 +94,25 @@ export function SarvamSpeakButton({
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j?.ok || typeof j?.audioBase64 !== "string" || !j.audioBase64) {
-        if ((res.status === 402 || res.status === 503 || j?.code === "llm_insufficient_credits" || j?.code === "llm_not_configured") && speakWithBrowserFallback(clean)) {
+        if (speakWithBrowserFallback(clean)) {
           return;
         }
+        setAudioSource(null);
         setError(typeof j?.error === "string" && j.error ? j.error : `Speech generation failed (${res.status}).`);
         return;
       }
+      const sourceProvider = j.provider === "sarvam" ? "sarvam" : "gemini";
       const mime = typeof j.mimeType === "string" ? j.mimeType : "audio/wav";
       const audio = new Audio(`data:${mime};base64,${j.audioBase64}`);
       audioRef.current = audio;
       audio.onended = () => setPlaying(false);
       audio.onerror = () => {
         setPlaying(false);
-        setError("Browser could not play generated audio.");
+        if (!speakWithBrowserFallback(clean)) {
+          setError("Browser could not play generated audio.");
+        }
       };
+      setAudioSource(sourceProvider);
       setPlaying(true);
       await audio.play();
     } catch {
@@ -118,29 +125,54 @@ export function SarvamSpeakButton({
     }
   };
 
+  const sourceLabel =
+    audioSource === "sarvam"
+      ? "Audio: Sarvam AI"
+      : audioSource === "gemini"
+        ? "Audio: Gemini TTS"
+        : audioSource === "browser"
+          ? "Audio: Browser Speech"
+          : null;
+
   return (
     <div className={`inline-flex flex-col items-start gap-1 ${className}`.trim()}>
-      <button
-        type="button"
-        onClick={() => void handleClick()}
-        disabled={loading || !text.trim()}
-        aria-label={playing ? stopLabel : label}
-        title={playing ? stopLabel : label}
-        className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition disabled:opacity-50 ${
-          compact
-            ? "border-emerald-200 bg-white px-2 py-0.5 text-[11px] text-emerald-800 hover:bg-emerald-50"
-            : "border-[var(--forest)]/25 bg-white px-2.5 py-1 text-xs text-[var(--forest)] hover:bg-[var(--cream)]"
-        }`}
-      >
-        {loading ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : playing ? (
-          <Square className="h-3 w-3 fill-current" />
-        ) : (
-          <Volume2 className="h-3.5 w-3.5" />
+      <div className="inline-flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => void handleClick()}
+          disabled={loading || !text.trim()}
+          aria-label={playing ? stopLabel : label}
+          title={playing ? stopLabel : label}
+          className={`inline-flex items-center gap-1 rounded-lg border font-semibold transition disabled:opacity-50 ${
+            compact
+              ? "border-emerald-200 bg-white px-2 py-0.5 text-[11px] text-emerald-800 hover:bg-emerald-50"
+              : "border-[var(--forest)]/25 bg-white px-2.5 py-1 text-xs text-[var(--forest)] hover:bg-[var(--cream)]"
+          }`}
+        >
+          {loading ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : playing ? (
+            <Square className="h-3 w-3 fill-current" />
+          ) : (
+            <Volume2 className="h-3.5 w-3.5" />
+          )}
+          <span>{playing ? stopLabel : label}</span>
+        </button>
+        {sourceLabel && (
+          <span
+            data-testid="audio-source-badge"
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+              audioSource === "sarvam"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : audioSource === "gemini"
+                  ? "border-sky-200 bg-sky-50 text-sky-800"
+                  : "border-amber-200 bg-amber-50 text-amber-800"
+            }`}
+          >
+            {sourceLabel}
+          </span>
         )}
-        <span>{playing ? stopLabel : label}</span>
-      </button>
+      </div>
       {error && (
         <span className="inline-flex items-start gap-1 text-[11px] font-medium text-red-700">
           <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
