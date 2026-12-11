@@ -244,6 +244,17 @@ export function TrendChart({
               strokeLinecap="round"
             />
           )}
+          {data.length === 1 && (
+            <path
+              d={`M${ML} ${py(data[0].y).toFixed(1)} L${W - MR} ${py(data[0].y).toFixed(1)}`}
+              fill="none"
+              stroke={color}
+              strokeWidth="2"
+              strokeDasharray="6 4"
+              strokeLinecap="round"
+              opacity="0.5"
+            />
+          )}
 
           {/* Data Points */}
           {data.length <= 80 &&
