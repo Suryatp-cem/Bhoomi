@@ -13,24 +13,10 @@ type Farm = { id?: number; farm_name?: string; crop_name?: string; soil_type?: s
 type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting_date?: string; growth_stage?: string; soil_type?: string; farm_area?: string; area_unit?: string; location?: string };
 type MeData = { farmer?: { name?: string }; farm?: Farm | null; sensors?: Sensor[] } | null;
 type SummaryData = { latest?: { moisture?: { value?: number }; air_temperature?: { value?: number }; soil_temperature?: { value?: number }; humidity?: { value?: number } }; level?: string; counts?: { lastReadingAt?: string } } | null;
-type HistoryReading = { id: number | string; sensor_id?: string; moisture?: number | null; air_temperature?: number | null; temperature?: number | null; humidity?: number | null; recorded_at: string; source?: string };
 type OverdueSession = { id: number; farm_record_id?: number | null; farm_name?: string | null; crop_name?: string | null; scheduled_date: string; scheduled_time: string; water_litres?: number; next_action?: string | null };
 
 function farmKey(r: { farm_name?: string; location?: string; crop_name?: string; soil_type?: string; planting_date?: string; growth_stage?: string }) {
   return [r.farm_name, r.location, r.crop_name, r.soil_type, r.planting_date, r.growth_stage].map((v) => (v || "").trim().toLowerCase()).join("|");
-}
-
-function exampleHistory(): HistoryReading[] {
-  const base = Date.now();
-  return [42, 39, 36, 41, 38].map((m, i) => ({
-    id: `ex-${i}`,
-    sensor_id: i % 2 === 0 ? "SENSOR-001" : "SENSOR-002",
-    moisture: m,
-    air_temperature: 28 + (i % 3),
-    humidity: 62 + i * 2,
-    recorded_at: new Date(base - (4 - i) * 60 * 60 * 1000).toISOString(),
-    source: "example",
-  }));
 }
 
 export default function DashboardPage() { return <SessionGuard><Dash /></SessionGuard>; }
@@ -40,8 +26,6 @@ function Dash() {
   const [data, setData] = useState<MeData>(null);
   const [dataLoading, setDataLoading] = useState(true);
   const [summary, setSummary] = useState<SummaryData>(null);
-  const [history, setHistory] = useState<HistoryReading[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
   const [farmRecords, setFarmRecords] = useState<CropRecord[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [overdueSessions, setOverdueSessions] = useState<OverdueSession[]>([]);
@@ -50,22 +34,20 @@ function Dash() {
   const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
 
   const loadDashboard = useCallback(async (cancelledRef?: { current: boolean }, showLoading = false) => {
-    if (showLoading) { setDataLoading(true); setHistoryLoading(true); }
+    if (showLoading) { setDataLoading(true); }
     try {
       const qp = selectedRecordId !== "" ? `?farmRecordId=${selectedRecordId}` : "";
       const q = selectedRecordId !== "" ? `&farmRecordId=${selectedRecordId}` : "";
-      const [meRes, sumRes, sensRes, histRes, cropRes, overdueRes] = await Promise.all([
+      const [meRes, sumRes, sensRes, cropRes, overdueRes] = await Promise.all([
         fetch("/api/me", { cache: "no-store" }),
         needsSelection ? Promise.resolve(null) : fetch(`/api/sensors/summary?range=24h${q}`, { cache: "no-store" }),
         needsSelection ? Promise.resolve(null) : fetch(`/api/sensors${qp}`, { cache: "no-store" }),
-        needsSelection ? Promise.resolve(null) : fetch(`/api/sensors/readings?limit=8${qp}`, { cache: "no-store" }),
         fetch("/api/crop-history", { cache: "no-store" }),
         fetch(`/api/irrigation-schedule/overdue${qp}`, { cache: "no-store" }),
       ]);
       const d = await meRes.json().catch(() => null);
       const s = await sumRes?.json().catch(() => null);
       const sr = await sensRes?.json().catch(() => null);
-      const h = await histRes?.json().catch(() => null);
       const c = await cropRes.json().catch(() => null);
       const ov = await overdueRes.json().catch(() => null);
       if (cancelledRef?.current) return;
@@ -75,10 +57,9 @@ function Dash() {
       setFarmRecords(recs);
       setSelectedRecordId((prev) => (prev === "" && recs.length === 1 ? recs[0].id : prev));
       setSummary(s?.ok ? s : null);
-      setHistory(h?.ok && Array.isArray(h.readings) ? h.readings : []);
       setOverdueSessions(ov?.ok && Array.isArray(ov.overdue) ? ov.overdue : []);
-    } catch { if (!cancelledRef?.current) { setData(null); setHistory([]); setFarmRecords([]); setOverdueSessions([]); } }
-    finally { if (!cancelledRef?.current) { setDataLoading(false); setHistoryLoading(false); } }
+    } catch { if (!cancelledRef?.current) { setData(null); setFarmRecords([]); setOverdueSessions([]); } }
+    finally { if (!cancelledRef?.current) { setDataLoading(false); } }
   }, [selectedRecordId, needsSelection, farmRecords.length]);
 
   const markOverdueComplete = async (id: number) => {
@@ -279,32 +260,6 @@ function Dash() {
             </div>
           </div>
         </section>
-
-        <div className="card p-6">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-lg font-black text-[var(--forest)]">Sensor history</h3>
-            <span className="text-xs font-semibold text-[var(--ink)]/60">Recent readings</span>
-          </div>
-          {historyLoading ? <p className="mt-3 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">{a.dash.loading}</p> : (() => {
-            const showExample = history.length === 0;
-            const rows = showExample ? exampleHistory() : history;
-            return (
-              <div className="mt-3">
-                {showExample && <p className="mb-3 rounded-lg border border-dashed border-[var(--leaf)]/40 bg-[var(--leaf-light)] p-3 text-xs font-semibold text-[var(--forest)]">Example sensor history (no stored readings yet). Submit readings from Sensor Data Input to see your real history here. Example: SENSOR-001 moisture 42%, temp 29°C, humidity 68%.</p>}
-                <div className="overflow-x-auto">
-                  <table className="min-w-full text-sm">
-                    <thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Sensor</th><th className="py-2 pr-3">Moisture</th><th className="py-2 pr-3">Temperature</th><th className="py-2 pr-3">Humidity</th></tr></thead>
-                    <tbody>{rows.map((r) => {
-                      const temp = r.air_temperature ?? r.temperature;
-                      return <tr key={String(r.id) + r.recorded_at} className="border-b"><td className="py-2 pr-3 whitespace-nowrap">{new Date(r.recorded_at).toLocaleString()}</td><td className="py-2 pr-3 font-medium">{r.sensor_id || "–"}</td><td className="py-2 pr-3">{r.moisture == null ? "–" : `${r.moisture}%`}</td><td className="py-2 pr-3">{temp == null ? "–" : `${temp}°C`}</td><td className="py-2 pr-3">{r.humidity == null ? "–" : `${r.humidity}%`}</td></tr>;
-                    })}</tbody>
-                  </table>
-                </div>
-                <p className="mt-2 text-xs text-[var(--ink)]/60">{showExample ? "Showing 5 example records." : `Showing ${rows.length} recent record(s). Farms: ${farmCount} · Sensors: ${sensors.length}.`}</p>
-              </div>
-            );
-          })()}
-        </div>
 
         <DashboardExtras hasFarm={!dataLoading && (!!farm || farmRecords.length > 0) && !needsSelection} farmRecordId={selectedRecordId} />
       </div>
