@@ -74,12 +74,12 @@ function Page() {
   const chartPoints = useMemo(() => {
     const sorted = [...displayReadings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
     const moisture = sorted.map((r) => ({ t: r.recorded_at, value: r.moisture == null ? null : Number(r.moisture) }));
-    if (moisture.some((p) => p.value != null)) return { points: moisture, label: "Soil moisture", unit: "%", color: "#3d8b40", yMin: 0 as number | undefined, yMax: 100 as number | undefined, empty: "No stored soil moisture readings to plot for this farm record." };
+    if (moisture.some((p) => p.value != null)) return { points: moisture, label: "Soil moisture", unit: "%", color: "var(--sage)", yMin: 0 as number | undefined, yMax: 100 as number | undefined, empty: "No stored soil moisture readings to plot for this farm record." };
     const air = sorted.map((r) => ({ t: r.recorded_at, value: (r.air_temperature ?? r.temperature) == null ? null : Number(r.air_temperature ?? r.temperature) }));
-    if (air.some((p) => p.value != null)) return { points: air, label: "Air temperature", unit: "°C", color: "#8b5a2b", yMin: undefined as number | undefined, yMax: undefined as number | undefined, empty: "No stored air temperature readings to plot." };
+    if (air.some((p) => p.value != null)) return { points: air, label: "Air temperature", unit: "°C", color: "var(--gold)", yMin: undefined as number | undefined, yMax: undefined as number | undefined, empty: "No stored air temperature readings to plot." };
     const hum = sorted.map((r) => ({ t: r.recorded_at, value: r.humidity == null ? null : Number(r.humidity) }));
-    if (hum.some((p) => p.value != null)) return { points: hum, label: "Humidity", unit: "%", color: "#2f80ed", yMin: 0 as number | undefined, yMax: 100 as number | undefined, empty: "No stored humidity readings to plot." };
-    return { points: [] as { t: string; value: number | null }[], label: "Sensor trend", unit: "", color: "#3d8b40", yMin: undefined, yMax: undefined, empty: "No stored readings available for this farm record. Select farm and submit readings in Sensor Data Input." };
+    if (hum.some((p) => p.value != null)) return { points: hum, label: "Humidity", unit: "%", color: "var(--gold-muted)", yMin: 0 as number | undefined, yMax: 100 as number | undefined, empty: "No stored humidity readings to plot." };
+    return { points: [] as { t: string; value: number | null }[], label: "Sensor trend", unit: "", color: "var(--leaf)", yMin: undefined, yMax: undefined, empty: "No stored readings available for this farm record. Select farm and submit readings in Sensor Data Input." };
   }, [displayReadings]);
 
   const [nowMs] = useState(() => Date.now());
@@ -91,8 +91,8 @@ function Page() {
     <AppShell>
       <div className="space-y-6">
         <div className="card p-5">
-          <h2 className="text-xl font-black text-[var(--forest)]">Field monitoring</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Select a farm below to view its sensors and latest field conditions.</p>
+          <h2 className="text-xl font-bold text-[var(--text-primary)]">Field monitoring</h2>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">Select a farm below to view its sensors and latest field conditions.</p>
         </div>
 
         {farmRecords.length > 0 && (
@@ -103,10 +103,10 @@ function Page() {
           />
         )}
 
-        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view field monitoring data.</p>}
+        {needsSelection && <p className="rounded-md bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)] border border-[var(--gold)]/30">Select a farm above to view field monitoring data.</p>}
 
         {!needsSelection && !displayLoading && displayReadings.length === 0 && (
-          <div className="rounded-xl border border-dashed border-[var(--leaf)]/40 bg-[var(--leaf-light)] p-4 text-sm text-[var(--forest)]">
+          <div className="rounded-md border border-dashed border-[var(--gold)]/30 bg-[var(--gold)]/10 p-4 text-sm text-[var(--text-secondary)]">
             <p className="font-bold">No stored sensor readings yet for this farm record</p>
             <p className="mt-1">Submit readings in <span className="font-semibold">Sensor Data Input</span> for the selected farm record. Recorded values will appear here automatically.</p>
           </div>
@@ -122,30 +122,30 @@ function Page() {
 
             <div className="card p-6">
               <div>
-                <h2 className="text-xl font-black text-[var(--forest)]">Current field conditions (latest readings)</h2>
-                <p className="text-sm text-[var(--ink)]/70">Latest valid stored values for the selected farm record. “–” means that metric has not been recorded yet.</p>
+                <h2 className="text-xl font-bold text-[var(--text-primary)]">Current field conditions (latest readings)</h2>
+                <p className="text-sm text-[var(--text-secondary)]">Latest valid stored values for the selected farm record. “–” means that metric has not been recorded yet.</p>
               </div>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {latestCards.map(([label, v, unit]) => (
-                  <div key={label} className="rounded-xl bg-[var(--cream)] p-4">
-                    <div className="text-sm font-semibold text-[var(--forest)]/80">{label}</div>
-                    <div className="mt-1 text-2xl font-black text-[var(--forest)]">{displayLoading ? "…" : v?.value == null ? "–" : `${v.value}${unit}`}</div>
-                    <div className="mt-1 text-xs text-[var(--ink)]/60">{v?.at ? `Last reading: ${new Date(v.at).toLocaleString()}` : "Not recorded"}</div>
+                  <div key={label} className="rounded-md bg-[var(--obsidian-card-hi)] p-4 border border-[var(--obsidian-border)]">
+                    <div className="text-sm font-semibold text-[var(--text-secondary)]">{label}</div>
+                    <div className="mt-1 text-2xl font-bold text-[var(--text-primary)]">{displayLoading ? "…" : v?.value == null ? "–" : `${v.value}${unit}`}</div>
+                    <div className="mt-1 text-xs text-[var(--text-muted)]">{v?.at ? `Last reading: ${new Date(v.at).toLocaleString()}` : "Not recorded"}</div>
                   </div>
                 ))}
               </div>
               {!displayLoading && displayReadings.length > 0 && !hasAnyLatest && (
-                <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Readings exist but no valid metric values were found for this farm record.</p>
+                <p className="mt-3 rounded-md bg-[var(--gold)]/10 p-3 text-sm text-[var(--gold)] border border-[var(--gold)]/30">Readings exist but no valid metric values were found for this farm record.</p>
               )}
               <div className="mt-4 grid gap-3 sm:grid-cols-2 text-sm max-w-2xl">
-                <div className="rounded-xl border border-[var(--leaf)]/15 p-3"><div className="font-bold text-[var(--forest)]">Last reading time</div><div className="mt-1">{displaySummary?.counts?.lastReadingAt ? new Date(displaySummary.counts.lastReadingAt).toLocaleString() : "–"}</div></div>
-                <div className="rounded-xl border border-[var(--leaf)]/15 p-3"><div className="font-bold text-[var(--forest)]">Readings (24h)</div><div className="mt-1">{displaySummary?.counts?.last24h ?? 0}</div></div>
+                <div className="rounded-md border border-[var(--obsidian-border)] p-3"><div className="font-bold text-[var(--text-secondary)]">Last reading time</div><div className="mt-1">{displaySummary?.counts?.lastReadingAt ? new Date(displaySummary.counts.lastReadingAt).toLocaleString() : "–"}</div></div>
+                <div className="rounded-md border border-[var(--obsidian-border)] p-3"><div className="font-bold text-[var(--text-secondary)]">Readings (24h)</div><div className="mt-1">{displaySummary?.counts?.last24h ?? 0}</div></div>
               </div>
             </div>
 
             <div className="card p-6">
-              <h3 className="text-lg font-black text-[var(--forest)]">{chartPoints.label} trend (recent stored readings)</h3>
-              <p className="text-sm text-[var(--ink)]/70 mt-1">Shows available stored metric data for the selected farm record.</p>
+              <h3 className="text-lg font-bold text-[var(--text-primary)]">{chartPoints.label} trend (recent stored readings)</h3>
+              <p className="text-sm text-[var(--text-secondary)] mt-1">Shows available stored metric data for the selected farm record.</p>
               <div className="mt-3">
                 <TrendChart points={chartPoints.points} from={from} to={to} unit={chartPoints.unit} label={chartPoints.label} color={chartPoints.color} yMin={chartPoints.yMin} yMax={chartPoints.yMax} dateOnly={to - from > 2 * 86400000} emptyText={chartPoints.empty} />
               </div>

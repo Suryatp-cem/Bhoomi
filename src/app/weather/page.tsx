@@ -55,11 +55,9 @@ function Page() {
         isCurrent: true,
       });
     }
-    // Each saved history record as its own section with its own stored location.
     for (const r of crops) {
       const loc = normLoc([(r.location || "").trim() ? r.location : undefined]);
       const sig = recordSig({ farm_name: r.farm_name, location: loc, crop_name: r.crop_name, planting_date: r.planting_date });
-      // Skip history row that is the same as current farm record (avoids duplicate "vayal" section).
       if (farm && sig && sig === currentSig) continue;
       list.push({
         key: `hist-${r.id}-${sig}`,
@@ -87,8 +85,6 @@ function Page() {
         const q = refresh ? "refresh=true" : "";
         wUrl = `/api/weather?${q}`; fUrl = `/api/weather?forecast=true&${q}`;
       } else if (recordId != null) {
-        // Farm record: the API resolves the record's saved location, caches the forecast
-        // per record, and stores fetched weather with this farm_record_id.
         const q = `farmRecordId=${recordId}${refresh ? "&refresh=true" : ""}`;
         wUrl = `/api/weather?${q}`; fUrl = `/api/weather?forecast=true&${q}`;
       } else {
@@ -156,13 +152,13 @@ function Page() {
     <AppShell>
       <div className="space-y-6">
         <div className="card p-6">
-          <h2 className="text-xl font-black text-[var(--forest)]">Weather information</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">Select a farm below to view weather for that farm record’s saved location. Weather area/city name comes from the weather provider and may differ slightly from the place name you entered.</p>
+          <h2 className="text-xl font-bold text-[var(--text-primary)]">Weather information</h2>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">Select a farm below to view weather for that farm record’s saved location. Weather area/city name comes from the weather provider and may differ slightly from the place name you entered.</p>
         </div>
 
-        {loading && <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading farms...</p>}
+        {loading && <p className="rounded-md bg-[var(--obsidian-card-hi)] p-4 text-sm font-semibold text-[var(--text-secondary)] border border-[var(--obsidian-border)]">Loading farms...</p>}
         {!loading && sections.length === 0 && (
-          <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Register a farm to view weather information.</p>
+          <p className="rounded-md bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)] border border-[var(--gold)]/30">Register a farm to view weather information.</p>
         )}
 
         {!loading && sections.length > 0 && (
@@ -178,21 +174,21 @@ function Page() {
 
             {selectedSection && (
               <div className="card overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--forest)]/10 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--obsidian-border)] p-5">
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-lg font-black text-[var(--forest)]">
+                    <div className="flex flex-wrap items-center gap-2 text-lg font-bold text-[var(--text-primary)]">
                       <MapPin size={18} />
                       {selectedSection.title}
                       {selectedSection.isCurrent ? (
-                        <span className="rounded-full bg-[var(--leaf-light)] px-2 py-0.5 text-xs font-bold text-[var(--forest)]">Current farm</span>
+                        <span className="rounded-full bg-[var(--gold)]/20 px-2 py-0.5 text-xs font-bold text-[var(--gold)]">Current farm</span>
                       ) : (
-                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-bold text-gray-700">Saved record</span>
+                        <span className="rounded-full bg-[var(--obsidian-card-hi)] px-2 py-0.5 text-xs font-bold text-[var(--text-secondary)]">Saved record</span>
                       )}
                     </div>
-                    <div className="mt-1 text-sm text-[var(--ink)]/80">
+                    <div className="mt-1 text-sm text-[var(--text-secondary)]">
                       <span className="font-semibold">Saved location:</span> {selectedSection.location || "No location saved"}
                     </div>
-                    {selectedSection.subtitle ? <div className="mt-0.5 text-xs text-[var(--ink)]/60">{selectedSection.subtitle}</div> : null}
+                    {selectedSection.subtitle ? <div className="mt-0.5 text-xs text-[var(--text-muted)]">{selectedSection.subtitle}</div> : null}
                   </div>
                   <button
                     type="button"
@@ -204,18 +200,18 @@ function Page() {
                 </div>
                 <div className="p-5 pt-4">
                   {!selectedSection.location ? (
-                    <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">This record has no saved location. Update farm/location details and save to fetch weather.</p>
+                    <p className="rounded-md bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)] border border-[var(--gold)]/30">This record has no saved location. Update farm/location details and save to fetch weather.</p>
                   ) : st?.loading || !st ? (
-                    <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold">Loading weather for “{selectedSection.location}”...</p>
+                    <p className="rounded-md bg-[var(--obsidian-card-hi)] p-4 text-sm font-semibold text-[var(--text-secondary)] border border-[var(--obsidian-border)]">Loading weather for “{selectedSection.location}”...</p>
                   ) : st.error && !st.weather ? (
-                    <div className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+                    <div className="rounded-md border border-[var(--gold)]/30 bg-[var(--gold)]/10 p-4 text-sm text-[var(--gold)]">
                       <p className="font-semibold">{st.error}</p>
-                      <p className="mt-1 text-red-800/90">Saved location: {selectedSection.location}. Check spelling/details, ensure weather API is configured, and refresh.</p>
+                      <p className="mt-1 text-[var(--text-secondary)]">Saved location: {selectedSection.location}. Check spelling/details, ensure weather API is configured, and refresh.</p>
                     </div>
                   ) : st.weather ? (
                     <WeatherDetail savedLocation={selectedSection.location} weather={st.weather} forecast={st.forecast} error={st.error} stale={st.stale} savedAt={st.savedAt} resolved={st.resolved} nowMs={nowMs} />
                   ) : (
-                    <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Weather data not available for this location.</p>
+                    <p className="rounded-md bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)] border border-[var(--gold)]/30">Weather data not available for this location.</p>
                   )}
                 </div>
               </div>
@@ -236,40 +232,40 @@ function WeatherDetail({ savedLocation, weather, forecast, error, stale, savedAt
   return (
     <div className="space-y-4">
       {stale && (error || savedAt) && (
-        <p className="rounded-lg bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+        <p className="rounded-md bg-[var(--gold)]/10 p-3 text-xs font-semibold text-[var(--gold)] border border-[var(--gold)]/30">
           {error || "Showing last saved weather."}{savedAt ? ` (saved ${new Date(savedAt).toLocaleString()})` : ""} Refresh to fetch latest for this location.
         </p>
       )}
-      <div className="rounded-2xl bg-[var(--leaf-light)] p-5">
-        <div className="text-sm font-semibold text-[var(--forest)]/80">Saved location: {savedLocation}</div>
+      <div className="rounded-2xl bg-[var(--obsidian-card-hi)] p-5 border border-[var(--obsidian-border)]">
+        <div className="text-sm font-bold text-[var(--text-secondary)]">Saved location: {savedLocation}</div>
         {weatherArea && weatherArea.toLowerCase() !== savedLocation.toLowerCase() && (
-          <div className="mt-0.5 text-xs text-[var(--forest)]/70">Weather provider area: {weatherArea}</div>
+          <div className="mt-0.5 text-xs text-[var(--text-muted)]">Weather provider area: {weatherArea}</div>
         )}
-        <div className="mt-2 flex items-center gap-2 text-3xl font-black text-[var(--forest)]"><Thermometer className="h-7 w-7" />{Math.round(weather.temperature)}°C</div>
-        <div className="text-sm capitalize text-[var(--ink)]/80">{weather.description} · feels like {Math.round(weather.feelsLike)}°C</div>
+        <div className="mt-2 flex items-center gap-2 text-3xl font-bold text-[var(--text-primary)]"><Thermometer className="h-7 w-7" />{Math.round(weather.temperature)}°C</div>
+        <div className="text-sm capitalize text-[var(--text-secondary)]">{weather.description} · feels like {Math.round(weather.feelsLike)}°C</div>
         <div className="mt-4 grid gap-2 sm:grid-cols-4 text-sm">
           <Mini icon={<Droplets size={16} />} label="Humidity" value={`${weather.humidity}%`} />
           <Mini icon={<CloudRain size={16} />} label="Rainfall (1h)" value={typeof weather.rainMm === "number" ? `${weather.rainMm} mm` : "–"} />
           <Mini icon={<Wind size={16} />} label="Wind speed" value={weather.windSpeed != null ? `${weather.windSpeed} m/s` : "–"} />
           <Mini icon={<Cloud size={16} />} label="Pressure" value={weather.pressure != null ? `${weather.pressure} hPa` : "–"} />
         </div>
-        <div className="mt-2 text-xs text-[var(--ink)]/60">Last updated: {new Date(weather.fetchedAt || nowMs).toLocaleString()}</div>
+        <div className="mt-2 text-xs text-[var(--text-muted)]">Last updated: {new Date(weather.fetchedAt || nowMs).toLocaleString()}</div>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-[var(--forest)]/10 p-4">
-          <h4 className="font-black text-[var(--forest)]">Forecast (temperature trend)</h4>
-          {forecast.length === 0 ? <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg p-3">Forecast not available for this location.</p> : <div className="mt-2"><TrendChart points={tempPoints} from={from} to={to} unit="°C" label="Forecast temperature" color="#8b5a2b" emptyText="No forecast data to plot." /></div>}
+        <div className="rounded-md border border-[var(--obsidian-border)] p-4">
+          <h4 className="font-bold text-[var(--text-primary)]">Forecast (temperature trend)</h4>
+          {forecast.length === 0 ? <p className="mt-2 text-sm text-[var(--text-secondary)] bg-[var(--obsidian-card-hi)] rounded-lg p-3">Forecast not available for this location.</p> : <div className="mt-2"><TrendChart points={tempPoints} from={from} to={to} unit="°C" label="Forecast temperature" color="var(--gold)" emptyText="No forecast data to plot." /></div>}
         </div>
-        <div className="rounded-xl border border-[var(--forest)]/10 p-4">
-          <h4 className="font-black text-[var(--forest)]">Forecast rainfall / precipitation chance</h4>
-          {forecast.length === 0 ? <p className="mt-2 text-sm text-amber-900 bg-amber-50 rounded-lg p-3">Forecast not available for this location.</p> : <div className="mt-2"><TrendChart points={rainPoints} from={from} to={to} unit="" label="Rainfall / chance" color="#2f80ed" yMin={0} emptyText="No forecast data to plot." /></div>}
+        <div className="rounded-md border border-[var(--obsidian-border)] p-4">
+          <h4 className="font-bold text-[var(--text-primary)]">Forecast rainfall / precipitation chance</h4>
+          {forecast.length === 0 ? <p className="mt-2 text-sm text-[var(--text-secondary)] bg-[var(--obsidian-card-hi)] rounded-lg p-3">Forecast not available for this location.</p> : <div className="mt-2"><TrendChart points={rainPoints} from={from} to={to} unit="" label="Rainfall / chance" color="var(--sage)" yMin={0} emptyText="No forecast data to plot." /></div>}
         </div>
       </div>
       {forecast.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-[var(--forest)]/10 p-4">
-          <h4 className="font-black text-[var(--forest)]">Forecast details</h4>
-          <table className="mt-2 min-w-full text-sm"><thead><tr className="border-b text-left text-[var(--forest)]"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Condition</th><th className="py-2 pr-3">Temp</th><th className="py-2 pr-3">Humidity</th><th className="py-2 pr-3">Rain chance</th><th className="py-2 pr-3">Rainfall</th></tr></thead>
-            <tbody>{forecast.map((f, i) => (<tr key={f.dt || i} className="border-b"><td className="py-2 pr-3">{new Date(f.dtTxt || (f.dt || 0) * 1000).toLocaleString()}</td><td className="py-2 pr-3 capitalize">{f.description || "–"}</td><td className="py-2 pr-3">{Math.round(f.temp)}°C</td><td className="py-2 pr-3">{f.humidity}%</td><td className="py-2 pr-3">{Math.round((f.pop || 0) * 100)}%</td><td className="py-2 pr-3">{f.rainMm != null ? `${f.rainMm} mm` : "–"}</td></tr>))}</tbody>
+        <div className="overflow-x-auto rounded-md border border-[var(--obsidian-border)] p-4">
+          <h4 className="font-bold text-[var(--text-primary)]">Forecast details</h4>
+          <table className="mt-2 min-w-full text-sm"><thead><tr className="border-b text-left text-[var(--text-secondary)]"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Condition</th><th className="py-2 pr-3">Temp</th><th className="py-2 pr-3">Humidity</th><th className="py-2 pr-3">Rain chance</th><th className="py-2 pr-3">Rainfall</th></tr></thead>
+            <tbody>{forecast.map((f, i) => (<tr key={f.dt || i} className="border-b border-[var(--obsidian-border)]"><td className="py-2 pr-3">{new Date(f.dtTxt || (f.dt || 0) * 1000).toLocaleString()}</td><td className="py-2 pr-3 capitalize">{f.description || "–"}</td><td className="py-2 pr-3">{Math.round(f.temp)}°C</td><td className="py-2 pr-3">{f.humidity}%</td><td className="py-2 pr-3">{Math.round((f.pop || 0) * 100)}%</td><td className="py-2 pr-3">{f.rainMm != null ? `${f.rainMm} mm` : "–"}</td></tr>))}</tbody>
           </table>
         </div>
       )}
@@ -277,4 +273,4 @@ function WeatherDetail({ savedLocation, weather, forecast, error, stale, savedAt
   );
 }
 
-function Mini({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) { return <div className="rounded-xl bg-white/70 p-3"><div className="flex items-center gap-1 text-[var(--forest)]">{icon}<span className="text-xs font-semibold">{label}</span></div><div className="mt-1 font-bold text-[var(--forest)]">{value}</div></div>; }
+function Mini({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) { return <div className="rounded-md bg-[var(--obsidian-card-hi)] p-3 border border-[var(--obsidian-border)]"><div className="flex items-center gap-1 text-[var(--text-secondary)]">{icon}<span className="text-xs font-semibold">{label}</span></div><div className="mt-1 font-bold text-[var(--text-primary)]">{value}</div></div>; }

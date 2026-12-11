@@ -183,13 +183,13 @@ function Page() {
         )}
 
         {showSelectionPrompt && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-900">
+          <div className="rounded-xl border border-[var(--gold)]/30 bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)]">
             Please select a farm above to see its water need.
           </div>
         )}
 
           {showCalc && loading && (
-            <div className="rounded-xl bg-blue-50 p-4 text-sm font-semibold text-blue-900">
+            <div className="rounded-xl bg-blue-50 p-4 text-sm font-semibold text-[var(--text-primary)]">
               Checking water need for your crop...
             </div>
           )}
@@ -208,38 +208,38 @@ function Page() {
               <p className="mt-1 text-sm sm:text-base">{statusInfo.message}</p>
             </div>
 
-            <div className="card overflow-hidden border-2 border-amber-200 p-0">
-              <div className="bg-gradient-to-br from-amber-700 via-amber-600 to-amber-600 p-5 text-white sm:p-6">
-                <p className="text-sm font-semibold uppercase tracking-wide text-amber-50">
+            <div className="card overflow-hidden border-2 border-[var(--gold)]/30 p-0">
+              <div className="bg-gradient-to-br from-[var(--gold)] via-[var(--leaf)] to-[var(--gold)] p-5 text-white sm:p-6">
+                <p className="text-sm font-semibold uppercase tracking-wide text-[var(--text-primary)]">
                   {data.provisional ? "Provisional estimate of water your crop may need" : "Estimated water your crop may need"}
                 </p>
                 <div className="mt-2 flex flex-wrap items-end gap-x-3 gap-y-1">
                   {netLitres != null ? (
                     <>
                       <span className="text-4xl font-black leading-none sm:text-5xl">{formatNumber(netLitres)}</span>
-                      <span className="pb-1 text-lg font-bold text-amber-50 sm:text-xl">litres per day</span>
+                      <span className="pb-1 text-lg font-bold text-[var(--text-primary)] sm:text-xl">litres per day</span>
                     </>
                   ) : (
                     <span className="text-3xl font-black sm:text-4xl">Not available</span>
                   )}
                 </div>
                 {netMm != null && (
-                  <p className="mt-2 text-sm font-semibold text-amber-50">
+                  <p className="mt-2 text-sm font-semibold text-[var(--text-primary)]">
                     About {formatNumber(netMm)} mm per day over your field
                   </p>
                 )}
                 {netLitres == null && netMm == null && (
-                  <p className="mt-2 text-sm text-amber-50">We do not have enough information to estimate this right now.</p>
+                  <p className="mt-2 text-sm text-[var(--text-primary)]">We do not have enough information to estimate this right now.</p>
                 )}
               </div>
 
-              <div className="grid gap-3 bg-white p-5 sm:grid-cols-3 sm:p-6">
+              <div className="grid gap-3 bg-[var(--obsidian-card-hi)] p-5 sm:grid-cols-3 sm:p-6">
                 <InfoTile label="Crop" value={cropName || "Not available"} />
                 <InfoTile label="Farm" value={farmName || "Not available"} />
                 <InfoTile label="Farm area" value={areaText} />
               </div>
 
-              <div className="border-t border-amber-100 bg-amber-50/60 px-5 py-4 text-sm text-[var(--ink)] sm:px-6">
+              <div className="border-t border-amber-100 bg-[var(--gold)]/10/60 px-5 py-4 text-sm text-[var(--ink)] sm:px-6">
                 <p className="font-semibold text-[var(--forest)]">Important</p>
                 <p className="mt-1">
                   This is {data.provisional ? "a provisional (approximate) " : "an "}
@@ -249,33 +249,33 @@ function Page() {
               </div>
             </div>
 
-            <div className="card border border-blue-100 bg-blue-50/50 p-5 sm:p-6">
-              <h2 className="text-base font-black text-blue-900 sm:text-lg">Weather and rain</h2>
+            <div className="card border border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)]/50 p-5 sm:p-6">
+              <h2 className="text-base font-black text-[var(--text-primary)] sm:text-lg">Weather and rain</h2>
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <div className="rounded-xl bg-white px-4 py-3 shadow-sm">
+                <div className="rounded-xl bg-[var(--obsidian-card-hi)] px-4 py-3 shadow-sm">
                   <p className="text-xs font-bold uppercase tracking-wide text-blue-800">Rain</p>
-                  <p className="mt-1 text-2xl font-black text-blue-900">
+                  <p className="mt-1 text-2xl font-black text-[var(--text-primary)]">
                     {rainfallMm != null ? `${formatNumber(rainfallMm)} mm` : "Not available"}
                   </p>
-                  <p className="text-xs text-blue-900/70">
+                  <p className="text-xs text-[var(--text-primary)]/70">
                     {rainfallMm != null
                       ? `Recorded for ${rainDate || "the selected day"}`
                       : "Rainfall information is not available right now"}
                   </p>
                 </div>
-                <p className="max-w-md text-sm text-blue-950/80">
+                <p className="max-w-md text-sm text-[var(--text-secondary)]">
                   Recent rain can reduce how much extra water your crop needs. This is only a guide.
                 </p>
               </div>
             </div>
 
             {missingMessages.length > 0 && (
-              <div className="card border border-amber-200 bg-amber-50 p-5 sm:p-6">
-                <h2 className="text-base font-black text-amber-950 sm:text-lg">Information needed</h2>
-                <p className="mt-1 text-sm text-amber-900">
+              <div className="card border border-[var(--gold)]/30 bg-[var(--gold)]/10 p-5 sm:p-6">
+                <h2 className="text-base font-black text-[var(--gold)] sm:text-lg">Information needed</h2>
+                <p className="mt-1 text-sm text-[var(--gold)]">
                   We could not show a full estimate because some information is missing:
                 </p>
-                <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-amber-950">
+                <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-[var(--gold)]">
                   {missingMessages.map((m, i) => (
                     <li key={i}>{m}</li>
                   ))}
@@ -311,7 +311,7 @@ function getStatusInfo(
     return {
       label: "Information unavailable",
       message: "Water need information is not available right now.",
-      bannerClass: "border-amber-200 bg-amber-50 text-amber-950",
+      bannerClass: "border-[var(--gold)]/30 bg-[var(--gold)]/10 text-[var(--gold)]",
     };
   }
   const hasEstimate = netLitres != null || netMm != null;
@@ -321,7 +321,7 @@ function getStatusInfo(
         label: "Provisional estimate",
         message:
           "We estimated how much water your crop may need using available information. This is a provisional (approximate) estimate and may need local checking.",
-        bannerClass: "border-amber-200 bg-amber-50 text-amber-950",
+        bannerClass: "border-[var(--gold)]/30 bg-[var(--gold)]/10 text-[var(--gold)]",
       };
     }
     return {
@@ -330,20 +330,20 @@ function getStatusInfo(
         data.status === "partial"
           ? "A basic estimate is available, but some details are missing. See the notes below."
           : "We estimated how much water your crop may need, based on the information available.",
-      bannerClass: "border-amber-200 bg-amber-50 text-amber-900",
+      bannerClass: "border-[var(--gold)]/30 bg-[var(--gold)]/10 text-[var(--gold)]",
     };
   }
   if (data.status === "partial") {
     return {
       label: "Missing information",
       message: "Some information is available, but we cannot estimate the water amount yet.",
-      bannerClass: "border-amber-200 bg-amber-50 text-amber-950",
+      bannerClass: "border-[var(--gold)]/30 bg-[var(--gold)]/10 text-[var(--gold)]",
     };
   }
   return {
     label: "Information unavailable",
     message: "We cannot estimate the water amount right now because some required information is missing.",
-    bannerClass: "border-amber-200 bg-amber-50 text-amber-950",
+    bannerClass: "border-[var(--gold)]/30 bg-[var(--gold)]/10 text-[var(--gold)]",
   };
 }
 

@@ -66,7 +66,6 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
     } finally {
       clearTimeout(timeout);
       clearAuth();
-      // Force full navigation so the cleared session cookie takes effect immediately
       window.location.href = "/login";
     }
   };
@@ -84,18 +83,22 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
 
   const nav = (onNavigate?: () => void) => (
     <div className="flex h-full flex-col">
-      <div className={`flex items-center ${collapsed ? "justify-center px-2" : "justify-between px-4"} py-4 border-b border-white/10`}>
-        {!collapsed && <Brand light href="/dashboard" />}
-        {collapsed && <Leaf className="h-6 w-6 text-white" />}
-        <button type="button" onClick={() => setCollapsed((v) => !v)} className="hidden lg:inline-flex items-center justify-center rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-white" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
+      <div className={`flex items-center ${collapsed ? "justify-center px-2" : "justify-between px-4"} py-5 border-b border-[var(--obsidian-border)]`}>
+        {!collapsed && (
+          <div className="flex items-center gap-2">
+            <Brand light href="/dashboard" />
+          </div>
+        )}
+        {collapsed && <Leaf className="h-6 w-6 text-[var(--gold)]" />}
+        <button type="button" onClick={() => setCollapsed((v) => !v)} className="hidden lg:inline-flex items-center justify-center rounded-md p-2 text-[var(--text-secondary)] hover:text-[var(--gold)] hover:bg-[var(--obsidian-card-hi)]" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
           {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
         </button>
       </div>
       <nav className="flex-1 overflow-y-auto px-2 py-3">
         {sectionDefs.map((section) => (
           <div key={section.titleKey} className="mb-4">
-            {!collapsed && <div className="px-3 pb-1 text-[11px] font-bold tracking-wider text-white/50">{a.sections[section.titleKey as keyof typeof a.sections]}</div>}
-            <div className="space-y-1">
+            {!collapsed && <div className="px-3 pb-1 text-[10px] font-semibold tracking-widest text-[var(--text-muted)] uppercase">{a.sections[section.titleKey as keyof typeof a.sections]}</div>}
+            <div className="space-y-0.5">
               {section.items.map((item) => {
                 const active = isActive(pathname, item.href);
                 const label =
@@ -105,9 +108,9 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
                       ? extra.alerts
                       : a.nav[item.labelKey as keyof typeof a.nav];
                 return (
-                  <Link key={item.href} href={item.href} onClick={onNavigate} title={collapsed ? label : undefined} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${active ? "bg-[#3d8b40] text-white" : "text-white/80 hover:bg-white/10 hover:text-white"} ${collapsed ? "justify-center" : ""}`}>
-                    <span className="shrink-0">{item.icon}</span>
-                    {!collapsed && <span className="truncate">{label}</span>}
+                  <Link key={item.href} href={item.href} onClick={onNavigate} title={collapsed ? label : undefined} className={`flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-all ${active ? "bg-[var(--gold)] text-[#17191B]" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--obsidian-card-hi)]"} ${collapsed ? "justify-center" : ""}`}>
+                    <span className={`shrink-0 ${active ? "text-[#17191B]" : "text-[var(--text-secondary)]"}`}>{item.icon}</span>
+                    {!collapsed && <span className={`truncate ${active ? "font-bold text-[#17191B]" : ""}`}>{label}</span>}
                   </Link>
                 );
               })}
@@ -115,31 +118,31 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
           </div>
         ))}
       </nav>
-      <div className="border-t border-white/10 p-2">
-        <button type="button" onClick={logout} title={collapsed ? t.common.logout : undefined} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-white/80 hover:bg-red-500/20 hover:text-white ${collapsed ? "justify-center" : ""}`}>
-          <LogOut size={18} />{!collapsed && <span>{t.common.logout}</span>}
+      <div className="border-t border-[var(--obsidian-border)] p-3 mt-auto">
+        <button type="button" onClick={logout} title={collapsed ? t.common.logout : undefined} className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-all text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--obsidian-card-hi)] ${collapsed ? "justify-center" : ""}`}>
+          <LogOut size={18} className="text-[var(--text-secondary)]" />{!collapsed && <span className="text-[var(--text-secondary)]">{t.common.logout}</span>}
         </button>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-[var(--cream)]">
-      <aside className={`fixed inset-y-0 left-0 z-40 hidden lg:block bg-[var(--forest)] text-white transition-all duration-200 ${collapsed ? "w-20" : "w-72"}`}>{nav()}</aside>
+    <div className="min-h-screen bg-[var(--obsidian)]">
+      <aside className={`fixed inset-y-0 left-0 z-40 hidden lg:block bg-[var(--obsidian-dark)] text-[var(--text-primary)] transition-all duration-300 ${collapsed ? "w-20" : "w-72"}`}>{nav()}</aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-[var(--forest)] text-white shadow-xl">
-            <button type="button" onClick={() => setMobileOpen(false)} className="absolute right-2 top-3 rounded-lg p-2 text-white/80 hover:bg-white/10" aria-label={t.common.close}><X size={18} /></button>
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-[var(--obsidian-dark)] text-[var(--text-primary)] shadow-2xl">
+            <button type="button" onClick={() => setMobileOpen(false)} className="absolute right-2 top-3 rounded-md p-2 text-[var(--text-secondary)] hover:text-[var(--gold)]" aria-label={t.common.close}><X size={18} /></button>
             {nav(() => setMobileOpen(false))}
           </aside>
         </div>
       )}
-      <div className={`${collapsed ? "lg:pl-20" : "lg:pl-72"} min-h-screen transition-all duration-200`}>
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--forest)]/10 bg-[var(--cream)]/95 px-4 py-3 backdrop-blur">
+      <div className={`${collapsed ? "lg:pl-20" : "lg:pl-72"} min-h-screen transition-all duration-300`}>
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--obsidian-border)] bg-[var(--obsidian-dark)]/90 px-4 py-3 backdrop-blur-md">
           <div className="flex items-center gap-3">
-            <button type="button" onClick={() => setMobileOpen(true)} className="inline-flex items-center justify-center rounded-lg border border-[var(--forest)]/15 p-2 text-[var(--forest)] lg:hidden" aria-label={t.common.menu}><Menu size={20} /></button>
-            {computedTitle && <h1 className="text-lg font-black text-[var(--forest)] sm:text-xl">{computedTitle}</h1>}
+            <button type="button" onClick={() => setMobileOpen(true)} className="inline-flex items-center justify-center rounded-md border border-[var(--obsidian-border)]/50 p-2 text-[var(--text-secondary)] hover:text-[var(--gold)] lg:hidden" aria-label={t.common.menu}><Menu size={20} /></button>
+            {computedTitle && <h1 className="text-lg font-semibold text-[var(--text-primary)] sm:text-xl tracking-tight">{computedTitle}</h1>}
           </div>
           <div className="flex items-center gap-2"><LanguageSwitcher /></div>
         </header>
@@ -147,7 +150,7 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
       </div>
       <nav
         aria-label="Mobile quick navigation"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[var(--forest)]/15 bg-white/95 backdrop-blur lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[var(--obsidian-border)] bg-[var(--obsidian-dark)]/95 backdrop-blur-md lg:hidden"
       >
         {[
           { href: "/dashboard", label: extra.mobileHome, icon: <LayoutDashboard size={20} /> },
@@ -160,9 +163,7 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
             <Link
               key={tab.href}
               href={tab.href}
-              className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
-                active ? "text-[var(--forest)] bg-emerald-50" : "text-[var(--ink)]/70"
-              }`}
+              className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-all ${active ? "text-[var(--gold)] bg-[rgba(197,164,109,.08)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--obsidian-card-hi)]"}`}
             >
               {tab.icon}
               <span>{tab.label}</span>

@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Calendar, CheckCircle2, Cloud, Droplets, Radio, Thermometer, Tractor, Activity } from "lucide-react";
+import { AlertTriangle, Calendar, CheckCircle2, Cloud, Droplets, Leaf, Radio, Thermometer, Tractor, Activity } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { FarmSelector } from "@/components/FarmSelector";
@@ -117,9 +117,14 @@ function Dash() {
     <AppShell title={a.titles.dashboard}>
       <div className="space-y-6">
         <div className="card p-6">
-          <h2 className="text-2xl font-black text-[var(--forest)] md:text-3xl">{t.dashboard.welcome}, {farmer?.name || "Farmer"}</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">{a.dash.overview}</p>
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="h-8 w-8 rounded-md bg-[var(--gold)]/20 flex items-center justify-center">
+              <Leaf className="h-5 w-5 text-[var(--gold)]" />
+            </div>
+            <h2 className="text-2xl font-black text-[var(--text-primary)] md:text-3xl">{t.dashboard.welcome}, {farmer?.name || "Farmer"}</h2>
+          </div>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">{a.dash.overview}</p>
+          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <Stat label={a.dash.totalFarms} value={farmCount} icon={<Tractor className="h-5 w-5" />} />
             <Stat label={a.dash.totalSensors} value={dataLoading ? "…" : String(sensors.length)} icon={<Radio className="h-5 w-5" />} />
             <Stat label={a.dash.activeSensors} value={dataLoading ? "…" : String(activeSensors)} icon={<Activity className="h-5 w-5" />} />
@@ -136,13 +141,13 @@ function Dash() {
             onSelect={(id) => setSelectedRecordId(id ?? "")}
           />
         )}
-        {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view its dashboard data.</p>}
+        {needsSelection && <p className="rounded-md bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)] border border-[var(--gold)]/30">Select a farm above to view its dashboard data.</p>}
 
         {overdueSessions.length > 0 && (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-4 space-y-2">
+          <div className="rounded-md border border-[var(--gold)]/30 bg-[var(--gold)]/10 p-4 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-bold text-red-800 text-sm">
-                <AlertTriangle className="h-4 w-4 text-red-700" />
+              <div className="flex items-center gap-2 font-medium text-[var(--gold)] text-sm">
+                <AlertTriangle className="h-4 w-4 text-[var(--gold)]" />
                 <span>{overdueSessions.length} Overdue / Missed Irrigation Session(s)</span>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -152,29 +157,29 @@ function Dash() {
                   label="Listen Alert"
                   compact
                 />
-                <a href="/irrigation-prediction" className="text-xs font-bold text-[var(--forest)] hover:underline">
+                <a href="/irrigation-prediction" className="text-xs font-bold text-[var(--gold)] hover:text-[var(--leaf)] underline">
                   Open Irrigation Management →
                 </a>
               </div>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               {overdueSessions.slice(0, 6).map((ov) => (
-                <div key={ov.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-white p-3 text-xs">
+                <div key={ov.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] p-3 text-xs">
                   <div>
-                    <div className="font-bold text-red-800">
+                    <div className="font-bold text-[var(--text-primary)]">
                       {ov.crop_name ?? "Crop"}{ov.farm_name ? ` · ${ov.farm_name}` : ""}
                     </div>
-                    <div className="text-[var(--ink)]/75 mt-0.5">
+                    <div className="text-[var(--text-secondary)]/75 mt-0.5">
                       {ov.scheduled_date} {String(ov.scheduled_time ?? "").slice(0, 5)}
                       {ov.water_litres ? ` · ${Math.round(ov.water_litres).toLocaleString("en-IN")} L` : ""}
                     </div>
-                    {ov.next_action && <div className="text-[11px] text-[var(--ink)]/65 mt-0.5">{ov.next_action}</div>}
+                    {ov.next_action && <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{ov.next_action}</div>}
                   </div>
                   <button
                     type="button"
                     disabled={completingOverdueId === ov.id}
                     onClick={() => void markOverdueComplete(ov.id)}
-                    className="rounded-lg bg-green-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-green-800 disabled:opacity-50"
+                    className="rounded-md bg-[var(--gold)] px-2.5 py-1 text-[11px] font-bold text-[#17191B] hover:bg-[var(--leaf)] disabled:opacity-50"
                   >
                     {completingOverdueId === ov.id ? "Saving…" : "Mark Complete"}
                   </button>
@@ -186,7 +191,7 @@ function Dash() {
 
         <section className="grid gap-6 lg:grid-cols-2">
           <div className="card p-6">
-            <h3 className="text-lg font-black text-[var(--forest)]">{a.dash.farmOverview}</h3>
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">{a.dash.farmOverview}</h3>
             <div className="mt-3">
               {(() => {
                 const selectedRec = selectedRecordId !== "" ? farmRecords.find((r) => r.id === selectedRecordId) : null;
@@ -211,12 +216,12 @@ function Dash() {
                         growth_stage: farm.growth_stage,
                       }
                     : null;
-                if (dataLoading) return <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">{a.dash.loading}</p>;
-                if (!viewFarm) return <p className="text-sm text-[var(--ink)]/70">No farm registered yet.</p>;
+                if (dataLoading) return <p className="rounded-md bg-[var(--obsidian-card-hi)] p-4 text-sm font-semibold text-[var(--text-secondary)]">{a.dash.loading}</p>;
+                if (!viewFarm) return <p className="text-sm text-[var(--text-secondary)]">No farm registered yet.</p>;
                 return (
                   <dl className="grid gap-2 text-sm sm:grid-cols-2">
                     {([[a.labels.farm, viewFarm.farm_name],[a.labels.crop, viewFarm.crop_name],[a.labels.soilType, viewFarm.soil_type],[a.labels.location, viewFarm.location],[a.labels.area, `${viewFarm.farm_area || "–"} ${viewFarm.area_unit || ""}`.trim()],[a.labels.growthStage, viewFarm.growth_stage || "–"]] as [string,string][]).map(([k, v]) => (
-                      <div key={k} className="rounded-lg bg-[var(--cream)] p-3"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="text-[var(--ink)]/85">{String(v || "–")}</dd></div>
+                      <div key={k} className="rounded-md bg-[var(--obsidian-card-hi)] p-3"><dt className="font-bold text-[var(--text-secondary)]">{k}</dt><dd className="text-[var(--text-primary)]/90">{String(v || "–")}</dd></div>
                     ))}
                   </dl>
                 );
@@ -225,24 +230,24 @@ function Dash() {
           </div>
 
           <div className="card p-6">
-            <h3 className="text-lg font-black text-[var(--forest)]">{a.dash.sensorMonitoring}</h3>
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">{a.dash.sensorMonitoring}</h3>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 text-sm">
               <Info label={a.dash.latestMoisture} value={moistureNow == null ? "–" : `${moistureNow}%`} />
               <Info label={a.dash.latestTemp} value={tempNow == null ? "–" : `${tempNow}°C`} />
               <Info label={a.dash.latestHumidity} value={humidityNow == null ? "–" : `${humidityNow}%`} />
               <Info label={a.dash.lastReading} value={summary?.counts?.lastReadingAt ? new Date(summary.counts.lastReadingAt).toLocaleString() : "–"} />
             </div>
-            {sensors.length > 0 && <div className="mt-4"><h4 className="text-sm font-bold text-[var(--forest)] mb-2">{a.dash.registeredSensors} ({sensors.length})</h4><div className="grid gap-2">{sensors.slice(0, 6).map((s) => (<div key={s.id} className="flex items-center justify-between rounded-xl border border-[var(--leaf)]/15 p-3 text-sm"><div><div className="font-semibold">{s.sensor_name}</div><div className="text-[var(--ink)]/70">{s.sensor_id} · {s.sensor_type}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.status === "active" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-700"}`}>{s.status}</span></div>))}</div></div>}
+            {sensors.length > 0 && <div className="mt-4"><h4 className="text-sm font-bold text-[var(--text-secondary)] mb-2">{a.dash.registeredSensors} ({sensors.length})</h4><div className="grid gap-2">{sensors.slice(0, 6).map((s) => (<div key={s.id} className="flex items-center justify-between rounded-md border border-[var(--obsidian-border)] p-3 text-sm"><div><div className="font-semibold text-[var(--text-primary)]">{s.sensor_name}</div><div className="text-[var(--text-secondary)]/80">{s.sensor_id} · {s.sensor_type}</div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${s.status === "active" ? "bg-[var(--sage)]/20 text-[var(--sage)] border border-[var(--sage)]/40" : "bg-[var(--obsidian-card-hi)] text-[var(--text-muted)]"}`}>{s.status}</span></div>))}</div></div>}
           </div>
 
           <div className="card p-6 lg:col-span-2">
-            <h3 className="text-lg font-black text-[var(--forest)]">{a.dash.irrigationOverview}</h3>
+            <h3 className="text-lg font-bold text-[var(--text-primary)]">{a.dash.irrigationOverview}</h3>
             <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
               <Info label={a.dash.soilMoisture} value={moistureLevel} />
               <Info label={a.dash.waterReq} value={waterReq} />
-              <div className="rounded-xl bg-[var(--leaf-light)] p-4 space-y-2">
-                <div className="text-xs font-semibold text-[var(--forest)]/80">{a.dash.recommendation}</div>
-                <div className="font-bold text-[var(--ink)]">{rec}</div>
+              <div className="rounded-md bg-[var(--gold)]/10 p-4 space-y-2 border border-[var(--gold)]/20">
+                <div className="text-xs font-bold text-[var(--text-secondary)] tracking-tight uppercase">{a.dash.recommendation}</div>
+                <div className="font-bold text-[var(--text-primary)]">{rec}</div>
                 <SarvamSpeakButton
                   text={`Irrigation recommendation: ${rec}. Soil moisture status: ${moistureLevel}. Water requirement: ${waterReq}.`}
                   language={lang}
@@ -250,10 +255,10 @@ function Dash() {
                   compact
                 />
               </div>
-              <div className="rounded-xl bg-[var(--cream)] p-4">
-                <div className="text-xs font-semibold text-[var(--forest)]/80">Irrigation Prediction</div>
-                <div className="mt-1 text-xs font-semibold text-[var(--ink)]/70">
-                  <a href="/irrigation-prediction" className="underline text-[var(--forest)]">Open prediction page</a> for the latest ML + recommendation.
+              <div className="rounded-md bg-[var(--obsidian-card-hi)] p-4 border border-[var(--obsidian-border)]">
+                <div className="text-xs font-bold text-[var(--text-secondary)] tracking-tight uppercase">Irrigation Prediction</div>
+                <div className="mt-1 text-xs font-semibold text-[var(--text-secondary)]">
+                  <a href="/irrigation-prediction" className="underline text-[var(--gold)] hover:text-[var(--leaf)]">Open prediction page</a> for the latest ML + recommendation.
                 </div>
               </div>
             </div>
@@ -264,5 +269,5 @@ function Dash() {
   );
 }
 
-function Stat({ label, value, icon }: { label: string; value: string; icon: React.ReactNode }) { return <div className="rounded-2xl bg-[var(--leaf-light)] p-4 text-[var(--forest)]"><div className="flex items-center gap-2 font-bold"><span>{icon}</span><span className="text-xs sm:text-sm">{label}</span></div><div className="mt-2 text-2xl font-black">{value}</div></div>; }
-function Info({ label, value }: { label: string; value: string }) { return <div className="rounded-xl bg-[var(--cream)] p-3"><div className="text-xs font-semibold text-[var(--forest)]/80">{label}</div><div className="mt-1 font-bold text-[var(--ink)]">{value}</div></div>; }
+function Stat({ label, value, icon }: { label: string; value: string; icon: React.ReactNode }) { return <div className="rounded-md bg-[var(--obsidian-card-hi)] p-4 border border-[var(--obsidian-border)]"><div className="flex items-center gap-2 font-bold"><span className="text-[var(--gold)]">{icon}</span><span className="text-xs font-semibold text-[var(--text-secondary)]">{label}</span></div><div className="mt-2 text-2xl font-bold text-[var(--text-primary)]">{value}</div></div>; }
+function Info({ label, value }: { label: string; value: string }) { return <div className="rounded-md bg-[var(--obsidian-card-hi)] p-3 border border-[var(--obsidian-border)]"><div className="text-xs font-bold text-[var(--text-secondary)] tracking-tight uppercase">{label}</div><div className="mt-1 font-bold text-[var(--text-primary)]">{value}</div></div>; }

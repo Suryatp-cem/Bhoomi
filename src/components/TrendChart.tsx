@@ -14,13 +14,11 @@ export interface TrendPoint {
 
 interface Props {
   points: TrendPoint[];
-  /** Start and end of the time window shown on the x axis. */
   from: number;
   to: number;
   unit: string;
   label: string;
   color: string;
-  /** Fixed y bounds, for example 0 to 100 for percentages, or yMin=0 for rainfall. */
   yMin?: number;
   yMax?: number;
   band?: { min: number; max: number; label: string } | null;
@@ -64,7 +62,7 @@ export function TrendChart({
 
   if (data.length === 0) {
     return (
-      <p className="rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">
+      <p className="rounded-md bg-[var(--obsidian-card-hi)] p-4 text-sm font-semibold text-[var(--text-secondary)] border border-[var(--obsidian-border)]">
         {emptyText}
       </p>
     );
@@ -107,7 +105,7 @@ export function TrendChart({
 
   return (
     <div className="space-y-2">
-      {/* Header / Legend above SVG so text never overlaps plot area */}
+      {/* Header / Legend */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -115,12 +113,12 @@ export function TrendChart({
             style={{ backgroundColor: color }}
             aria-hidden="true"
           />
-          <span className="font-bold text-[var(--forest)]">{label}</span>
-          <span className="rounded-md bg-[var(--cream)] px-2 py-0.5 font-semibold text-[var(--ink)]">
+          <span className="font-bold text-[var(--text-primary)]">{label}</span>
+          <span className="rounded-md bg-[var(--obsidian-card-hi)] px-2 py-0.5 font-semibold text-[var(--text-primary)] border border-[var(--obsidian-border)]">
             {hoveredIdx !== null ? "Point" : "Latest"}: {formatTickNumber(active.y)}
             {unitSuffix}
           </span>
-          <span className="text-[var(--ink)]/55">
+          <span className="text-[var(--text-secondary)]/70">
             {new Date(active.x).toLocaleString([], {
               month: "short",
               day: "numeric",
@@ -131,13 +129,13 @@ export function TrendChart({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {band && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2.5 py-0.5 font-semibold text-green-800 border border-green-200">
-              <span className="inline-block h-2 w-2 rounded-sm bg-[#3d8b40]/40" />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--sage)]/20 px-2.5 py-0.5 font-semibold text-[var(--sage)] border border-[var(--sage)]/40">
+              <span className="inline-block h-2 w-2 rounded-sm bg-[var(--sage)]/40" />
               {band.label}: {band.min}–{band.max}
               {unitSuffix}
             </span>
           )}
-          <span className="text-[var(--ink)]/50">
+          <span className="text-[var(--text-secondary)]/60">
             {data.length} {data.length === 1 ? "reading" : "readings"}
           </span>
         </div>
@@ -153,8 +151,8 @@ export function TrendChart({
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity="0.22" />
-              <stop offset="100%" stopColor={color} stopOpacity="0.01" />
+              <stop offset="0%" stopColor={color} stopOpacity="0.20" />
+              <stop offset="100%" stopColor={color} stopOpacity="0.00" />
             </linearGradient>
           </defs>
 
@@ -165,8 +163,8 @@ export function TrendChart({
               y={bandTop}
               width={plotW}
               height={bandHeight}
-              fill="#3d8b40"
-              opacity="0.11"
+              fill="var(--sage)"
+              opacity="0.12"
             />
           )}
 
@@ -180,17 +178,17 @@ export function TrendChart({
                   x2={W - MR}
                   y1={yPos}
                   y2={yPos}
-                  stroke="#14261a"
-                  strokeOpacity={i === 0 ? "0.22" : "0.08"}
-                  strokeDasharray={i === 0 ? undefined : "3 3"}
+                  stroke="var(--obsidian-border)"
+                  strokeOpacity={i === 0 ? "0.30" : "0.10"}
+                  strokeDasharray={i === 0 ? undefined : "2 2"}
                 />
                 <text
                   x={ML - 8}
                   y={yPos + 4}
                   textAnchor="end"
-                  fontSize="11"
-                  fill="#14261a"
-                  fillOpacity="0.72"
+                  fontSize="10"
+                  fill="var(--text-secondary)"
+                  fillOpacity="0.75"
                 >
                   {formatTickNumber(v)}
                 </text>
@@ -204,8 +202,8 @@ export function TrendChart({
             x2={ML}
             y1={MT}
             y2={MT + plotH}
-            stroke="#14261a"
-            strokeOpacity="0.2"
+            stroke="var(--obsidian-border)"
+            strokeOpacity="0.30"
           />
 
           {/* X-axis ticks & non-overlapping labels */}
@@ -216,16 +214,16 @@ export function TrendChart({
                 x2={xt.x}
                 y1={MT + plotH}
                 y2={MT + plotH + 4}
-                stroke="#14261a"
-                strokeOpacity="0.3"
+                stroke="var(--obsidian-border)"
+                strokeOpacity="0.30"
               />
               <text
                 x={xt.x}
                 y={H - 10}
                 textAnchor={xt.anchor}
-                fontSize="11"
-                fill="#14261a"
-                fillOpacity="0.72"
+                fontSize="10"
+                fill="var(--text-secondary)"
+                fillOpacity="0.75"
               >
                 {xt.label}
               </text>
@@ -252,7 +250,7 @@ export function TrendChart({
               strokeWidth="2"
               strokeDasharray="6 4"
               strokeLinecap="round"
-              opacity="0.5"
+              opacity="0.45"
             />
           )}
 
