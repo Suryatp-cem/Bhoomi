@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FieldReportActions } from "@/components/FieldReportActions";
 import { SarvamSpeakButton } from "@/components/SarvamVoiceControls";
 import { WaterUsageRecharts } from "@/components/WaterUsageRecharts";
 import { useI18n } from "@/lib/i18n";
@@ -150,7 +149,7 @@ function fieldCardClasses(level: FieldSummary["level"]) {
   if (level === "low") return "border-red-300 bg-red-50 text-red-950";
   if (level === "high") return "border-amber-300 bg-amber-50 text-amber-950";
   if (level === "ok") return "border-emerald-300 bg-emerald-50 text-emerald-950";
-  return "border-gray-200 bg-white text-gray-900";
+  return "border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] text-[var(--text-primary)]";
 }
 
 function fieldPillClasses(level: FieldSummary["level"]) {
@@ -177,7 +176,6 @@ function TodayScheduleInner() {
   const [schedules, setSchedules] = useState<ScheduleSlot[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [selectedReportFarmId, setSelectedReportFarmId] = useState<number | "">("");
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -224,9 +222,6 @@ function TodayScheduleInner() {
         })
       );
       setFields(summaries);
-      if (summaries.length > 0) {
-        setSelectedReportFarmId((prev) => (prev === "" ? summaries[0].farmId : prev));
-      }
     } finally {
       setLoading(false);
     }
@@ -319,14 +314,14 @@ function TodayScheduleInner() {
             <button
               type="button"
               onClick={() => void loadAll()}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--forest)]/20 bg-white px-4 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--cream)]"
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card)] px-4 py-2 text-sm font-bold text-[#F2F0E9] hover:border-[var(--gold)] hover:bg-[var(--obsidian-card-hi)]"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               <span>{c.refresh}</span>
             </button>
             <Link
               href="/alerts"
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--forest)]/20 bg-white px-4 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--cream)]"
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card)] px-4 py-2 text-sm font-bold text-[#F2F0E9] hover:border-[var(--gold)] hover:bg-[var(--obsidian-card-hi)]"
             >
               <Bell className="h-4 w-4" />
               <span>{c.alertsBtn}</span>
@@ -340,19 +335,6 @@ function TodayScheduleInner() {
             </Link>
           </div>
         </div>
-
-        {/* Unified PDF / CSV Field Report */}
-        {fields.length > 0 && (
-          <FieldReportActions
-            farmRecordId={selectedReportFarmId !== "" ? selectedReportFarmId : fields[0]?.farmId}
-            farmName={
-              fields.find((f) => f.farmId === (selectedReportFarmId !== "" ? selectedReportFarmId : fields[0]?.farmId))?.farmName || null
-            }
-            farms={fields.map((f) => ({ id: f.farmId, farm_name: f.farmName, crop_name: f.cropName }))}
-            onChangeFarmId={setSelectedReportFarmId}
-            defaultDays={7}
-          />
-        )}
 
         {/* Colour-coded Field Status Cards */}
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -368,8 +350,8 @@ function TodayScheduleInner() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/80 shadow-sm">
-                      <Sprout className="h-5 w-5 text-[var(--forest)]" />
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white shadow-sm">
+                      <Sprout className="h-5 w-5 text-[#1B5E20]" />
                     </span>
                     <div>
                       <div className="text-base font-black">{f.farmName}</div>
@@ -453,19 +435,19 @@ function TodayScheduleInner() {
                 return (
                   <div
                     key={slot.id}
-                    className={`rounded-2xl border-2 p-4 space-y-3 ${
+                    className={`rounded-2xl border-2 p-4 space-y-3 text-[#F2F0E9] ${
                       isDone
-                        ? "border-emerald-300 bg-emerald-50/70"
+                        ? "border-emerald-500/45 bg-emerald-950/35"
                         : isMissed || isOverdue
-                          ? "border-red-300 bg-red-50/70"
+                          ? "border-red-500/45 bg-red-950/35"
                           : isSkipped
-                            ? "border-gray-200 bg-gray-50"
-                            : "border-emerald-200 bg-white"
+                            ? "border-gray-600 bg-[#1D2022]"
+                            : "border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)]"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-100 text-[var(--forest)]">
+                        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--gold)]/15 text-[var(--gold)]">
                           <Clock className="h-6 w-6" />
                         </span>
                         <div>

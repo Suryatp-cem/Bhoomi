@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { jwtVerify } from "jose";
+
+const COOKIE_NAME = "bhoomi_session";
 
 const PROTECTED_ROUTES = [
   "/dashboard",
+  "/alerts",
+  "/today-schedule",
   "/farm-registration",
   "/sensor-registration",
   "/farms",
@@ -24,19 +29,39 @@ const PROTECTED_ROUTES = [
 ];
 const AUTH_ROUTES = ["/login", "/register"];
 
+async function hasValidSessionToken(token: string | undefined): Promise<boolean> {
+  if (!token) return false;
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || secret.length < 32) return false;
+  try {
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret));
+    return Boolean(payload && typeof payload === "object" && "farmer" in payload);
+  } catch {
+    return false;
+  }
+}
+
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  const token = req.cookies.get("bhoomi_session")?.value;
+  const rawToken = req.cookies.get(COOKIE_NAME)?.value;
+  const isValidSession = await hasValidSessionToken(rawToken);
 
   const isProtected = PROTECTED_ROUTES.some((p) => pathname === p || pathname.startsWith(p + "/"));
   const isAuthRoute = AUTH_ROUTES.includes(pathname);
 
-  if (isProtected && !token) {
-    return NextResponse.redirect(new URL("/login", req.url));
+  if (isProtected && !isValidSession) {
+    const res = NextResponse.redirect(new URL("/login", req.url));
+    if (rawToken) res.cookies.delete(COOKIE_NAME);
+    return res;
   }
 
-  if (isAuthRoute && token) {
-    return NextResponse.redirect(new URL("/dashboard", req.url));
+  if (isAuthRoute) {
+    if (isValidSession) {
+      return NextResponse.redirect(new URL("/dashboard", req.url));
+    }
+    const res = NextResponse.next();
+    if (rawToken) res.cookies.delete(COOKIE_NAME);
+    return res;
   }
 
   return NextResponse.next();
@@ -45,6 +70,8 @@ export async function middleware(req: NextRequest) {
 export const config = {
   matcher: [
     "/dashboard/:path*",
+    "/alerts/:path*",
+    "/today-schedule/:path*",
     "/farm-registration/:path*",
     "/sensor-registration/:path*",
     "/farms/:path*",

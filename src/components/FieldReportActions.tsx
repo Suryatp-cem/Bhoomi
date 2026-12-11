@@ -71,19 +71,19 @@ export function FieldReportActions({
   };
 
   return (
-    <div className="rounded-2xl border border-[var(--forest)]/15 bg-white p-4 shadow-sm space-y-2.5">
+    <div className="rounded-2xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card)] p-4 shadow-sm space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm font-black text-[var(--forest)]">
+          <div className="flex items-center gap-2 text-sm font-black text-[var(--gold)]">
             <Download className="h-4 w-4 shrink-0" />
             <span>{title}</span>
             {farmName ? (
-              <span className="truncate rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
+              <span className="truncate rounded-full border border-[var(--gold)]/40 bg-[var(--obsidian-card-hi)] px-2.5 py-0.5 text-xs font-bold text-[#F2F0E9]">
                 {farmName}
               </span>
             ) : null}
           </div>
-          <p className="mt-0.5 text-xs text-[var(--ink)]/65">
+          <p className="mt-0.5 text-xs text-[#D0D1CB]">
             Includes soil moisture, sensor trends, weather forecast, ML prediction, irrigation schedule, water summary, and alerts.
           </p>
         </div>
@@ -92,7 +92,7 @@ export function FieldReportActions({
           {farms && farms.length > 1 && onChangeFarmId && (
             <select
               aria-label="Select farm for report"
-              className="rounded-xl border border-[var(--forest)]/20 bg-[var(--cream)]/50 px-3 py-2 text-xs font-bold text-[var(--forest)] min-h-10"
+              className="rounded-xl border border-[var(--obsidian-border)] bg-[var(--obsidian-elev)] px-3 py-2 text-xs font-bold text-[#F2F0E9] min-h-10"
               value={validFarmId ?? ""}
               onChange={(e) => onChangeFarmId(e.target.value ? Number(e.target.value) : "")}
             >
@@ -106,7 +106,7 @@ export function FieldReportActions({
 
           <select
             aria-label="Select report period"
-            className="rounded-xl border border-[var(--forest)]/20 bg-[var(--cream)]/50 px-3 py-2 text-xs font-bold text-[var(--forest)] min-h-10"
+            className="rounded-xl border border-[var(--obsidian-border)] bg-[var(--obsidian-elev)] px-3 py-2 text-xs font-bold text-[#F2F0E9] min-h-10"
             value={days}
             onChange={(e) => setDays(Number(e.target.value) || 7)}
           >
@@ -121,7 +121,7 @@ export function FieldReportActions({
             type="button"
             disabled={!validFarmId || busyFormat !== null}
             onClick={() => void triggerDownload("pdf")}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--forest)] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--gold)] px-3.5 py-2 text-xs font-bold text-[#17191B] shadow-sm hover:bg-[#d4b57e] disabled:opacity-50"
           >
             {busyFormat === "pdf" ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -135,7 +135,7 @@ export function FieldReportActions({
             type="button"
             disabled={!validFarmId || busyFormat !== null}
             onClick={() => void triggerDownload("csv")}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--forest)]/25 bg-white px-3.5 py-2 text-xs font-bold text-[var(--forest)] hover:bg-[var(--cream)] disabled:opacity-50"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--gold)] bg-[var(--obsidian-card-hi)] px-3.5 py-2 text-xs font-bold text-[var(--gold)] hover:bg-[var(--gold)]/15 disabled:opacity-50"
           >
             {busyFormat === "csv" ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -148,7 +148,7 @@ export function FieldReportActions({
       </div>
 
       {error && (
-        <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">{error}</p>
+        <p className="rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-xs font-semibold text-red-200">{error}</p>
       )}
     </div>
   );

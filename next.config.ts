@@ -1,6 +1,16 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
+  outputFileTracingExcludes: {
+    "/*": [
+      "./ml-service/**/*",
+      "./ml-model/**/*",
+      "./mlruns/**/*",
+      "./ml-experiments/**/*",
+      "./.venv/**/*",
+    ],
+  },
   serverExternalPackages: ["pg", "web-push", "twilio", "@sendgrid/mail"],
   allowedDevOrigins: ["192.0.0.2", "localhost", "192.168.18.64", "10.129.103.162"],
   async headers() {

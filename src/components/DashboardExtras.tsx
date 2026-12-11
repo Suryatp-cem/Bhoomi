@@ -77,9 +77,11 @@ export function DashboardExtras({ hasFarm, farmRecordId }: { hasFarm: boolean; f
 
   useEffect(() => {
     if (!hasFarm) return;
-    const t = setTimeout(() => void load(true), 0);
+    // Keep existing UI visible during range changes and background polls (only show loading skeleton before first load)
+    const t = setTimeout(() => void load(data === null), 0);
     const id = setInterval(() => void load(false), 60000);
     return () => { clearTimeout(t); clearInterval(id); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasFarm, load]);
 
   if (!hasFarm) return null;
@@ -202,10 +204,10 @@ export function DashboardExtras({ hasFarm, farmRecordId }: { hasFarm: boolean; f
 
 function Kpi({ icon, label, value, sub, pill, small }: { icon: React.ReactNode; label: string; value: string; sub?: string; pill?: React.ReactNode; small?: boolean }) {
   return (
-    <div className="rounded-2xl bg-white p-4 text-[var(--forest)] shadow-sm ring-1 ring-[var(--forest)]/10">
+    <div className="rounded-2xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card)] p-4 text-[var(--gold)] shadow-sm">
       <div className="flex items-center gap-2 text-sm font-bold">{icon}<span>{label}</span></div>
-      <div className={`mt-2 font-black ${small ? "text-lg" : "text-3xl"}`}>{value}</div>
-      {sub && <div className="text-xs text-[var(--ink)]/60">{sub}</div>}
+      <div className={`mt-2 font-black text-[#F2F0E9] ${small ? "text-lg" : "text-3xl"}`}>{value}</div>
+      {sub && <div className="text-xs text-[#D0D1CB]">{sub}</div>}
       {pill && <div className="mt-1">{pill}</div>}
     </div>
   );

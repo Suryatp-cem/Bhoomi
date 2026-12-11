@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    ".venv/**",
+    "ml-service/**",
+    "ml-model/**",
+    "mlruns/**",
+    "data/**",
   ]),
 ]);
 

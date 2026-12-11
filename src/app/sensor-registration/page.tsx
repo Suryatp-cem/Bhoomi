@@ -232,7 +232,7 @@ function Page() {
                   const se = errors[s.id] || {};
                   const re = readingErrors[s.sensorId];
                   return (
-                    <div key={s.id} className="rounded-2xl border border-[var(--leaf)]/15 bg-white p-4 sm:p-5">
+                    <div key={s.id} className="rounded-2xl border border-[var(--leaf)]/15 bg-[var(--obsidian-card-hi)] p-4 sm:p-5">
                       <div className="mb-3 flex items-center justify-between">
                         <h3 className="text-lg font-bold text-[var(--forest)]">{t.sensor.card} {i + 1}</h3>
                         {sensors.length > 1 && (

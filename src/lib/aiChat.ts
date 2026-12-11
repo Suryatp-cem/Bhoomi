@@ -132,7 +132,7 @@ export function getRuntimeLlmEnv(baseEnv: NodeJS.ProcessEnv = process.env): Node
   const merged: NodeJS.ProcessEnv = { ...baseEnv };
   for (const filename of [".env", ".env.local"]) {
     try {
-      const envPath = path.join(process.cwd(), filename);
+      const envPath = path.join(/* turbopackIgnore: true */ process.cwd(), filename);
       if (!fs.existsSync(envPath)) continue;
       const raw = fs.readFileSync(envPath, "utf8");
       for (const line of raw.split(/\r?\n/)) {

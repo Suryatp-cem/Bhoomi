@@ -4,24 +4,19 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { getSessionFarmer } from "@/lib/auth";
 import { execute, query, queryOne } from "@/lib/db";
-import { sanitizeSmsErrorMessage } from "@/lib/smsUi";
-import { normalizeMobileE164 } from "@/lib/validation";
+import { sanitizeErrorText } from "@/lib/smsUi";
+import { maskTelegramChatId } from "@/lib/telegram";
 import {
   type ChannelDispatchOutcome,
   type DeliveryStatus,
   evaluateAndDispatchAlertsForField,
-  getSmsProviderName,
-  getTextbeltConfig,
-  getTwilioConfig,
+  formatTestTelegramNotification,
   getVapidConfig,
   isValidEmail,
-  loadFarmOwnerSmsProfile,
+  loadFarmOwnerTelegramProfile,
   loadFieldAlertSettings,
   logDelivery,
-  maskPhoneNumber,
-  refreshTextbeltDeliveryStatuses,
-  refreshTwilioDeliveryStatuses,
-  sendAlertSms,
+  sendAlertTelegram,
   sendTransactionalEmail,
   sendWebPushToSubscriptions,
 } from "@/lib/notifications";
@@ -44,21 +39,15 @@ export async function GET(req: Request) {
     if (!owned) return NextResponse.json({ ok: false, error: "Farm record not found." }, { status: 404 });
   }
 
-  // Refresh any pending Textbelt or Twilio SMS delivery statuses from upstream APIs
-  await Promise.all([
-    refreshTextbeltDeliveryStatuses(farmer.farmerId).catch(() => undefined),
-    refreshTwilioDeliveryStatuses(farmer.farmerId).catch(() => undefined),
-  ]);
-
   const logs = await query<Record<string, unknown>>(
     hasFarm
       ? `SELECT id, farm_record_id, channel, alert_code, severity, recipient, message, status,
-                delivery_status, twilio_sid, http_status, provider_response, created_at::text
+                delivery_status, telegram_message_id, http_status, provider_response, created_at::text
            FROM notification_delivery_logs
           WHERE farmer_id = $1 AND farm_record_id = $2
           ORDER BY created_at DESC LIMIT $3`
       : `SELECT id, farm_record_id, channel, alert_code, severity, recipient, message, status,
-                delivery_status, twilio_sid, http_status, provider_response, created_at::text
+                delivery_status, telegram_message_id, http_status, provider_response, created_at::text
            FROM notification_delivery_logs
           WHERE farmer_id = $1
           ORDER BY created_at DESC LIMIT $2`,
@@ -145,13 +134,12 @@ export async function GET(req: Request) {
     ...row,
     provider_response:
       typeof row.provider_response === "string"
-        ? sanitizeSmsErrorMessage(row.provider_response)
+        ? sanitizeErrorText(row.provider_response)
         : row.provider_response,
   }));
 
   return NextResponse.json({
     ok: true,
-    smsProvider: getSmsProviderName(),
     logs: safeLogs,
     activeAlerts,
     resolvedAlerts,
@@ -166,10 +154,8 @@ export async function POST(req: Request) {
 
     const body = (await req.json().catch(() => ({}))) as {
       farmRecordId?: number;
-      mode?: "evaluate" | "test" | "test_push" | "test_sms" | "test_email";
-      testTarget?: "farmer" | "authorized_test";
-      smsPhone?: string | null;
-      smsEnabled?: boolean;
+      mode?: "evaluate" | "test" | "test_push" | "test_telegram" | "test_email";
+      telegramEnabled?: boolean;
       supervisorEmail?: string | null;
       emailEnabled?: boolean;
     };
@@ -184,18 +170,8 @@ export async function POST(req: Request) {
     );
     if (!rec) return NextResponse.json({ ok: false, error: "Farm record not found." }, { status: 404 });
 
-    const owner = await loadFarmOwnerSmsProfile(farmer.farmerId, farmRecordId);
+    const owner = await loadFarmOwnerTelegramProfile(farmer.farmerId, farmRecordId);
     if (!owner) return NextResponse.json({ ok: false, error: "Farm ownership check failed." }, { status: 403 });
-
-    const rawEnteredSms = typeof body.smsPhone === "string" ? body.smsPhone.trim() : "";
-    const isMaskedPhone = /^\+?[\d]{2,3}\*+[\d]{2,4}$/.test(rawEnteredSms);
-    const enteredSmsE164 = rawEnteredSms && !isMaskedPhone ? normalizeMobileE164(rawEnteredSms) : null;
-    if (rawEnteredSms && !isMaskedPhone && !enteredSmsE164) {
-      return NextResponse.json(
-        { ok: false, error: "Invalid SMS mobile number. Enter a 10-digit number (e.g. 8921068576) or +countrycode format." },
-        { status: 400 }
-      );
-    }
 
     const rawEnteredEmail = typeof body.supervisorEmail === "string" ? body.supervisorEmail.trim() : "";
     if (rawEnteredEmail && !isValidEmail(rawEnteredEmail)) {
@@ -205,11 +181,13 @@ export async function POST(req: Request) {
       );
     }
 
-    if (body.mode === "test" || body.mode === "test_push" || body.mode === "test_sms" || body.mode === "test_email") {
+    if (
+      body.mode === "test" ||
+      body.mode === "test_push" ||
+      body.mode === "test_telegram" ||
+      body.mode === "test_email"
+    ) {
       const settings = await loadFieldAlertSettings(farmer.farmerId, farmRecordId);
-      const smsProvider = getSmsProviderName();
-      const textbeltCfg = getTextbeltConfig();
-      const twilioCfg = getTwilioConfig();
       const subs = await query<{ endpoint: string; p256dh: string; auth: string }>(
         `SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE farmer_id = $1`,
         [farmer.farmerId]
@@ -219,14 +197,20 @@ export async function POST(req: Request) {
       const cropTitle = rec.crop_name || "crop";
       const nowLabel = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
       const title = `BHOOMI Test Alert — ${farmTitle}`;
-      const smsMsg = [
+      const plainMsg = [
         "BHOOMI FARM ALERT (TEST)",
         "",
-        `Dear ${owner.farmerName},`,
+        `Hello ${owner.farmerName},`,
         `Test irrigation alert for your ${cropTitle} field (${farmTitle}).`,
         `Time: ${nowLabel}`,
         "Please check your irrigation schedule in BHOOMI.",
       ].join("\n");
+
+      const telegramHtmlMsg = formatTestTelegramNotification({
+        farmerName: owner.farmerName,
+        farmName: rec.farm_name,
+        cropName: rec.crop_name,
+      });
 
       const outcomes: ChannelDispatchOutcome[] = [];
 
@@ -273,76 +257,62 @@ export async function POST(req: Request) {
           pushAlertCode,
           "info",
           pushOutcome.recipient,
-          smsMsg,
+          plainMsg,
           pushStatus,
           pushRes.httpStatus,
           pushRes.detail
         );
       }
 
-      const shouldRunSms =
-        body.mode === "test_sms" ||
-        (body.mode === "test" && (body.smsEnabled !== undefined ? Boolean(body.smsEnabled) : settings.sms_enabled));
-      if (shouldRunSms) {
-        const smsAlertCode = body.mode === "test_sms" ? "test_sms" : "test_alert";
-        // Never silently redirect a farmer test to an authorized test number
-        const useAuthorizedTest = body.testTarget === "authorized_test";
+      const shouldRunTelegram =
+        body.mode === "test_telegram" ||
+        (body.mode === "test" && (body.telegramEnabled !== undefined ? Boolean(body.telegramEnabled) : Boolean(settings.telegram_enabled)));
+      if (shouldRunTelegram) {
+        const tgAlertCode = body.mode === "test_telegram" ? "test_telegram" : "test_alert";
+        const targetChatId = owner.telegramChatId || settings.telegram_chat_id;
 
-        let smsRes: ChannelDispatchOutcome;
-        if (useAuthorizedTest) {
-          const authTestPhone = smsProvider === "textbelt" ? textbeltCfg.testRecipient : twilioCfg.testRecipient;
-          const authTestOk = smsProvider === "textbelt" ? textbeltCfg.testRecipientConfigured : twilioCfg.testRecipientConfigured;
-          if (!authTestOk) {
-            smsRes = {
-              channel: "sms",
-              alertCode: smsAlertCode,
-              status: "not_configured",
-              deliveryStatus: "not_configured",
-              twilioSid: null,
-              httpStatus: null,
-              recipient: null,
-              detail: "Not Configured — Test recipient number is not configured on the server.",
-            };
-          } else {
-            smsRes = await sendAlertSms(authTestPhone, smsMsg);
-            smsRes.alertCode = smsAlertCode;
-          }
+        let tgRes: ChannelDispatchOutcome;
+        if (!targetChatId) {
+          tgRes = {
+            channel: "telegram",
+            alertCode: tgAlertCode,
+            status: "skipped",
+            deliveryStatus: "skipped",
+            telegramMessageId: null,
+            httpStatus: null,
+            recipient: null,
+            detail: "Telegram account is not connected yet. Click Connect Telegram to link your chat.",
+            provider: "telegram",
+          };
+        } else if (!owner.telegramNotificationsEnabled) {
+          tgRes = {
+            channel: "telegram",
+            alertCode: tgAlertCode,
+            status: "skipped",
+            deliveryStatus: "skipped",
+            telegramMessageId: null,
+            httpStatus: null,
+            recipient: maskTelegramChatId(targetChatId),
+            detail: "Telegram notifications are paused for this farmer account. Enable them first.",
+            provider: "telegram",
+          };
         } else {
-          const directTargetPhone = enteredSmsE164 || settings.sms_phone || owner.mobile;
-          if (!owner.smsOptIn && !enteredSmsE164) {
-            smsRes = {
-              channel: "sms",
-              alertCode: smsAlertCode,
-              status: "skipped",
-              deliveryStatus: "skipped",
-              twilioSid: null,
-              httpStatus: null,
-              recipient: maskPhoneNumber(directTargetPhone),
-              detail: "Skipped — SMS consent is not enabled for this farmer account.",
-            };
-          } else {
-            smsRes = await sendAlertSms(directTargetPhone, smsMsg);
-            smsRes.alertCode = smsAlertCode;
-          }
+          tgRes = await sendAlertTelegram(targetChatId, telegramHtmlMsg, tgAlertCode);
         }
 
-        const maskedSmsOutcome: ChannelDispatchOutcome = {
-          ...smsRes,
-          recipient: smsRes.recipient ? maskPhoneNumber(smsRes.recipient) : null,
-        };
-        outcomes.push(maskedSmsOutcome);
+        outcomes.push(tgRes);
         await logDelivery(
           farmer.farmerId,
           farmRecordId,
-          "sms",
-          smsRes.alertCode,
+          "telegram",
+          tgAlertCode,
           "info",
-          maskedSmsOutcome.recipient,
-          smsMsg,
-          smsRes.status,
-          smsRes.httpStatus,
-          smsRes.detail,
-          { twilioSid: smsRes.twilioSid, deliveryStatus: smsRes.deliveryStatus }
+          tgRes.recipient,
+          plainMsg,
+          tgRes.status,
+          tgRes.httpStatus,
+          tgRes.detail,
+          { telegramMessageId: tgRes.telegramMessageId, deliveryStatus: tgRes.deliveryStatus }
         );
       }
 
@@ -352,7 +322,7 @@ export async function POST(req: Request) {
       if (shouldRunEmail) {
         const targetEmail = rawEnteredEmail || settings.supervisor_email;
         const emailAlertCode = body.mode === "test_email" ? "test_email" : "test_alert";
-        const emailRes = await sendTransactionalEmail(targetEmail, `[BHOOMI] ${title}`, smsMsg);
+        const emailRes = await sendTransactionalEmail(targetEmail, `[BHOOMI] ${title}`, plainMsg);
         emailRes.alertCode = emailAlertCode;
         outcomes.push(emailRes);
         await logDelivery(
@@ -362,7 +332,7 @@ export async function POST(req: Request) {
           emailAlertCode,
           "info",
           emailRes.recipient,
-          smsMsg,
+          plainMsg,
           emailRes.status,
           emailRes.httpStatus,
           emailRes.detail,
@@ -370,7 +340,7 @@ export async function POST(req: Request) {
         );
       }
 
-      return NextResponse.json({ ok: true, mode: body.mode, smsProvider, outcomes });
+      return NextResponse.json({ ok: true, mode: body.mode, outcomes });
     }
 
     // Strictly evaluate latest data belonging ONLY to this selected farm_record_id
@@ -421,8 +391,6 @@ export async function POST(req: Request) {
       [farmer.farmerId, farmRecordId]
     ).catch(() => null);
 
-    // Water availability for the selected farm (litres). Used for the
-    // LOW_WATER_AVAILABILITY alert condition.
     const waterAvailability = await queryOne<{ available_water_qty: number | null }>(
       `SELECT ii.available_water_qty
          FROM irrigation_infrastructure ii
@@ -432,7 +400,6 @@ export async function POST(req: Request) {
       [farmer.farmerId, farmRecordId]
     ).catch(() => null);
 
-    // Registered sensors & 24h reading health for sensor_failure alerts
     const [registeredSensors, readingHealthStats] = await Promise.all([
       query<{ sensor_id: string; sensor_name: string | null; status: string | null }>(
         `SELECT sensor_id, sensor_name, status
@@ -466,7 +433,15 @@ export async function POST(req: Request) {
     const recentInvalidReadings24h = Number(readingHealthStats?.invalid_24h ?? 0);
     const lastValidReadingAt = readingHealthStats?.last_valid_at ?? latestSensor?.recorded_at ?? null;
 
-    if (!latestSensor && !latestPred && !latestForecast && !latestWeather && !waterAvailability && registeredSensorCount === 0 && recentReadingsTotal24h === 0) {
+    if (
+      !latestSensor &&
+      !latestPred &&
+      !latestForecast &&
+      !latestWeather &&
+      !waterAvailability &&
+      registeredSensorCount === 0 &&
+      recentReadingsTotal24h === 0
+    ) {
       return NextResponse.json({
         ok: true,
         mode: "evaluate",
@@ -490,25 +465,24 @@ export async function POST(req: Request) {
         ? fc.forecast_rainfall_24h
         : latestWeather?.rainfall_mm ?? null;
 
-    if (body.smsEnabled === true || enteredSmsE164 || body.emailEnabled === true || rawEnteredEmail) {
+    if (body.telegramEnabled === true || body.emailEnabled === true || rawEnteredEmail) {
       await execute(
-        `INSERT INTO alert_notification_settings (farmer_id, farm_record_id, sms_enabled, sms_phone, email_enabled, supervisor_email, updated_at)
-         VALUES ($1, $2, $3, COALESCE($4, (SELECT mobile FROM farms WHERE id = $1 LIMIT 1)), $5, $6, NOW())
+        `INSERT INTO alert_notification_settings (farmer_id, farm_record_id, telegram_enabled, telegram_chat_id, email_enabled, supervisor_email, updated_at)
+         VALUES ($1, $2, $3, (SELECT telegram_chat_id FROM farms WHERE id = $1 LIMIT 1), $4, $5, NOW())
          ON CONFLICT (farmer_id, farm_record_id)
          DO UPDATE SET
-           sms_enabled = CASE WHEN $7 THEN TRUE ELSE alert_notification_settings.sms_enabled END,
-           sms_phone = COALESCE($4, alert_notification_settings.sms_phone),
-           email_enabled = CASE WHEN $8 THEN TRUE ELSE alert_notification_settings.email_enabled END,
-           supervisor_email = COALESCE($6, alert_notification_settings.supervisor_email),
+           telegram_enabled = CASE WHEN $6 THEN TRUE ELSE alert_notification_settings.telegram_enabled END,
+           telegram_chat_id = COALESCE(alert_notification_settings.telegram_chat_id, (SELECT telegram_chat_id FROM farms WHERE id = $1 LIMIT 1)),
+           email_enabled = CASE WHEN $7 THEN TRUE ELSE alert_notification_settings.email_enabled END,
+           supervisor_email = COALESCE($5, alert_notification_settings.supervisor_email),
            updated_at = NOW()`,
         [
           farmer.farmerId,
           farmRecordId,
-          Boolean(body.smsEnabled ?? false),
-          enteredSmsE164,
+          Boolean(body.telegramEnabled ?? false),
           Boolean(body.emailEnabled ?? false),
           rawEnteredEmail || null,
-          Boolean(body.smsEnabled),
+          Boolean(body.telegramEnabled),
           Boolean(body.emailEnabled),
         ]
       ).catch(() => undefined);

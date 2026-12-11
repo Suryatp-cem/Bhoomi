@@ -28,6 +28,7 @@ export interface FieldReportData {
     maxMoisture: number | null;
     avgTemperature: number | null;
     avgHumidity: number | null;
+    recentReadingsOutsideWindow?: boolean;
     recentReadings: Array<{
       recordedAt: string;
       moisture: number | null;
@@ -310,7 +311,7 @@ export async function loadFieldReportData(
       `SELECT available_water_qty, daily_water_supply_l, irrigation_method
          FROM irrigation_infrastructure
         WHERE farmer_id = $1 AND (farm_record_id = $2 OR farm_record_id IS NULL)
-        ORDER BY (farm_record_id = $2) DESC, updated_at DESC
+        ORDER BY CASE WHEN farm_record_id = $2 THEN 0 ELSE 1 END, updated_at DESC, id DESC
         LIMIT 1`,
       [farmerId, farmRecordId]
     ).catch(() => null),
@@ -343,6 +344,57 @@ export async function loadFieldReportData(
     ).catch(() => []),
   ]);
 
+  // If the selected window has no sensor readings yet, fall back to latest historical readings for this farm
+  let effectiveRecentRows = recentSensorRows;
+  let effectiveAgg = sensorAgg;
+  let recentReadingsOutsideWindow = false;
+  if (effectiveRecentRows.length === 0) {
+    const [allTimeAgg, latestAnyRows] = await Promise.all([
+      queryOne<{
+        total_readings: string;
+        valid_readings: string;
+        invalid_readings: string;
+        avg_moisture: number | null;
+        min_moisture: number | null;
+        max_moisture: number | null;
+        avg_temp: number | null;
+        avg_humidity: number | null;
+      }>(
+        `SELECT
+            COUNT(*)::text AS total_readings,
+            COUNT(*) FILTER (WHERE status = 'valid' AND COALESCE(quality_flag, 'valid') <> 'invalid')::text AS valid_readings,
+            COUNT(*) FILTER (WHERE status <> 'valid' OR quality_flag = 'invalid')::text AS invalid_readings,
+            AVG(moisture) FILTER (WHERE status = 'valid' AND moisture IS NOT NULL)::real AS avg_moisture,
+            MIN(moisture) FILTER (WHERE status = 'valid' AND moisture IS NOT NULL)::real AS min_moisture,
+            MAX(moisture) FILTER (WHERE status = 'valid' AND moisture IS NOT NULL)::real AS max_moisture,
+            AVG(COALESCE(air_temperature, temperature)) FILTER (WHERE status = 'valid' AND COALESCE(air_temperature, temperature) IS NOT NULL)::real AS avg_temp,
+            AVG(humidity) FILTER (WHERE status = 'valid' AND humidity IS NOT NULL)::real AS avg_humidity
+           FROM sensor_readings
+          WHERE farm_id = $1 AND farm_record_id = $2`,
+        [farmerId, farmRecordId]
+      ).catch(() => null),
+      query<{
+        recorded_at: string;
+        moisture: number | null;
+        temp: number | null;
+        humidity: number | null;
+        status: string;
+      }>(
+        `SELECT recorded_at::text, moisture, COALESCE(air_temperature, temperature) AS temp, humidity, status
+           FROM sensor_readings
+          WHERE farm_id = $1 AND farm_record_id = $2
+          ORDER BY recorded_at DESC
+          LIMIT 12`,
+        [farmerId, farmRecordId]
+      ).catch(() => []),
+    ]);
+    if (latestAnyRows.length > 0) {
+      effectiveRecentRows = latestAnyRows;
+      effectiveAgg = allTimeAgg ?? sensorAgg;
+      recentReadingsOutsideWindow = true;
+    }
+  }
+
   const cropName = rec.crop_name?.trim() || "Unknown Crop";
   const growthStage = rec.growth_stage?.trim() || "Unknown Stage";
   const ideal = idealMoistureRange(cropName, growthStage);
@@ -361,6 +413,9 @@ export async function loadFieldReportData(
     }
     forecastMaxPopPct = Math.round(Math.max(...next24.map((item) => Number(item.pop) || 0)) * 100);
   }
+  const weatherTempFallback = typeof fcPayload.air_temperature === "number" ? fcPayload.air_temperature : null;
+  const weatherHumidityFallback = typeof fcPayload.humidity === "number" ? fcPayload.humidity : null;
+  const weatherDescFallback = typeof fcPayload.description === "string" ? fcPayload.description : null;
 
   const rawConf = latestPred?.confidence ?? latestPred?.irrigation_probability ?? null;
   const confidencePct =
@@ -402,8 +457,8 @@ export async function loadFieldReportData(
   }
 
   const usableWater = infraRow?.available_water_qty != null ? round0(infraRow.available_water_qty) : null;
-  const remainingAfterCompletedL =
-    usableWater != null ? Math.max(0, Math.round(usableWater - completedLitres)) : null;
+  // available_water_qty is already maintained after irrigation completions, so never double-subtract 7-day history
+  const remainingAfterCompletedL = usableWater;
 
   const offlineCount = sensorRows.filter((s) =>
     ["offline", "faulty", "inactive", "error"].includes((s.status || "").trim().toLowerCase())
@@ -426,15 +481,16 @@ export async function loadFieldReportData(
     sensors: {
       registeredCount: sensorRows.length,
       offlineCount,
-      totalReadings: Number(sensorAgg?.total_readings ?? 0),
-      validReadings: Number(sensorAgg?.valid_readings ?? 0),
-      invalidReadings: Number(sensorAgg?.invalid_readings ?? 0),
-      avgMoisture: round1(sensorAgg?.avg_moisture),
-      minMoisture: round1(sensorAgg?.min_moisture),
-      maxMoisture: round1(sensorAgg?.max_moisture),
-      avgTemperature: round1(sensorAgg?.avg_temp),
-      avgHumidity: round1(sensorAgg?.avg_humidity),
-      recentReadings: recentSensorRows.map((r) => ({
+      totalReadings: Number(effectiveAgg?.total_readings ?? 0),
+      validReadings: Number(effectiveAgg?.valid_readings ?? 0),
+      invalidReadings: Number(effectiveAgg?.invalid_readings ?? 0),
+      avgMoisture: round1(effectiveAgg?.avg_moisture),
+      minMoisture: round1(effectiveAgg?.min_moisture),
+      maxMoisture: round1(effectiveAgg?.max_moisture),
+      avgTemperature: round1(effectiveAgg?.avg_temp),
+      avgHumidity: round1(effectiveAgg?.avg_humidity),
+      recentReadingsOutsideWindow,
+      recentReadings: effectiveRecentRows.map((r) => ({
         recordedAt: r.recorded_at,
         moisture: round1(r.moisture),
         temperature: round1(r.temp),
@@ -451,12 +507,12 @@ export async function loadFieldReportData(
       assessment: moistureAssessmentText(mLevel, currentMoisture, ideal.min, ideal.max),
     },
     weather: {
-      recordedAt: latestWeather?.recorded_at ?? null,
-      temperatureC: round1(latestWeather?.temperature),
-      humidityPct: round1(latestWeather?.humidity),
+      recordedAt: latestWeather?.recorded_at ?? latestForecast?.fetched_at ?? null,
+      temperatureC: round1(latestWeather?.temperature ?? weatherTempFallback),
+      humidityPct: round1(latestWeather?.humidity ?? weatherHumidityFallback),
       rainfallMm: round1(latestWeather?.rainfall_mm),
       rainProbabilityPct: round0(latestWeather?.rain_probability),
-      description: latestWeather?.description ?? null,
+      description: latestWeather?.description ?? weatherDescFallback,
       forecastRain24hMm,
       forecastMaxPopPct,
       forecastFetchedAt: latestForecast?.fetched_at ?? null,
@@ -561,7 +617,7 @@ export function renderFieldReportCsv(report: FieldReportData): string {
   lines.push(csvRow(["Metric", "Value"]));
   lines.push(csvRow(["Registered Sensors", report.sensors.registeredCount]));
   lines.push(csvRow(["Offline / Faulty Sensors", report.sensors.offlineCount]));
-  lines.push(csvRow([`Total Readings (${report.periodDays}d)`, report.sensors.totalReadings]));
+  lines.push(csvRow([report.sensors.recentReadingsOutsideWindow ? "Total Readings (Latest Available)" : `Total Readings (${report.periodDays}d)`, report.sensors.totalReadings]));
   lines.push(csvRow(["Valid Readings", report.sensors.validReadings]));
   lines.push(csvRow(["Invalid Readings", report.sensors.invalidReadings]));
   lines.push(csvRow(["Average Soil Moisture (%)", report.sensors.avgMoisture ?? "Not available"]));
@@ -651,9 +707,13 @@ export function renderFieldReportCsv(report: FieldReportData): string {
 }
 
 function pdfSafe(text: unknown): string {
-  const raw = text == null ? "—" : String(text);
-  // Keep printable Latin-1 characters cleanly compatible with Helvetica in jsPDF
-  return raw.replace(/[^\x20-\x7E\xA0-\xFF]/g, " ");
+  const raw = text == null ? "-" : String(text);
+  // Map common punctuation to WinAnsi/ASCII equivalents before stripping unsupported glyphs
+  return raw
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\u00b7/g, "|")
+    .replace(/\u2022/g, "*")
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, " ");
 }
 
 function getLastAutoTableY(doc: jsPDF, fallbackY: number): number {
@@ -719,13 +779,13 @@ export function renderFieldReportPdf(report: FieldReportData): Uint8Array {
       ],
       [
         "Crop & Stage",
-        pdfSafe(`${report.farm.cropName} — ${report.farm.growthStage}`),
+        pdfSafe(`${report.farm.cropName} - ${report.farm.growthStage}`),
         "Ideal Range",
-        `${report.soilMoisture.idealMin}% – ${report.soilMoisture.idealMax}%`,
+        `${report.soilMoisture.idealMin}% - ${report.soilMoisture.idealMax}%`,
       ],
       [
         "Location & Soil",
-        pdfSafe(`${report.farm.location} · ${report.farm.soilType}`),
+        pdfSafe(`${report.farm.location} | ${report.farm.soilType}`),
         "Moisture Level",
         pdfSafe(report.soilMoisture.level.toUpperCase()),
       ],
@@ -753,17 +813,17 @@ export function renderFieldReportPdf(report: FieldReportData): Uint8Array {
         "Registered / Offline Sensors",
         `${report.sensors.registeredCount} total / ${report.sensors.offlineCount} offline`,
         "Latest Temp / Humidity",
-        `${report.weather.temperatureC != null ? `${report.weather.temperatureC} °C` : "—"} / ${report.weather.humidityPct != null ? `${report.weather.humidityPct}%` : "—"}`,
+        `${report.weather.temperatureC != null ? `${report.weather.temperatureC} °C` : "-"} / ${report.weather.humidityPct != null ? `${report.weather.humidityPct}%` : "-"}`,
       ],
       [
-        `Readings (${report.periodDays}d)`,
+        report.sensors.recentReadingsOutsideWindow ? "Readings (All-Time)" : `Readings (${report.periodDays}d)`,
         `${report.sensors.totalReadings} (${report.sensors.validReadings} valid, ${report.sensors.invalidReadings} invalid)`,
         "24h Forecast Rain",
-        `${report.weather.forecastRain24hMm != null ? `${report.weather.forecastRain24hMm} mm` : "—"} (POP ${report.weather.forecastMaxPopPct ?? report.weather.rainProbabilityPct ?? "—"}%)`,
+        `${report.weather.forecastRain24hMm != null ? `${report.weather.forecastRain24hMm} mm` : "-"} (POP ${report.weather.forecastMaxPopPct ?? report.weather.rainProbabilityPct ?? "-"}%)`,
       ],
       [
         "Avg / Min / Max Moisture",
-        `${report.sensors.avgMoisture ?? "—"}% / ${report.sensors.minMoisture ?? "—"}% / ${report.sensors.maxMoisture ?? "—"}%`,
+        `${report.sensors.avgMoisture ?? "-"}% / ${report.sensors.minMoisture ?? "-"}% / ${report.sensors.maxMoisture ?? "-"}%`,
         "ML Irrigation Decision",
         report.mlPrediction.irrigationNeeded == null
           ? "No prediction yet"
@@ -771,10 +831,10 @@ export function renderFieldReportPdf(report: FieldReportData): Uint8Array {
       ],
       [
         "Avg Sensor Temp / Humidity",
-        `${report.sensors.avgTemperature ?? "—"} °C / ${report.sensors.avgHumidity ?? "—"}%`,
+        `${report.sensors.avgTemperature ?? "-"} °C / ${report.sensors.avgHumidity ?? "-"}%`,
         "ML Recommended Volume",
         report.mlPrediction.recommendedLitres != null
-          ? `${report.mlPrediction.recommendedLitres.toLocaleString("en-US")} L${report.mlPrediction.recommendedMm != null ? ` (${report.mlPrediction.recommendedMm} mm)` : ""}`
+          ? `${report.mlPrediction.recommendedLitres.toLocaleString("en-IN")} L${report.mlPrediction.recommendedMm != null ? ` (${report.mlPrediction.recommendedMm} mm)` : ""}`
           : "Not available",
       ],
     ],
@@ -792,20 +852,24 @@ export function renderFieldReportPdf(report: FieldReportData): Uint8Array {
     head: [["Planned Water", "Completed Applied", "Missed Water", "Available Capacity", "Sessions Breakdown"]],
     body: [
       [
-        `${report.waterUsage.plannedLitres.toLocaleString("en-US")} L`,
-        `${report.waterUsage.completedLitres.toLocaleString("en-US")} L`,
-        `${report.waterUsage.missedLitres.toLocaleString("en-US")} L`,
+        `${report.waterUsage.plannedLitres.toLocaleString("en-IN")} L`,
+        `${report.waterUsage.completedLitres.toLocaleString("en-IN")} L`,
+        `${report.waterUsage.missedLitres.toLocaleString("en-IN")} L`,
         report.waterUsage.usableWaterAvailableL != null
-          ? `${report.waterUsage.usableWaterAvailableL.toLocaleString("en-US")} L`
+          ? `${report.waterUsage.usableWaterAvailableL.toLocaleString("en-IN")} L`
           : "Not configured",
-        `${report.schedules.completedSessions} done · ${report.schedules.pendingSessions} pending · ${report.schedules.missedSessions} missed`,
+        `${report.schedules.completedSessions} done | ${report.schedules.pendingSessions} pending | ${report.schedules.missedSessions} missed`,
       ],
     ],
   });
   y = getLastAutoTableY(doc, y + 20) + 7;
 
   // 4. Recent Sensor Readings Table
-  sectionHeading(`4. Recent Sensor Readings (${report.periodDays}-Day Window)`);
+  sectionHeading(
+    report.sensors.recentReadingsOutsideWindow
+      ? "4. Recent Sensor Readings (Latest Available)"
+      : `4. Recent Sensor Readings (${report.periodDays}-Day Window)`
+  );
   autoTable(doc, {
     startY: y,
     margin: { left: margin, right: margin },
@@ -815,12 +879,12 @@ export function renderFieldReportPdf(report: FieldReportData): Uint8Array {
     head: [["Timestamp", "Soil Moisture (%)", "Temp (°C)", "Humidity (%)", "Status"]],
     body:
       report.sensors.recentReadings.length === 0
-        ? [["No sensor readings recorded in this reporting window.", "—", "—", "—", "—"]]
+        ? [["No sensor readings recorded yet.", "-", "-", "-", "-"]]
         : report.sensors.recentReadings.slice(0, 10).map((r) => [
             pdfSafe(fmtDate(r.recordedAt)),
-            r.moisture != null ? String(r.moisture) : "—",
-            r.temperature != null ? String(r.temperature) : "—",
-            r.humidity != null ? String(r.humidity) : "—",
+            r.moisture != null ? String(r.moisture) : "-",
+            r.temperature != null ? String(r.temperature) : "-",
+            r.humidity != null ? String(r.humidity) : "-",
             pdfSafe(r.status),
           ]),
   });
@@ -837,13 +901,13 @@ export function renderFieldReportPdf(report: FieldReportData): Uint8Array {
     head: [["Date", "Time", "Duration", "Water (L)", "Method", "Status"]],
     body:
       report.schedules.rows.length === 0
-        ? [["No irrigation schedule sessions found in this period.", "—", "—", "—", "—", "—"]]
+        ? [["No irrigation schedule sessions found in this period.", "-", "-", "-", "-", "-"]]
         : report.schedules.rows.slice(0, 15).map((s) => [
             pdfSafe(s.scheduledDate),
-            pdfSafe(s.endTime ? `${s.scheduledTime}–${s.endTime}` : s.scheduledTime),
-            s.durationMinutes != null ? `${s.durationMinutes} min` : "—",
-            s.waterLitres != null ? s.waterLitres.toLocaleString("en-US") : "—",
-            pdfSafe(s.method || report.waterUsage.irrigationMethod || "—"),
+            pdfSafe(s.endTime ? `${s.scheduledTime}-${s.endTime}` : s.scheduledTime),
+            s.durationMinutes != null ? `${s.durationMinutes} min` : "-",
+            s.waterLitres != null ? s.waterLitres.toLocaleString("en-IN") : "-",
+            pdfSafe(s.method || report.waterUsage.irrigationMethod || "-"),
             pdfSafe(s.status),
           ]),
   });
@@ -868,7 +932,7 @@ export function renderFieldReportPdf(report: FieldReportData): Uint8Array {
     head: [["State", "Alert Code", "Severity", "Timestamp", "Details"]],
     body:
       alertRows.length === 0
-        ? [["CLEAR", "—", "—", "—", "No active or resolved field alerts recorded for this farm."]]
+        ? [["CLEAR", "-", "-", "-", "No active or resolved field alerts recorded for this farm."]]
         : alertRows,
   });
 
@@ -880,7 +944,7 @@ export function renderFieldReportPdf(report: FieldReportData): Uint8Array {
     doc.setFontSize(8);
     doc.setTextColor(110, 110, 110);
     doc.text(
-      `BHOOMI Smart Irrigation · ${pdfSafe(report.farm.farmName)} · Page ${i} of ${pageCount}`,
+      `BHOOMI Smart Irrigation | ${pdfSafe(report.farm.farmName)} | Page ${i} of ${pageCount}`,
       margin,
       290
     );

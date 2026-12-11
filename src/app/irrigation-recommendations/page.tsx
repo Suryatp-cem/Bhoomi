@@ -134,7 +134,7 @@ function Page(){
     <div className="card p-6 space-y-4">
     {needsSelection ? <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view its recommendations.</p> : (
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-xl border border-[var(--leaf)]/20 bg-white p-4">
+        <section className="rounded-xl border border-[var(--leaf)]/20 bg-[var(--obsidian-card-hi)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-lg font-black text-[var(--forest)]">Rule-based advice</h3>
             <span className="rounded-full bg-[var(--leaf-light)] px-2.5 py-1 text-[11px] font-bold text-[var(--forest)]">Rule-based only</span>
@@ -156,7 +156,7 @@ function Page(){
           )}
         </section>
 
-        <section className="rounded-xl border border-[var(--leaf)]/20 bg-white p-4">
+        <section className="rounded-xl border border-[var(--leaf)]/20 bg-[var(--obsidian-card-hi)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-lg font-black text-[var(--forest)]">Prediction</h3>
             <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">Provisional estimate</span>

@@ -58,10 +58,10 @@ export function HomeSections() {
               const Icon = stepIcons[i];
               return (
                 <div key={s.title} className="card card-hover reveal" style={{ padding: "1.35rem 1.2rem", textAlign: "center", transitionDelay: `${i * 60}ms` }}>
-                  <div className="soft-gradient" style={{ margin: "0 auto .8rem", width: 58, height: 58, borderRadius: 16, color: "#1f4d2b", display: "grid", placeItems: "center", boxShadow: "0 6px 14px rgba(61,139,64,.12)" }}><Icon size={28} /></div>
-                  <div style={{ fontSize: ".75rem", fontWeight: 900, color: "#3d8b40", letterSpacing: ".08em" }}>STEP {i + 1}</div>
-                  <h3 style={{ margin: ".2rem 0 0", fontSize: "1.08rem", fontWeight: 800, color: "#14261a" }}>{s.title}</h3>
-                  <p style={{ margin: ".45rem 0 0", fontSize: ".93rem", color: "#3f5245", lineHeight: 1.6 }}>{s.text}</p>
+                  <div className="soft-gradient" style={{ margin: "0 auto .8rem", width: 58, height: 58, borderRadius: 16, color: "#C5A46D", border: "1px solid rgba(197,164,109,0.35)", display: "grid", placeItems: "center", boxShadow: "0 6px 14px rgba(0,0,0,.22)" }}><Icon size={28} /></div>
+                  <div style={{ fontSize: ".8rem", fontWeight: 900, color: "#C5A46D", letterSpacing: ".08em" }}>STEP {i + 1}</div>
+                  <h3 style={{ margin: ".25rem 0 0", fontSize: "1.12rem", fontWeight: 800, color: "#F2F0E9" }}>{s.title}</h3>
+                  <p style={{ margin: ".45rem 0 0", fontSize: ".96rem", color: "#D4D5CE", lineHeight: 1.65 }}>{s.text}</p>
                 </div>
               );
             })}
@@ -78,9 +78,9 @@ export function HomeSections() {
               const Icon = benefitIcons[i];
               return (
                 <div key={b.title} className="card card-hover reveal" style={{ padding: "1.3rem", transitionDelay: `${i * 40}ms` }}>
-                  <div style={{ marginBottom: ".7rem", width: 48, height: 48, borderRadius: 14, background: "linear-gradient(135deg, #e8f5e9, #f3fbf4)", color: "#1f4d2b", display: "grid", placeItems: "center", boxShadow: "0 4px 10px rgba(61,139,64,.1)" }}><Icon size={24} /></div>
-                  <h3 style={{ margin: 0, fontSize: "1.06rem", fontWeight: 800, color: "#14261a" }}>{b.title}</h3>
-                  <p style={{ margin: ".4rem 0 0", fontSize: ".93rem", color: "#3f5245", lineHeight: 1.6 }}>{b.text}</p>
+                  <div style={{ marginBottom: ".7rem", width: 48, height: 48, borderRadius: 14, background: "rgba(197,164,109,0.16)", border: "1px solid rgba(197,164,109,0.35)", color: "#C5A46D", display: "grid", placeItems: "center", boxShadow: "0 4px 10px rgba(0,0,0,.20)" }}><Icon size={24} /></div>
+                  <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: "#F2F0E9" }}>{b.title}</h3>
+                  <p style={{ margin: ".4rem 0 0", fontSize: ".96rem", color: "#D4D5CE", lineHeight: 1.65 }}>{b.text}</p>
                 </div>
               );
             })}
@@ -95,7 +95,7 @@ export function HomeSections() {
         <div className="reveal" style={{ position: "relative", zIndex: 1, maxWidth: "48rem", margin: "0 auto", textAlign: "center", color: "#fff" }}>
           <h2 style={{ margin: 0, fontSize: "clamp(1.6rem,3vw,2.3rem)", fontWeight: 900, lineHeight: 1.2 }}>{t.cta.heading}</h2>
           <div style={{ marginTop: "1.6rem", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: ".8rem" }}>
-            <Link href="/register" className="btn-primary" style={{ background: "#fff", color: "#1f4d2b", boxShadow: "0 8px 20px rgba(0,0,0,.15)" }}>{t.cta.register}</Link>
+            <Link href="/register" className="btn-primary">{t.cta.register}</Link>
             <Link href="/login" className="btn-secondary">{t.cta.login}</Link>
           </div>
         </div>

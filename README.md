@@ -42,7 +42,7 @@ BHOOMI is a full-stack smart agriculture and irrigation management platform buil
 
 ### Module 4: System Integration, Testing & Deployment Status
 - **Automated Verification:** 15 Vitest unit/route/UI test suites (`105/105` passing), TypeScript type checking (`tsc --noEmit`), and 31 Python `pytest` checks in `ml-service/tests/`.
-- **Deployment Status:** Local [docker-compose.yml](file:///Users/suryatp/Desktop/BHOOMI/docker-compose.yml) exists for PostgreSQL + app orchestration, while production cloud `Dockerfile`s and CI/CD workflow files (`.github/workflows/`) are not yet added.
+- **Deployment Configs:** Containerized with [Dockerfile](file:///Users/suryatp/Desktop/BHOOMI/Dockerfile) (Next.js standalone + auto-migration runner [scripts/docker-migrate.mjs](file:///Users/suryatp/Desktop/BHOOMI/scripts/docker-migrate.mjs)), [ml-service/Dockerfile](file:///Users/suryatp/Desktop/BHOOMI/ml-service/Dockerfile) (FastAPI + LightGBM/scikit-learn), multi-service [docker-compose.yml](file:///Users/suryatp/Desktop/BHOOMI/docker-compose.yml) (`postgres`, `ml-service`, `app`), Render Blueprint [render.yaml](file:///Users/suryatp/Desktop/BHOOMI/render.yaml), and GitHub Actions pipeline [.github/workflows/ci-cd.yml](file:///Users/suryatp/Desktop/BHOOMI/.github/workflows/ci-cd.yml).
 
 ---
 
@@ -279,4 +279,4 @@ npm test                                       # Vitest unit/route/UI suite
 ## 7) Known Limitations & External Dependencies
 - **Textbelt SMS:** The shared `"textbelt"` test key blocks Indian (`+91`) destinations, and funded keys require available quota (`quotaRemaining > 0`); accepted gateway responses stay marked `"Accepted (Unconfirmed)"` unless carrier delivery confirms `DELIVERED`.
 - **Sarvam AI / Gemini TTS Quotas:** Sarvam returns `HTTP 402` when account credits are zero; Gemini TTS (`gemini-2.5-flash-preview-tts`) is subject to free-tier rate limits (`HTTP 429`), with browser `speechSynthesis` acting as the final fallback.
-- **Deployment:** Production cloud `Dockerfile`s and GitHub Actions CI/CD workflows are not yet present in the repository.
+- **Cloud Deployment & CI/CD:** Container images (`Dockerfile`, `ml-service/Dockerfile`), `docker-compose.yml`, Render Blueprint (`render.yaml`), and GitHub Actions CI/CD (`.github/workflows/ci-cd.yml`) are configured in the repository; live cloud hosting requires pushing to GitHub and connecting a Render account with environment secrets (`DATABASE_URL`, `AUTH_SECRET`, `OPENWEATHER_API_KEY`, `GEMINI_API_KEY`, etc.).

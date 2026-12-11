@@ -1,105 +1,87 @@
-export type SmsProviderName = "textbelt" | "twilio";
-
-export interface TextbeltStatusSummary {
+export interface TelegramStatusSummary {
   configured: boolean;
-  providerLabel: string;
-  endpoint: string;
-  usingFreeTestKey: boolean;
-  quotaRemaining: number | null;
-  state: "delivered" | "accepted" | "out_of_quota" | "country_restricted" | "failed" | "ready";
-  testRecipientConfigured: boolean;
-  testRecipientMasked: string | null;
+  botUsername: string;
+  botDeepLink: string;
+  linked: boolean;
+  chatIdMasked: string | null;
+  telegramUsername: string | null;
+  telegramFirstName?: string | null;
+  connectedAt: string | null;
+  notificationsEnabled: boolean;
+  state: "connected" | "not_linked" | "paused" | "failed" | "not_configured";
   lastDeliveryStatus: string | null;
   error: string | null;
 }
 
-export interface TwilioStatusSummary {
-  configured: boolean;
-  state: "connected" | "trial_restricted" | "ready" | "failed" | "not_configured";
-  senderMasked: string | null;
-  testRecipientConfigured: boolean;
-  testRecipientMasked: string | null;
-  lastErrorCode: number | null;
-  trialRestricted: boolean;
-  upgradeRequired: boolean;
-  verificationRequired: boolean;
-  error: string | null;
-}
-
-export function getSmsProviderLabel(provider: string | null | undefined): string {
-  return String(provider || "").toLowerCase() === "twilio" ? "Twilio SMS" : "Textbelt SMS";
-}
-
-export function sanitizeSmsErrorMessage(raw: string | null | undefined): string {
+export function sanitizeErrorText(raw: string | null | undefined): string {
   const s = (raw || "").trim();
   if (!s) return "";
   return s
+    .replace(/\/bot\d+:[A-Za-z0-9_-]+/gi, "/bot[REDACTED]")
+    .replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED]")
     .replace(/([?&]key=)[^&\s"']+/gi, "$1[REDACTED]")
     .replace(/\b(SK|AC)[a-f0-9]{20,}\b/gi, "[REDACTED]")
     .replace(/(\+\d{1,3})\d{4,}(\d{4})/g, "$1******$2");
 }
 
-export function explainSmsFailureReason(
-  detail: string | null | undefined,
-  provider?: string | null
-): string | null {
-  const txt = sanitizeSmsErrorMessage(detail);
+export const sanitizeSmsErrorMessage = sanitizeErrorText;
+
+export function explainTelegramErrorReason(detail: string | null | undefined): string | null {
+  const txt = sanitizeErrorText(detail);
   if (!txt) return null;
 
-  if (/out of quota|no remaining credits|quotaRemaining":0/i.test(txt)) {
-    return "Textbelt account has no remaining credits.";
+  if (/401|unauthorized|bot token authentication failed/i.test(txt)) {
+    return "Telegram bot token authentication failed. Verify TELEGRAM_BOT_TOKEN on the server.";
   }
-  if (/disabled for this country|free textbelt sms is not available/i.test(txt)) {
-    return "Free Textbelt SMS is not available for this destination.";
+  if (/403|blocked|bot was blocked by the user/i.test(txt)) {
+    return "Telegram bot was blocked or stopped in Telegram. Open @BhoomiFarmAlertsBot and tap Start.";
   }
-  if (/\b572006\b/.test(txt)) {
-    return "Twilio Trial blocks custom SMS messages (572006). Verifying a phone number alone does not fix this — upgrading your Twilio account is required.";
+  if (/chat not found/i.test(txt)) {
+    return "Telegram chat not found. Reconnect your account using Connect Telegram.";
   }
-  if (/\b(572002|21608)\b/.test(txt)) {
-    return "Destination number is not verified in Twilio Trial Console. Verify the number in Twilio Verified Caller IDs or upgrade your account.";
+  if (/not linked|connect your telegram/i.test(txt)) {
+    return "Telegram account is not linked yet. Click Connect Telegram to link your chat.";
   }
-  if (/\b20003\b/.test(txt)) {
-    return "Twilio authentication failed (20003). Check server credentials.";
+  if (/paused|disabled/i.test(txt)) {
+    return "Telegram alerts are paused for this account. Enable notifications or send /enable to the bot.";
   }
-  if (/\b(21211|21614)\b/.test(txt) || /invalid mobile number/i.test(txt)) {
-    return "Invalid recipient mobile number. Use E.164 format (e.g. +91XXXXXXXXXX).";
-  }
-
-  // Strip verbose raw JSON suffix if present, keep clean concise message
-  const cleaned = txt.replace(/\s*\[Response:\s*\{.*\}\]\s*$/i, "").trim();
-  if (provider === "textbelt" && /^Textbelt rejected request:\s*/i.test(cleaned)) {
-    return cleaned.replace(/^Textbelt rejected request:\s*/i, "");
-  }
-  return cleaned;
+  return txt;
 }
 
-export function isSmsSuccessStatus(status: string): boolean {
+export function isNotificationSuccessStatus(status: string): boolean {
   const st = status.toLowerCase();
-  return st === "sent" || st === "delivered" || st === "accepted" || st === "queued";
+  return st === "sent" || st === "delivered" || st === "accepted" || st === "queued" || st === "connected";
 }
 
-export function smsStatusBadgeClass(status: string): string {
+export const isSmsSuccessStatus = isNotificationSuccessStatus;
+
+export function notificationStatusBadgeClass(status: string): string {
   const st = status.toLowerCase();
   if (st === "delivered" || st === "working" || st === "connected") {
-    return "bg-emerald-100 text-emerald-800 border-emerald-200";
+    return "border-emerald-500/45 bg-emerald-950/60 text-emerald-200";
   }
   if (st === "sent" || st === "queued" || st === "accepted" || st === "sending" || st === "ready") {
-    return "bg-sky-100 text-sky-800 border-sky-200";
+    return "border-sky-400/45 bg-sky-950/60 text-sky-200";
   }
-  if (st === "trial_restricted" || st === "out_of_quota" || st === "country_restricted") {
-    return "bg-amber-100 text-amber-900 border-amber-300";
+  if (st === "not_linked" || st === "paused" || st === "not_configured" || st === "skipped") {
+    return "border-amber-400/45 bg-amber-950/60 text-amber-200";
   }
   if (st === "failed" || st === "undelivered") {
-    return "bg-red-100 text-red-800 border-red-200";
+    return "border-red-400/50 bg-red-950/70 text-red-200";
   }
-  return "bg-gray-100 text-gray-700 border-gray-200";
+  return "border-[#383B3C] bg-[#242729] text-[#D0D1CB]";
 }
+
+export const smsStatusBadgeClass = notificationStatusBadgeClass;
 
 export function formatDeliveryStatusLabel(status: string): string {
   const st = status.toLowerCase();
   if (st === "not_configured") return "Not Configured";
-  if (st === "accepted") return "Accepted (Unconfirmed)";
-  if (st === "sent") return "Accepted (Unconfirmed)";
+  if (st === "not_linked") return "Not Linked";
+  if (st === "paused") return "Paused";
+  if (st === "connected") return "Connected";
+  if (st === "accepted") return "Accepted";
+  if (st === "sent") return "Sent";
   if (st === "delivered") return "Delivered";
   if (st === "failed") return "Failed";
   if (st === "skipped") return "Skipped";
@@ -108,128 +90,50 @@ export function formatDeliveryStatusLabel(status: string): string {
   return status;
 }
 
-export function detectLogSmsProvider(
-  twilioSid: string | null | undefined,
-  providerResponse: string | null | undefined,
-  fallbackProvider: SmsProviderName
-): SmsProviderName {
-  if (twilioSid?.startsWith("textbelt:") || /textbelt/i.test(providerResponse || "")) {
-    return "textbelt";
-  }
-  if (twilioSid?.startsWith("SM") || /twilio/i.test(providerResponse || "")) {
-    return "twilio";
-  }
-  return fallbackProvider;
-}
-
-export function deriveSmsStatusDisplay(params: {
-  smsProvider: SmsProviderName;
-  textbeltStatus: TextbeltStatusSummary;
-  twilioStatus: TwilioStatusSummary;
-}): {
+export function deriveTelegramStatusDisplay(tg: TelegramStatusSummary): {
   providerLabel: string;
   badgeState: string;
   badgeLabel: string;
   summaryText: string;
   warningText: string | null;
 } {
-  const providerLabel = getSmsProviderLabel(params.smsProvider);
+  const providerLabel = "Telegram Bot";
+  const handle = `@${tg.botUsername || "BhoomiFarmAlertsBot"}`;
 
-  if (params.smsProvider === "textbelt") {
-    const tb = params.textbeltStatus;
-    const mappedReason = tb.error ? explainSmsFailureReason(tb.error, "textbelt") : null;
-    if (tb.state === "out_of_quota") {
-      return {
-        providerLabel,
-        badgeState: "out_of_quota",
-        badgeLabel: "Out of Quota",
-        summaryText: mappedReason || "Textbelt account has no remaining credits.",
-        warningText: mappedReason || "Textbelt account has no remaining credits.",
-      };
-    }
-    if (tb.state === "country_restricted") {
-      return {
-        providerLabel,
-        badgeState: "country_restricted",
-        badgeLabel: "Country Restricted",
-        summaryText: mappedReason || "Free Textbelt SMS is not available for this destination.",
-        warningText: mappedReason || "Free Textbelt SMS is not available for this destination.",
-      };
-    }
-    if (tb.state === "delivered") {
-      return {
-        providerLabel,
-        badgeState: "delivered",
-        badgeLabel: "Delivered",
-        summaryText: `Carrier delivery confirmed via Textbelt${tb.quotaRemaining != null ? ` · quota: ${tb.quotaRemaining}` : ""}.`,
-        warningText: null,
-      };
-    }
-    if (tb.state === "accepted") {
-      return {
-        providerLabel,
-        badgeState: "accepted",
-        badgeLabel: "Accepted (Unconfirmed)",
-        summaryText: `Accepted by Textbelt gateway (carrier delivery not yet confirmed)${tb.quotaRemaining != null ? ` · quota: ${tb.quotaRemaining}` : ""}.`,
-        warningText: null,
-      };
-    }
-    if (tb.state === "failed") {
-      const reason = mappedReason || "Textbelt SMS delivery failed.";
-      return {
-        providerLabel,
-        badgeState: "failed",
-        badgeLabel: "Failed",
-        summaryText: reason,
-        warningText: reason,
-      };
-    }
-    return {
-      providerLabel,
-      badgeState: "ready",
-      badgeLabel: tb.usingFreeTestKey ? "Free Test Key" : "Ready",
-      summaryText: `Textbelt (${tb.usingFreeTestKey ? "free key 1/day" : "TEXTBELT_API_KEY"}${tb.quotaRemaining != null ? ` · quota: ${tb.quotaRemaining}` : ""}).`,
-      warningText: null,
-    };
-  }
-
-  // Twilio provider display
-  const tw = params.twilioStatus;
-  if (!tw.configured) {
+  if (!tg.configured) {
+    const err = tg.error || "TELEGRAM_BOT_TOKEN is not configured on the server.";
     return {
       providerLabel,
       badgeState: "not_configured",
       badgeLabel: "Not Configured",
-      summaryText: tw.error || "Twilio credentials not set on server.",
-      warningText: tw.error || "Twilio credentials not set on server.",
+      summaryText: err,
+      warningText: err,
     };
   }
-  if (tw.state === "connected") {
+
+  if (!tg.linked) {
     return {
       providerLabel,
-      badgeState: "connected",
-      badgeLabel: "Connected",
-      summaryText: `Sender ${tw.senderMasked || "configured"}.`,
-      warningText: null,
+      badgeState: "not_linked",
+      badgeLabel: "Not Linked",
+      summaryText: `Bot ${handle} is ready — link your Telegram account to receive instant farm alerts.`,
+      warningText: "Not linked yet. Click Connect Telegram, then tap Start in Telegram.",
     };
   }
-  if (tw.state === "trial_restricted") {
-    const trialMsg =
-      tw.lastErrorCode === 572006
-        ? "Twilio Trial blocks custom SMS messages (572006). Account upgrade is required."
-        : tw.lastErrorCode === 572002 || tw.lastErrorCode === 21608
-          ? "Destination unverified on Twilio Trial Console (572002/21608)."
-          : "Twilio Trial account limits apply to custom SMS and unverified recipients.";
+
+  if (!tg.notificationsEnabled || tg.state === "paused") {
+    const target = tg.telegramUsername || tg.chatIdMasked || "linked chat";
     return {
       providerLabel,
-      badgeState: "trial_restricted",
-      badgeLabel: "Trial Restricted",
-      summaryText: trialMsg,
-      warningText: trialMsg,
+      badgeState: "paused",
+      badgeLabel: "Paused",
+      summaryText: `Linked to ${target}, but notifications are paused.`,
+      warningText: "Telegram alerts are paused. Enable notifications or send /enable to the bot.",
     };
   }
-  if (tw.state === "failed") {
-    const reason = (tw.error ? explainSmsFailureReason(tw.error, "twilio") : null) || "Twilio SMS delivery failed.";
+
+  if (tg.state === "failed") {
+    const reason = explainTelegramErrorReason(tg.error) || "Last Telegram delivery failed.";
     return {
       providerLabel,
       badgeState: "failed",
@@ -238,11 +142,16 @@ export function deriveSmsStatusDisplay(params: {
       warningText: reason,
     };
   }
+
+  const linkedLabel = [tg.telegramUsername, tg.chatIdMasked ? `ID ${tg.chatIdMasked}` : null]
+    .filter(Boolean)
+    .join(" · ");
+
   return {
     providerLabel,
-    badgeState: "ready",
-    badgeLabel: "Ready",
-    summaryText: `Sender ${tw.senderMasked || "configured"}.`,
+    badgeState: "connected",
+    badgeLabel: "Connected",
+    summaryText: `Linked to ${linkedLabel || handle} via ${handle}.`,
     warningText: null,
   };
 }

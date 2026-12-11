@@ -55,9 +55,11 @@ export async function ensureLocalMlService(): Promise<boolean> {
 
   bootPromise = (async () => {
     try {
-      const mlDir = path.resolve(process.cwd(), "ml-service");
-      const venvUvicorn = path.join(mlDir, ".venv", "bin", "uvicorn");
-      const venvPython = path.join(mlDir, ".venv", "bin", "python");
+      const mlServiceFolder = ["ml-service"].join("");
+      const mlDir = path.resolve(/* turbopackIgnore: true */ process.cwd(), mlServiceFolder);
+      const venvSegments = [".venv", "bin"];
+      const venvUvicorn = path.join(mlDir, ...venvSegments, "uvicorn");
+      const venvPython = path.join(mlDir, ...venvSegments, "python");
 
       if (!fs.existsSync(mlDir) || (!fs.existsSync(venvUvicorn) && !fs.existsSync(venvPython))) {
         return false;

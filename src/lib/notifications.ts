@@ -6,11 +6,19 @@ import twilio from "twilio";
 import { Resend } from "resend";
 import { execute, query, queryOne } from "@/lib/db";
 import { normalizeMobileE164 } from "@/lib/validation";
+import {
+  escapeTelegramHtml,
+  maskTelegramChatId,
+  sendTelegramMessage,
+} from "@/lib/telegram";
 
 const RUNTIME_NOTIF_KEYS = new Set([
   "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
   "VAPID_PRIVATE_KEY",
   "VAPID_SUBJECT",
+  "TELEGRAM_BOT_TOKEN",
+  "TELEGRAM_BOT_USERNAME",
+  "TELEGRAM_WEBHOOK_SECRET",
   "SMS_PROVIDER",
   "TEXTBELT_API_KEY",
   "SMS_TEST_PHONE_NUMBER",
@@ -29,7 +37,7 @@ export function getRuntimeNotificationEnv(baseEnv: NodeJS.ProcessEnv = process.e
   if (baseEnv.NODE_ENV === "test") return baseEnv;
   const merged: NodeJS.ProcessEnv = { ...baseEnv };
   try {
-    const envPath = path.join(process.cwd(), ".env.local");
+    const envPath = path.join(/* turbopackIgnore: true */ process.cwd(), ".env.local");
     if (!fs.existsSync(envPath)) return merged;
     const raw = fs.readFileSync(envPath, "utf8");
     for (const line of raw.split(/\r?\n/)) {
@@ -55,6 +63,8 @@ export interface AlertThresholds {
   ml_confidence_min: number;
   sensor_stale_hours: number;
   push_enabled: boolean;
+  telegram_enabled?: boolean;
+  telegram_chat_id?: string | null;
   sms_enabled: boolean;
   sms_phone: string | null;
   email_enabled: boolean;
@@ -69,6 +79,8 @@ export const DEFAULT_ALERT_THRESHOLDS: AlertThresholds = {
   ml_confidence_min: 0.6,
   sensor_stale_hours: 6,
   push_enabled: true,
+  telegram_enabled: false,
+  telegram_chat_id: null,
   sms_enabled: false,
   sms_phone: null,
   email_enabled: false,
@@ -106,11 +118,12 @@ export interface TriggeredFieldAlert {
 export type DeliveryStatus = "sent" | "failed" | "skipped" | "not_configured";
 
 export interface ChannelDispatchOutcome {
-  channel: "push" | "sms" | "email";
+  channel: "push" | "telegram" | "sms" | "email";
   alertCode: string;
   status: DeliveryStatus;
   deliveryStatus?: string | null;
   twilioSid?: string | null;
+  telegramMessageId?: number | null;
   httpStatus: number | null;
   recipient: string | null;
   detail: string;
@@ -118,9 +131,19 @@ export interface ChannelDispatchOutcome {
   errorCode?: number | null;
   upgradeRequired?: boolean;
   verificationRequired?: boolean;
-  provider?: "textbelt" | "twilio" | string;
+  provider?: "telegram" | "textbelt" | "twilio" | string;
   textId?: string | null;
   quotaRemaining?: number | null;
+}
+
+export interface FarmOwnerTelegramProfile {
+  farmRecordId: number;
+  ownerId: number;
+  farmerName: string;
+  telegramChatId: string | null;
+  telegramUsername: string | null;
+  telegramConnectedAt: string | null;
+  telegramNotificationsEnabled: boolean;
 }
 
 export interface FarmOwnerSmsProfile {
@@ -320,6 +343,271 @@ export function formatFarmAlertSms(
     `Time: ${timestamp}`,
     "Please check your irrigation schedule in BHOOMI.",
   ].join("\n");
+}
+
+interface TelegramAlertTemplateMeta {
+  emoji: string;
+  heading: string;
+  summary: string;
+  action: string;
+}
+
+const TELEGRAM_ALERT_TEMPLATES: Record<TriggeredFieldAlert["code"], TelegramAlertTemplateMeta> = {
+  low_moisture: {
+    emoji: "🏜️",
+    heading: "Low Soil Moisture Alert",
+    summary: "Soil moisture has dropped below your safe crop threshold.",
+    action: "Start irrigation promptly to protect crop roots from moisture stress.",
+  },
+  high_moisture: {
+    emoji: "🌊",
+    heading: "High Soil Moisture Alert",
+    summary: "Soil moisture is above the upper threshold — risk of over-watering.",
+    action: "Pause upcoming irrigation and check field drainage to prevent waterlogging.",
+  },
+  heat_stress: {
+    emoji: "🌡️",
+    heading: "Heat Stress Advisory",
+    summary: "High air temperature can increase crop water loss (evapotranspiration).",
+    action: "Schedule watering during cooler morning or evening hours and monitor soil moisture.",
+  },
+  rain_skip: {
+    emoji: "🌧️",
+    heading: "Rain Skip Recommendation",
+    summary: "Significant rainfall is expected in the forecast (not yet confirmed on-ground).",
+    action: "Hold irrigation temporarily, verify actual rainfall on your farm, and then decide.",
+  },
+  ml_irrigation_needed: {
+    emoji: "🤖",
+    heading: "ML Irrigation Recommendation",
+    summary: "BHOOMI ML models predict your crop needs irrigation now.",
+    action: "Review the recommended water volume and schedule your watering sessions.",
+  },
+  low_water_availability: {
+    emoji: "⚠️",
+    heading: "Low Water Availability Warning",
+    summary: "Available farm water is lower than the recommended irrigation requirement.",
+    action: "Prioritize critical crop plots and check tank/borewell supply.",
+  },
+  sensor_failure: {
+    emoji: "📡",
+    heading: "Sensor Failure Alert",
+    summary: "Field sensor telemetry is offline, stale, or reporting invalid readings.",
+    action: "Inspect sensor battery/power, probe placement, wiring, or Wi-Fi in Field Monitoring.",
+  },
+};
+
+function formatTelegramDateTime(ms?: number): { dateLabel: string; timeLabel: string } {
+  const d = typeof ms === "number" && Number.isFinite(ms) ? new Date(ms) : new Date();
+  return {
+    dateLabel: d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }),
+    timeLabel: d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }),
+  };
+}
+
+function formatSeverityBadge(severity: TriggeredFieldAlert["severity"]): string {
+  if (severity === "critical") return "🔴 CRITICAL";
+  if (severity === "warning") return "🟡 WARNING";
+  return "ℹ️ ADVISORY";
+}
+
+function buildRecommendedWaterString(input: AlertEvaluationInput): string | null {
+  const parts: string[] = [];
+  if (input.recommendedLitres != null && Number.isFinite(input.recommendedLitres) && input.recommendedLitres > 0) {
+    parts.push(`${Math.round(input.recommendedLitres).toLocaleString("en-IN")} L`);
+  }
+  if (input.recommendedMm != null && Number.isFinite(input.recommendedMm) && input.recommendedMm > 0) {
+    parts.push(`${input.recommendedMm.toFixed(1)} mm`);
+  }
+  return parts.length > 0 ? parts.join(" / ") : null;
+}
+
+export function formatFarmAlertTelegram(
+  input: AlertEvaluationInput,
+  alert: TriggeredFieldAlert,
+  farmerName?: string | null
+): string {
+  const tpl = TELEGRAM_ALERT_TEMPLATES[alert.code] ?? {
+    emoji: "🌱",
+    heading: alert.title,
+    summary: alert.reason,
+    action: "Open BHOOMI Alerts to inspect your field.",
+  };
+
+  const { dateLabel, timeLabel } = formatTelegramDateTime(input.nowMs);
+  const greeting = farmerName && farmerName.trim()
+    ? `Hello <b>${escapeTelegramHtml(farmerName.trim())}</b>,`
+    : "Hello <b>Farmer</b>,";
+  const farmLabel = input.farmName && input.farmName.trim() ? input.farmName.trim() : `Farm #${input.farmRecordId}`;
+  const recWater = buildRecommendedWaterString(input);
+
+  const measurementLines: string[] = [];
+  const pushMoisture = () => {
+    if (input.soilMoisture != null && Number.isFinite(input.soilMoisture)) {
+      measurementLines.push(`• Soil Moisture: <b>${input.soilMoisture.toFixed(1)}%</b>`);
+    }
+  };
+  const pushTemp = () => {
+    if (input.airTemperature != null && Number.isFinite(input.airTemperature)) {
+      measurementLines.push(`• Air Temperature: <b>${input.airTemperature.toFixed(1)}°C</b>`);
+    }
+  };
+  const pushRain = () => {
+    if (input.forecastRainMm != null && Number.isFinite(input.forecastRainMm)) {
+      measurementLines.push(`• Expected Rain (24h): <b>${input.forecastRainMm.toFixed(1)} mm</b>`);
+    }
+  };
+  const pushWaterAvail = () => {
+    if (input.waterAvailabilityL != null && Number.isFinite(input.waterAvailabilityL)) {
+      measurementLines.push(`• Available Water: <b>${Math.round(input.waterAvailabilityL).toLocaleString("en-IN")} L</b>`);
+    }
+  };
+
+  switch (alert.code) {
+    case "low_moisture":
+      pushMoisture();
+      pushTemp();
+      pushRain();
+      pushWaterAvail();
+      break;
+    case "high_moisture":
+      pushMoisture();
+      pushRain();
+      pushTemp();
+      break;
+    case "heat_stress":
+      pushTemp();
+      pushMoisture();
+      pushRain();
+      break;
+    case "rain_skip":
+      pushRain();
+      pushMoisture();
+      pushTemp();
+      break;
+    case "ml_irrigation_needed":
+      if (input.mlConfidence != null && Number.isFinite(input.mlConfidence)) {
+        measurementLines.push(`• ML Confidence: <b>${Math.round(input.mlConfidence * 100)}%</b>`);
+      }
+      pushMoisture();
+      pushTemp();
+      pushRain();
+      pushWaterAvail();
+      break;
+    case "low_water_availability":
+      pushWaterAvail();
+      if (
+        input.recommendedLitres != null &&
+        Number.isFinite(input.recommendedLitres) &&
+        input.recommendedLitres > 0 &&
+        input.waterAvailabilityL != null &&
+        Number.isFinite(input.waterAvailabilityL) &&
+        input.recommendedLitres > input.waterAvailabilityL
+      ) {
+        const deficit = Math.round(input.recommendedLitres - input.waterAvailabilityL);
+        measurementLines.push(`• Estimated Deficit: <b>${deficit.toLocaleString("en-IN")} L</b>`);
+      }
+      pushMoisture();
+      break;
+    case "sensor_failure":
+      if (input.registeredSensorCount != null && Number.isFinite(input.registeredSensorCount)) {
+        measurementLines.push(`• Registered Sensors: <b>${input.registeredSensorCount}</b>`);
+      }
+      if (input.offlineSensors && input.offlineSensors.length > 0) {
+        measurementLines.push(`• Offline / Faulty: <b>${escapeTelegramHtml(input.offlineSensors.slice(0, 3).join(", "))}</b>`);
+      }
+      if (input.lastValidReadingAt) {
+        const ts = Date.parse(input.lastValidReadingAt);
+        const lastLabel = Number.isFinite(ts)
+          ? new Date(ts).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true })
+          : input.lastValidReadingAt;
+        measurementLines.push(`• Last Valid Reading: <b>${escapeTelegramHtml(lastLabel)}</b>`);
+      }
+      if (input.recentReadingsTotal24h != null && input.recentReadingsTotal24h > 0 && input.recentInvalidReadings24h != null) {
+        measurementLines.push(`• Invalid Readings (24h): <b>${input.recentInvalidReadings24h}/${input.recentReadingsTotal24h}</b>`);
+      }
+      break;
+  }
+
+  const lines: string[] = [
+    `🌱 <b>BHOOMI Smart Irrigation</b> · ${formatSeverityBadge(alert.severity)}`,
+    `${tpl.emoji} <b>${escapeTelegramHtml(tpl.heading)}</b>`,
+    "",
+    greeting,
+    escapeTelegramHtml(tpl.summary),
+    "",
+    `🏡 <b>Farm:</b> ${escapeTelegramHtml(farmLabel)}`,
+    ...(input.cropName && input.cropName.trim() ? [`🌾 <b>Crop:</b> ${escapeTelegramHtml(input.cropName.trim())}`] : []),
+    `📅 <b>Date:</b> ${escapeTelegramHtml(dateLabel)} · 🕒 <b>Time:</b> ${escapeTelegramHtml(timeLabel)}`,
+  ];
+
+  if (measurementLines.length > 0) {
+    lines.push("", "📊 <b>Live Field Snapshot</b>", ...measurementLines);
+  }
+
+  if (recWater && alert.code !== "high_moisture" && alert.code !== "sensor_failure") {
+    lines.push("", `💧 <b>Recommended Irrigation:</b> ${escapeTelegramHtml(recWater)}`);
+  }
+
+  lines.push(
+    "",
+    `📝 <b>Why This Triggered:</b> ${escapeTelegramHtml(alert.reason)}`,
+    `✅ <b>Suggested Action:</b> ${escapeTelegramHtml(tpl.action)}`,
+    "",
+    "📲 <i>Open <b>BHOOMI Alerts</b> or <b>Today's Schedule</b> for full details.</i>"
+  );
+
+  return lines.join("\n");
+}
+
+export function formatTestTelegramNotification(params: {
+  farmerName?: string | null;
+  farmName?: string | null;
+  cropName?: string | null;
+  nowMs?: number;
+}): string {
+  const { dateLabel, timeLabel } = formatTelegramDateTime(params.nowMs);
+  const greeting = params.farmerName && params.farmerName.trim()
+    ? `Hello <b>${escapeTelegramHtml(params.farmerName.trim())}</b>,`
+    : "Hello <b>Farmer</b>,";
+  const farmLabel = params.farmName && params.farmName.trim() ? params.farmName.trim() : "Your Farm";
+
+  return [
+    "🧪 <b>BHOOMI TEST NOTIFICATION</b>",
+    "<i>(Test message only — no farm action required)</i>",
+    "",
+    greeting,
+    "Your Telegram connection with <b>BHOOMI Smart Irrigation</b> is working properly.",
+    "",
+    `🏡 <b>Farm:</b> ${escapeTelegramHtml(farmLabel)}`,
+    ...(params.cropName && params.cropName.trim() ? [`🌾 <b>Crop:</b> ${escapeTelegramHtml(params.cropName.trim())}`] : []),
+    `📅 <b>Date:</b> ${escapeTelegramHtml(dateLabel)} · 🕒 <b>Time:</b> ${escapeTelegramHtml(timeLabel)}`,
+    "",
+    "✅ Real irrigation, soil moisture, rain, heat stress, and sensor alerts will arrive here automatically when triggered.",
+    "📲 <i>Open <b>BHOOMI Alerts</b> or <b>Today's Schedule</b> anytime for full details.</i>",
+  ].join("\n");
+}
+
+export async function sendAlertTelegram(
+  chatId: string | null | undefined,
+  message: string,
+  alertCode = "telegram",
+  env?: NodeJS.ProcessEnv
+): Promise<ChannelDispatchOutcome> {
+  const res = await sendTelegramMessage(chatId, message, env, { parseMode: "HTML" });
+  return {
+    channel: "telegram",
+    alertCode,
+    status: res.status,
+    deliveryStatus: res.deliveryStatus,
+    twilioSid: null,
+    telegramMessageId: res.telegramMessageId,
+    httpStatus: res.httpStatus,
+    recipient: res.recipient,
+    detail: res.detail,
+    errorCode: res.errorCode,
+    provider: "telegram",
+  };
 }
 
 export interface VapidValidationResult {
@@ -1281,6 +1569,45 @@ export async function sendTransactionalEmail(
   };
 }
 
+export async function loadFarmOwnerTelegramProfile(
+  farmerId: number,
+  farmRecordId: number
+): Promise<FarmOwnerTelegramProfile | null> {
+  const row = await queryOne<{
+    farm_record_id: number;
+    owner_id: number;
+    farmer_name: string;
+    telegram_chat_id: string | null;
+    telegram_username: string | null;
+    telegram_connected_at: string | null;
+    telegram_notifications_enabled: boolean | null;
+  }>(
+    `SELECT ch.id AS farm_record_id,
+            f.id AS owner_id,
+            f.farmer_name,
+            f.telegram_chat_id,
+            f.telegram_username,
+            f.telegram_connected_at::text,
+            COALESCE(f.telegram_notifications_enabled, TRUE) AS telegram_notifications_enabled
+       FROM crop_history ch
+       JOIN farms f ON f.id = ch.farm_id
+      WHERE ch.id = $1 AND ch.farm_id = $2
+      LIMIT 1`,
+    [farmRecordId, farmerId]
+  ).catch(() => null);
+
+  if (!row) return null;
+  return {
+    farmRecordId: row.farm_record_id,
+    ownerId: row.owner_id,
+    farmerName: row.farmer_name,
+    telegramChatId: row.telegram_chat_id,
+    telegramUsername: row.telegram_username,
+    telegramConnectedAt: row.telegram_connected_at,
+    telegramNotificationsEnabled: row.telegram_notifications_enabled !== false,
+  };
+}
+
 export async function loadFarmOwnerSmsProfile(
   farmerId: number,
   farmRecordId: number
@@ -1324,15 +1651,16 @@ export async function loadFieldAlertSettings(
   const row = await queryOne<Partial<AlertThresholds>>(
     `SELECT moisture_low_threshold, moisture_high_threshold, heat_stress_temp_c,
             rain_skip_mm, ml_confidence_min, COALESCE(sensor_stale_hours, 6) AS sensor_stale_hours,
-            push_enabled, sms_enabled, sms_phone, email_enabled, supervisor_email
+            push_enabled, COALESCE(telegram_enabled, FALSE) AS telegram_enabled, telegram_chat_id,
+            sms_enabled, sms_phone, email_enabled, supervisor_email
        FROM alert_notification_settings
       WHERE farmer_id = $1 AND farm_record_id = $2
       LIMIT 1`,
     [farmerId, farmRecordId]
   ).catch(() => null);
 
-  const farmerRow = await queryOne<{ mobile: string | null }>(
-    `SELECT mobile FROM farms WHERE id = $1 LIMIT 1`,
+  const farmerRow = await queryOne<{ mobile: string | null; telegram_chat_id: string | null }>(
+    `SELECT mobile, telegram_chat_id FROM farms WHERE id = $1 LIMIT 1`,
     [farmerId]
   ).catch(() => null);
 
@@ -1344,13 +1672,15 @@ export async function loadFieldAlertSettings(
         typeof row.sensor_stale_hours === "number" && Number.isFinite(row.sensor_stale_hours) && row.sensor_stale_hours > 0
           ? row.sensor_stale_hours
           : DEFAULT_ALERT_THRESHOLDS.sensor_stale_hours,
-      // Use saved per-field SMS number when set, otherwise farm owner's registered mobile
+      telegram_enabled: Boolean(row.telegram_enabled),
+      telegram_chat_id: row.telegram_chat_id || farmerRow?.telegram_chat_id || null,
       sms_phone: row.sms_phone || farmerRow?.mobile || null,
     };
   }
 
   return {
     ...DEFAULT_ALERT_THRESHOLDS,
+    telegram_chat_id: farmerRow?.telegram_chat_id ?? null,
     sms_phone: farmerRow?.mobile ?? null,
   };
 }
@@ -1358,7 +1688,7 @@ export async function loadFieldAlertSettings(
 export async function logDelivery(
   farmerId: number,
   farmRecordId: number,
-  channel: "push" | "sms" | "email",
+  channel: "push" | "telegram" | "sms" | "email",
   alertCode: string,
   severity: string,
   recipient: string | null,
@@ -1366,12 +1696,12 @@ export async function logDelivery(
   status: DeliveryStatus,
   httpStatus: number | null,
   providerResponse: string,
-  options?: { twilioSid?: string | null; deliveryStatus?: string | null }
+  options?: { twilioSid?: string | null; telegramMessageId?: number | null; deliveryStatus?: string | null }
 ) {
   await execute(
     `INSERT INTO notification_delivery_logs
-       (farmer_id, farm_record_id, channel, alert_code, severity, recipient, message, status, http_status, provider_response, twilio_sid, delivery_status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+       (farmer_id, farm_record_id, channel, alert_code, severity, recipient, message, status, http_status, provider_response, twilio_sid, telegram_message_id, delivery_status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [
       farmerId,
       farmRecordId,
@@ -1384,6 +1714,7 @@ export async function logDelivery(
       httpStatus,
       providerResponse.slice(0, 500),
       options?.twilioSid ?? null,
+      options?.telegramMessageId ?? null,
       options?.deliveryStatus ?? status,
     ]
   ).catch(() => undefined);
@@ -1408,7 +1739,7 @@ export async function evaluateAndDispatchAlertsForField(
   outcomes: ChannelDispatchOutcome[];
 }> {
   // Enforce farm ownership before sending any notifications
-  const owner = await loadFarmOwnerSmsProfile(farmerId, input.farmRecordId);
+  const owner = await loadFarmOwnerTelegramProfile(farmerId, input.farmRecordId);
   if (!owner) {
     throw new Error("Farm ownership check failed.");
   }
@@ -1525,41 +1856,52 @@ export async function evaluateAndDispatchAlertsForField(
       );
     }
 
-    if (settings.sms_enabled) {
-      const smsBody = formatFarmAlertSms(input, alert, owner.farmerName);
-      const targetPhone = settings.sms_phone || owner.mobile;
-      let smsRes: ChannelDispatchOutcome;
-      if (!owner.smsOptIn && !settings.sms_phone) {
-        smsRes = {
-          channel: "sms",
+    if (settings.telegram_enabled) {
+      const telegramBody = formatFarmAlertTelegram(input, alert, owner.farmerName);
+      const targetChatId = owner.telegramChatId || settings.telegram_chat_id;
+      let tgRes: ChannelDispatchOutcome;
+      if (!targetChatId) {
+        tgRes = {
+          channel: "telegram",
           alertCode: alert.code,
           status: "skipped",
           deliveryStatus: "skipped",
-          twilioSid: null,
+          telegramMessageId: null,
           httpStatus: null,
-          recipient: maskPhoneNumber(targetPhone),
-          detail: "Skipped — Enable SMS Opt-In Consent in Alerts or Profile to receive SMS alerts.",
+          recipient: null,
+          detail: "Skipped — Connect your Telegram account in Alerts to receive Telegram notifications.",
+          provider: "telegram",
+        };
+      } else if (!owner.telegramNotificationsEnabled) {
+        tgRes = {
+          channel: "telegram",
+          alertCode: alert.code,
+          status: "skipped",
+          deliveryStatus: "skipped",
+          telegramMessageId: null,
+          httpStatus: null,
+          recipient: maskTelegramChatId(targetChatId),
+          detail: "Skipped — Telegram notifications are paused for this account (send /enable to resume).",
+          provider: "telegram",
         };
       } else {
-        smsRes = await sendAlertSms(targetPhone, smsBody);
-        smsRes.alertCode = alert.code;
-        if (smsRes.recipient) smsRes.recipient = maskPhoneNumber(smsRes.recipient);
+        tgRes = await sendAlertTelegram(targetChatId, telegramBody, alert.code);
       }
 
-      if (smsRes.status === "sent") anySent = true;
-      outcomes.push(smsRes);
+      if (tgRes.status === "sent") anySent = true;
+      outcomes.push(tgRes);
       await logDelivery(
         farmerId,
         input.farmRecordId,
-        "sms",
+        "telegram",
         alert.code,
         alert.severity,
-        smsRes.recipient,
-        smsBody,
-        smsRes.status,
-        smsRes.httpStatus,
-        smsRes.detail,
-        { twilioSid: smsRes.twilioSid, deliveryStatus: smsRes.deliveryStatus }
+        tgRes.recipient,
+        telegramBody,
+        tgRes.status,
+        tgRes.httpStatus,
+        tgRes.detail,
+        { telegramMessageId: tgRes.telegramMessageId, deliveryStatus: tgRes.deliveryStatus }
       );
     }
 

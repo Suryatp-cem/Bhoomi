@@ -119,42 +119,42 @@ export function TrainedIrrigationModel({ prefill }: { prefill?: TrainedModelPref
   };
 
   return (
-    <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+    <section className="rounded-2xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card)] text-[#F2F0E9] p-5 shadow-sm">
       <div className="mb-4 flex items-center gap-2">
-        <Sparkles className="h-5 w-5 text-[var(--forest)]" />
-        <h2 className="text-lg font-black text-[var(--ink)]">Trained Model Prediction</h2>
+        <Sparkles className="h-5 w-5 text-[var(--gold)]" />
+        <h2 className="text-lg font-black text-[#F2F0E9]">Trained Model Prediction</h2>
       </div>
-      <p className="mb-4 text-sm text-gray-600">
+      <p className="mb-4 text-sm text-[#D0D1CB]">
         Uses the newly trained LightGBM classifier and Extra Trees regressor. The classifier
         decides whether irrigation is required; the regressor estimates the water amount.
       </p>
 
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="text-sm">
-          <span className="mb-1 block font-semibold">Crop type</span>
+          <span className="mb-1 block font-semibold text-[#F2F0E9]">Crop type</span>
           <input
             value={cropType}
             onChange={(e) => setCropType(e.target.value)}
             placeholder="e.g. Banana"
-            className="w-full rounded-lg border border-gray-200 px-3 py-2"
+            className="field"
           />
         </label>
         <label className="text-sm">
-          <span className="mb-1 block font-semibold">Growth stage</span>
+          <span className="mb-1 block font-semibold text-[#F2F0E9]">Growth stage</span>
           <input
             value={growthStage}
             onChange={(e) => setGrowthStage(e.target.value)}
             placeholder="e.g. Vegetative"
-            className="w-full rounded-lg border border-gray-200 px-3 py-2"
+            className="field"
           />
         </label>
         <label className="text-sm">
-          <span className="mb-1 block font-semibold">Soil type</span>
+          <span className="mb-1 block font-semibold text-[#F2F0E9]">Soil type</span>
           <input
             value={soilType}
             onChange={(e) => setSoilType(e.target.value)}
             placeholder="e.g. Loam"
-            className="w-full rounded-lg border border-gray-200 px-3 py-2"
+            className="field"
           />
         </label>
       </div>
@@ -162,27 +162,27 @@ export function TrainedIrrigationModel({ prefill }: { prefill?: TrainedModelPref
       <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {NUMERIC_FIELDS.map((f) => (
           <label key={f.key} className="text-sm">
-            <span className="mb-1 block font-semibold">
-              {f.label} <span className="font-normal text-gray-600">({f.unit})</span>
+            <span className="mb-1 block font-semibold text-[#F2F0E9]">
+              {f.label} <span className="font-normal text-[#D0D1CB]">({f.unit})</span>
             </span>
             <input
               type="number"
               step={f.step}
               value={values[f.key]}
               onChange={(e) => setNum(f.key, e.target.value)}
-              className="w-full rounded-lg border border-gray-200 px-3 py-2"
+              className="field"
             />
           </label>
         ))}
         <label className="text-sm">
-          <span className="mb-1 block font-semibold">
-            Timestamp <span className="font-normal text-gray-600">(optional)</span>
+          <span className="mb-1 block font-semibold text-[#F2F0E9]">
+            Timestamp <span className="font-normal text-[#D0D1CB]">(optional)</span>
           </span>
           <input
             type="datetime-local"
             value={timestamp}
             onChange={(e) => setTimestamp(e.target.value)}
-            className="w-full rounded-lg border border-gray-200 px-3 py-2"
+            className="field"
           />
         </label>
       </div>
@@ -192,7 +192,7 @@ export function TrainedIrrigationModel({ prefill }: { prefill?: TrainedModelPref
           type="button"
           onClick={run}
           disabled={loading}
-          className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[var(--forest)] px-6 py-3 text-base font-black text-white shadow hover:brightness-110 disabled:opacity-60"
+          className="btn-primary inline-flex min-h-12 items-center justify-center gap-2 px-6 py-3 text-base font-black disabled:opacity-60"
         >
           {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Droplets className="h-5 w-5" />}
           {loading ? "Predicting…" : "Run trained model"}

@@ -404,39 +404,44 @@ export function BhoomiAiChatbot({
 
   return (
     <>
-      {/* Floating Bhoomi AI emoji button */}
-      <button
-        type="button"
-        onClick={openPanel}
-        aria-label={ui.open}
-        aria-expanded={open}
-        title={ui.title}
-        className={`fixed bottom-4 right-4 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-600 text-2xl text-white shadow-lg shadow-emerald-700/30 ring-2 ring-white transition hover:scale-105 hover:bg-emerald-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300 sm:bottom-6 sm:right-6 ${
-          open ? "pointer-events-none scale-90 opacity-0" : "animate-[bhoomi-bounce_2.8s_ease-in-out_infinite]"
-        }`}
-      >
-        <span aria-hidden="true">🌱</span>
-      </button>
+      {/* Floating Bhoomi AI symbol button */}
+      {!open && (
+        <button
+          type="button"
+          onClick={openPanel}
+          aria-label={ui.open}
+          aria-expanded={open}
+          title={ui.title}
+          className="fixed bottom-20 right-4 z-50 flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#17191B] bg-[#C5A46D] text-2xl text-[#17191B] shadow-xl shadow-black/50 ring-2 ring-[#C5A46D]/50 transition hover:scale-105 hover:bg-[#D4B57E] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#C5A46D] sm:bottom-6 sm:right-6 lg:bottom-6"
+        >
+          <span aria-hidden="true">🌱</span>
+        </button>
+      )}
 
-      {/* Side chat panel */}
-      <aside
-        role="dialog"
-        aria-label={ui.title}
-        aria-hidden={!open}
-        className={`fixed inset-y-0 right-0 z-50 flex w-full max-w-full transform transition-all duration-300 ease-out sm:inset-y-auto sm:bottom-6 sm:right-6 sm:h-[min(78vh,640px)] sm:w-[400px] sm:max-w-[calc(100vw-2rem)] ${
-          open ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-[120%] opacity-0"
-        }`}
-      >
-        <div className="flex h-full w-full flex-col overflow-hidden bg-white shadow-2xl ring-1 ring-black/10 sm:rounded-2xl">
+      {/* Compact side chat panel (opens when floating symbol is clicked) */}
+      {open && (
+        <aside
+          role="dialog"
+          aria-label={ui.title}
+          className="fixed bottom-20 right-4 z-50 flex h-[min(64vh,460px)] w-[calc(100vw-2rem)] max-w-[360px] flex-col overflow-hidden rounded-2xl border border-[#383B3C] bg-[#17191B] text-[#F2F0E9] shadow-2xl shadow-black/75 sm:bottom-6 sm:right-6 lg:bottom-6"
+          style={{ backgroundColor: "#17191B", color: "#F2F0E9" }}
+        >
           {/* Header */}
-          <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-emerald-700 to-green-600 px-4 py-3 text-white">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-lg" aria-hidden="true">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#383B3C] bg-[#121416] px-3.5 py-2.5 text-[#F2F0E9]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#C5A46D]/60 bg-[#242729] text-base"
+                aria-hidden="true"
+              >
                 🌱
               </span>
               <div className="min-w-0">
-                <div className="truncate text-sm font-black leading-tight">{ui.title}</div>
-                <div className="truncate text-[11px] text-emerald-100">{activeProviderLabel || ui.subtitle}</div>
+                <div className="truncate text-sm font-extrabold leading-tight text-[#F2F0E9]">
+                  {ui.title}
+                </div>
+                <div className="truncate text-[11px] font-medium text-[#D8BA80]">
+                  {activeProviderLabel || ui.subtitle}
+                </div>
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -444,38 +449,38 @@ export function BhoomiAiChatbot({
                 type="button"
                 onClick={clearChat}
                 disabled={busy}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:opacity-50"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#383B3C] bg-[#242729] text-[#F2F0E9] transition hover:border-[#C5A46D]/60 hover:bg-[#2A2D2F] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C5A46D] disabled:opacity-50"
                 aria-label={ui.clear}
                 title={ui.clear}
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 hover:bg-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#383B3C] bg-[#242729] text-[#F2F0E9] transition hover:border-[#C5A46D]/60 hover:bg-[#2A2D2F] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C5A46D]"
                 aria-label={ui.close}
                 title={ui.close}
               >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Language bar + live context summary + starter prompts */}
-          <div className="flex min-h-0 flex-1 flex-col bg-[var(--cream,#f8faf7)]">
-            <div className="border-b border-emerald-100 bg-white/80 px-3 py-2.5">
+          {/* Language switcher + compact context pills + starter prompts */}
+          <div className="flex min-h-0 flex-1 flex-col bg-[#17191B]">
+            <div className="shrink-0 border-b border-[#383B3C] bg-[#1D2022] px-3 py-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-bold text-[var(--forest,#166534)]">{ui.language}</span>
+                <span className="text-[11px] font-bold text-[#C5A46D]">{ui.language}</span>
                 {langOptions.map((l) => (
                   <button
                     key={l.id}
                     type="button"
                     onClick={() => setLanguage(l.id)}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold transition ${
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
                       language === l.id
-                        ? "border-emerald-600 bg-emerald-600 text-white"
-                        : "border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50"
+                        ? "border-[#C5A46D] bg-[#C5A46D] text-[#17191B]"
+                        : "border-[#383B3C] bg-[#242729] text-[#F2F0E9] hover:border-[#C5A46D]/60 hover:bg-[#2A2D2F]"
                     }`}
                   >
                     {l.label}
@@ -484,33 +489,33 @@ export function BhoomiAiChatbot({
               </div>
 
               {(badgeFarm || badgeCrop || badgeMoisture != null) && (
-                <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                <div className="mt-1.5 flex flex-wrap gap-1 text-[11px]">
                   {badgeFarm && (
-                    <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800 border border-emerald-200/70">
+                    <span className="rounded-md border border-[#C5A46D]/45 bg-[#242729] px-2 py-0.5 font-semibold text-[#F2F0E9]">
                       {badgeFarm}
                     </span>
                   )}
                   {badgeCrop && (
-                    <span className="rounded-md bg-lime-50 px-2 py-0.5 font-semibold text-emerald-900 border border-lime-200">
+                    <span className="rounded-md border border-[#C5A46D]/35 bg-[#242729] px-2 py-0.5 font-semibold text-[#D8BA80]">
                       {badgeCrop}
                     </span>
                   )}
                   {badgeMoisture != null && (
-                    <span className="rounded-md bg-sky-50 px-2 py-0.5 font-semibold text-sky-800 border border-sky-200">
+                    <span className="rounded-md border border-sky-400/45 bg-sky-950/70 px-2 py-0.5 font-semibold text-sky-200">
                       {Number(badgeMoisture).toFixed(1)}% SM
                     </span>
                   )}
                 </div>
               )}
 
-              <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
+              <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-0.5">
                 {ui.suggested.map((q) => (
                   <button
                     key={q}
                     type="button"
                     onClick={() => void send(q)}
                     disabled={busy}
-                    className="shrink-0 rounded-full border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-medium text-emerald-900 hover:bg-emerald-50 disabled:opacity-60"
+                    className="shrink-0 rounded-full border border-[#383B3C] bg-[#242729] px-2.5 py-1 text-[11px] font-medium text-[#F2F0E9] transition hover:border-[#C5A46D]/70 hover:bg-[#2A2D2F] disabled:opacity-60"
                   >
                     {q}
                   </button>
@@ -518,33 +523,48 @@ export function BhoomiAiChatbot({
               </div>
 
               {chatError && (
-                <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900">
-                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-amber-500/50 bg-amber-950/70 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100">
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
                   <span>{chatError}</span>
                 </div>
               )}
             </div>
 
-            {/* Message list */}
-            <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+            {/* Scrollable message list */}
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto bg-[#17191B] px-3 py-3">
               {renderedMessages.map((m) => (
                 <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
                   <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
+                    className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
                       m.role === "user"
-                        ? "rounded-br-md bg-emerald-600 text-white"
+                        ? "rounded-br-md bg-[#C5A46D] font-medium text-[#17191B]"
                         : m.error
-                          ? "rounded-bl-md border border-red-200 bg-red-50 text-red-900"
-                          : "rounded-bl-md border border-emerald-100 bg-white text-[var(--ink,#1f2937)]"
+                          ? "rounded-bl-md border border-red-500/50 bg-[#3A1618] text-red-100"
+                          : "rounded-bl-md border border-[#383B3C] bg-[#242729] text-[#F2F0E9]"
                     }`}
+                    style={
+                      m.role === "user"
+                        ? { backgroundColor: "#C5A46D", color: "#17191B" }
+                        : m.error
+                          ? { backgroundColor: "#3A1618", color: "#FEE2E2" }
+                          : { backgroundColor: "#242729", color: "#F2F0E9" }
+                    }
                   >
-                    <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide opacity-75">
+                    <div
+                      className={`mb-0.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide ${
+                        m.role === "user"
+                          ? "text-[#17191B]/80"
+                          : m.error
+                            ? "text-red-200"
+                            : "text-[#D8BA80]"
+                      }`}
+                    >
                       <span>{m.role === "user" ? ui.you : ui.title}</span>
                       {m.pending ? <Loader2 className="inline h-3 w-3 animate-spin" /> : null}
                     </div>
                     <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
                     {m.role === "assistant" && !m.pending && !m.error && (
-                      <div className="mt-2 pt-1.5 border-t border-emerald-100/80">
+                      <div className="mt-2 border-t border-[#383B3C] pt-1.5">
                         <SarvamSpeakButton
                           text={m.content}
                           language={language}
@@ -559,7 +579,7 @@ export function BhoomiAiChatbot({
                         type="button"
                         onClick={() => void send(m.retryPrompt!)}
                         disabled={busy}
-                        className="mt-2 inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2 py-1 text-[11px] font-bold text-red-800 hover:bg-red-100 disabled:opacity-50"
+                        className="mt-2 inline-flex items-center gap-1 rounded-lg border border-red-400/60 bg-[#242729] px-2.5 py-1 text-[11px] font-bold text-red-100 hover:bg-red-900/50 disabled:opacity-50"
                       >
                         <RotateCcw className="h-3 w-3" />
                         <span>{ui.retry}</span>
@@ -573,16 +593,17 @@ export function BhoomiAiChatbot({
 
             {/* Composer */}
             <form
-              className="border-t border-emerald-100 bg-white p-2.5"
+              className="shrink-0 border-t border-[#383B3C] bg-[#121416] p-2.5"
               onSubmit={(e) => {
                 e.preventDefault();
                 void send(input);
               }}
             >
-              <div className="flex items-end gap-2">
+              <div className="flex items-end gap-1.5">
                 <textarea
                   ref={inputRef}
-                  className="min-h-[42px] max-h-28 flex-1 resize-y rounded-xl border border-emerald-200 bg-white px-3 py-2 text-sm text-[var(--ink,#111827)] placeholder:text-gray-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-200"
+                  className="min-h-[40px] max-h-24 flex-1 resize-none rounded-xl border border-[#383B3C] bg-[#242729] px-3 py-2 text-sm text-[#F2F0E9] placeholder:text-[#C4C5BE] focus:border-[#C5A46D] focus:outline-none focus:ring-2 focus:ring-[#C5A46D]/30"
+                  style={{ backgroundColor: "#242729", color: "#F2F0E9" }}
                   rows={1}
                   placeholder={ui.placeholder}
                   value={input}
@@ -599,10 +620,10 @@ export function BhoomiAiChatbot({
                   type="button"
                   onClick={toggleVoiceQuery}
                   disabled={busy}
-                  className={`inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-50 ${
+                  className={`inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-50 ${
                     listening
-                      ? "border-red-400 bg-red-600 text-white animate-pulse"
-                      : "border-emerald-200 bg-white text-[var(--forest,#166534)] hover:bg-emerald-50"
+                      ? "animate-pulse border-red-400 bg-red-600 text-white"
+                      : "border-[#383B3C] bg-[#242729] text-[#C5A46D] hover:border-[#C5A46D]/60 hover:bg-[#2A2D2F]"
                   }`}
                   aria-label={listening ? "Stop voice input" : "Speak question"}
                   title={listening ? "Stop voice input" : "Speak question"}
@@ -612,19 +633,19 @@ export function BhoomiAiChatbot({
                 <button
                   type="submit"
                   disabled={busy || !input.trim()}
-                  className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                  className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-xl bg-[#C5A46D] text-[#17191B] transition hover:bg-[#D4B57E] disabled:opacity-45"
                   aria-label={ui.send}
                 >
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 </button>
               </div>
-              <p className="mt-1.5 px-1 text-[10px] leading-snug text-[var(--ink,#374151)]/60">
+              <p className="mt-1 px-1 text-[10px] leading-snug text-[#D0D1CB]">
                 {ui.note}
               </p>
             </form>
           </div>
-        </div>
-      </aside>
+        </aside>
+      )}
 
       <style jsx global>{`
         @keyframes bhoomi-bounce {

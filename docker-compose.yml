@@ -1,34 +1,78 @@
-version: "3.8"
-
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: bhoomi
-      POSTGRES_PASSWORD: bhoomi
-      POSTGRES_DB: bhoomi
+      POSTGRES_USER: ${POSTGRES_USER:-bhoomi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bhoomi}
+      POSTGRES_DB: ${POSTGRES_DB:-bhoomi}
     ports:
       - "5432:5432"
     volumes:
       - bhoomi_pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U bhoomi -d bhoomi"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bhoomi} -d ${POSTGRES_DB:-bhoomi}"]
       interval: 5s
       timeout: 5s
+      retries: 10
+
+  ml-service:
+    build:
+      context: .
+      dockerfile: ml-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 25s
       retries: 5
 
   app:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY:-}
+    restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://bhoomi:bhoomi@postgres:5432/bhoomi
-      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
-      TOMORROW_API_KEY: ${TOMORROW_API_KEY}
-      AUTH_SECRET: ${AUTH_SECRET}
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-bhoomi}:${POSTGRES_PASSWORD:-bhoomi}@postgres:5432/${POSTGRES_DB:-bhoomi}
+      ML_SERVICE_URL: http://ml-service:8000
+      AUTH_SECRET: ${AUTH_SECRET:-bhoomi-dev-secret-change-in-production-32chars}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+      TOMORROW_API_KEY: ${TOMORROW_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_MODEL: ${SARVAM_MODEL:-sarvam-m}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${NEXT_PUBLIC_VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:alerts@bhoomi.app}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-resend}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
     ports:
       - "3000:3000"
     depends_on:
       postgres:
         condition: service_healthy
+      ml-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/ || exit 1"]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
 
 volumes:
   bhoomi_pg_data:

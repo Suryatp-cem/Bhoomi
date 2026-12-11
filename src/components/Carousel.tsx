@@ -60,13 +60,13 @@ export function Carousel() {
       })}
       <div className="hero-overlay" style={{ position: "absolute", inset: 0, pointerEvents: "none" }} />
       <div style={{ position: "relative", zIndex: 10, height: "100%", maxWidth: "72rem", margin: "0 auto", padding: "0 1rem", display: "flex", alignItems: "center" }}>
-        <div key={idx} className="animate-fade-up" style={{ maxWidth: "38rem", color: "#fff", textShadow: "0 2px 14px rgba(0,0,0,.28)" }}>
+        <div style={{ maxWidth: "38rem", color: "#fff", textShadow: "0 2px 14px rgba(0,0,0,.35)" }}>
           <p className="glass-panel" style={{ display: "inline-flex", margin: "0 0 .7rem", padding: ".28rem .8rem", borderRadius: "999px", fontSize: ".8rem", fontWeight: 800, letterSpacing: ".02em" }}>{t.common.app}</p>
           <h1 style={{ margin: 0, fontSize: "clamp(1.85rem, 4.8vw, 3.2rem)", fontWeight: 900, lineHeight: 1.1 }}>{t.hero.heading}</h1>
           <p style={{ margin: ".8rem 0 0", fontSize: "clamp(.98rem, 2vw, 1.12rem)", color: "rgba(240,255,244,.97)", maxWidth: "33rem" }}>{t.hero.sub}</p>
           <div style={{ marginTop: "1.35rem", display: "flex", flexWrap: "wrap", gap: ".7rem" }}>
-            <a href="/register" className="btn-primary" style={{ minHeight: 46, padding: ".75rem 1.2rem" }}>{t.common.getStarted}</a>
-            <a href="/login" className="btn-secondary" style={{ minHeight: 46, padding: ".75rem 1.2rem" }}>{t.common.farmerLogin}</a>
+            <a href="/register" className="btn-primary" style={{ minHeight: 48, padding: ".8rem 1.35rem", fontSize: "1rem" }}>{t.common.getStarted}</a>
+            <a href="/login" className="btn-secondary" style={{ minHeight: 48, padding: ".8rem 1.35rem", fontSize: "1rem" }}>{t.common.farmerLogin}</a>
           </div>
         </div>
       </div>

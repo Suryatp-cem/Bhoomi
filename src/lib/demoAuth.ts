@@ -8,7 +8,13 @@ export function getAuthUser(): AuthUser | null {
   if (typeof window === "undefined") return null;
   try { const v = localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch { return null; }
 }
-export function clearAuth() { if (typeof window !== "undefined") localStorage.removeItem(KEY); }
+export function clearAuth() {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem(KEY);
+    window.sessionStorage.removeItem("bhoomi_session_verified_at");
+    window.dispatchEvent(new Event("bhoomi-auth-cleared"));
+  }
+}
 export function isDemoLoggedIn() { return !!getAuthUser()?.farmerId; }
 
 export async function apiLogin(mobile: string, password: string) {

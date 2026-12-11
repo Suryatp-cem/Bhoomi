@@ -24,8 +24,8 @@ function Page() {
   const [crops, setCrops] = useState<CropRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (showLoading = false) => {
+    if (showLoading) setLoading(true);
     const [me, ch] = await Promise.all([
       fetch("/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
@@ -36,11 +36,10 @@ function Page() {
   }, []);
 
   useEffect(() => {
-    const t = setTimeout(() => { void load(); }, 0);
-    const onFocus = () => { if (!document.hidden) void load(); };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    return () => { clearTimeout(t); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
+    const t = setTimeout(() => { void load(true); }, 0);
+    const onVisible = () => { if (!document.hidden) void load(false); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearTimeout(t); document.removeEventListener("visibilitychange", onVisible); };
   }, [load]);
 
   const farm = data?.farm ?? null;

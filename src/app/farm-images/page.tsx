@@ -153,7 +153,7 @@ function Page() {
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                 {images.map((img) => (
-                  <div key={img.id} className="rounded-xl border border-[var(--forest)]/10 overflow-hidden bg-white group">
+                  <div key={img.id} className="rounded-xl border border-[var(--forest)]/10 overflow-hidden bg-[var(--obsidian-card-hi)] group">
                     <div className="relative aspect-video overflow-hidden">
                       <img
                         src={img.image_url}

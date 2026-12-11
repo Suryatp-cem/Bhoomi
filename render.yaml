@@ -1,0 +1,68 @@
+# Render Blueprint for BHOOMI Smart Irrigation System
+# Deploys PostgreSQL, FastAPI ML Service, and Next.js Web App via Docker.
+# Docs: https://render.com/docs/blueprint-spec
+
+databases:
+  - name: bhoomi-postgres
+    databaseName: bhoomi
+    user: bhoomi
+    plan: free
+
+services:
+  - type: web
+    name: bhoomi-ml-service
+    runtime: docker
+    dockerContext: .
+    dockerfilePath: ml-service/Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8000"
+
+  - type: web
+    name: bhoomi-web
+    runtime: docker
+    dockerContext: .
+    dockerfilePath: Dockerfile
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bhoomi-postgres
+          property: connectionString
+      - key: ML_SERVICE_URL
+        sync: false # Set to the deployed bhoomi-ml-service URL, e.g. https://bhoomi-ml-service.onrender.com
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: OPENWEATHER_API_KEY
+        sync: false
+      - key: TOMORROW_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: NEXT_PUBLIC_VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: mailto:alerts@bhoomi.app
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false

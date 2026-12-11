@@ -1341,7 +1341,7 @@ function Page() {
           <form onSubmit={(e) => { e.preventDefault(); void runAssessment(); }} className="space-y-6">
 
             {/* Farm & Crop Information */}
-            <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+            <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
               <div className="flex items-center gap-2 mb-4">
                 <Users className="h-5 w-5 text-[var(--forest)]" />
                 <h3 className="font-bold text-[var(--forest)]">Farm & Crop Information</h3>
@@ -1363,7 +1363,7 @@ function Page() {
                   ["Location", primary?.location ?? (inputs.location || "—")],
                 ].map(([label, value], i) => (
                   <div key={i} className="rounded-lg border border-[var(--forest)]/10 p-3 bg-[var(--cream)]/20">
-                    <div className="text-[10px] font-bold uppercase text-[var(--ink)]/45">{label}</div>
+                    <div className="text-xs font-bold uppercase text-[var(--ink)]/75">{label}</div>
                     <div className="font-bold text-[var(--ink)] mt-1">{value}</div>
                   </div>
                 ))}
@@ -1371,7 +1371,7 @@ function Page() {
             </section>
 
             {/* Soil Conditions */}
-            <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+            <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <Droplet className="h-5 w-5 text-[var(--forest)]" />
@@ -1421,7 +1421,7 @@ function Page() {
             </section>
 
             {/* Weather Conditions */}
-            <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+            <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
                   <Cloud className="h-5 w-5 text-[var(--forest)]" />
@@ -1465,8 +1465,8 @@ function Page() {
                   const hasValue = Number.isFinite(numVal);
                   return (
                     <div key={f.key} className="rounded-lg border border-[var(--forest)]/10 p-3 flex flex-col justify-between bg-[var(--cream)]/20">
-                      <div className="text-[10px] font-bold uppercase text-[var(--ink)]/45">{f.label}</div>
-                      <div className={`font-bold mt-1 ${hasValue ? "text-[var(--ink)]" : "text-[var(--ink)]/40"}`}>
+                      <div className="text-xs font-bold uppercase text-[var(--ink)]/75">{f.label}</div>
+                      <div className={`font-bold mt-1 ${hasValue ? "text-[var(--ink)]" : "text-[var(--ink)]/65"}`}>
                         {hasValue ? `${numVal.toFixed(1)} ${f.unit}` : "—"}
                       </div>
                     </div>
@@ -1481,7 +1481,7 @@ function Page() {
             </section>
 
             {/* Last Irrigation Details */}
-            <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+            <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
                   <Clock className="h-5 w-5 text-[var(--forest)]" />
@@ -1576,7 +1576,7 @@ function Page() {
             </section>
 
             {/* Water Availability */}
-            <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+            <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
                   <Zap className="h-5 w-5 text-[var(--forest)]" />
@@ -1660,7 +1660,7 @@ function Page() {
                   <input type="number" min="0" max="24" step="0.5" className="field mt-1 w-full" value={waterForm.available_pumping_hours_per_day} onChange={(e)=>setWaterForm(p=>({...p,available_pumping_hours_per_day:e.target.value}))} />
                 </label>
                 <div className="rounded-lg border border-[var(--forest)]/10 p-3">
-                  <div className="text-[10px] font-bold uppercase text-[var(--ink)]/45">Tank Availability (%)</div>
+                  <div className="text-xs font-bold uppercase text-[var(--ink)]/75">Tank Availability (%)</div>
                   <div className="font-bold text-[var(--ink)]">
                     {(() => {
                       if (waterForm.tank_water_level === "" || waterForm.water_storage_capacity === "") return "—";
@@ -1755,7 +1755,7 @@ function Page() {
         </div>
 
         {/* ML Model Details */}
-        <div className="mt-4 rounded-lg border p-4 bg-white">
+        <div className="mt-4 rounded-lg border p-4 bg-[var(--obsidian-card-hi)]">
           <div className="flex items-start gap-3">
             <div className="flex-shrink-0 h-8 w-8 rounded-full bg-blue-100 flex items-center justify-center">
               <Cpu className="h-4 w-4 text-blue-700" />
@@ -1804,7 +1804,7 @@ function Page() {
 
         {/* Water Balance Summary */}
         {result.water && (
-          <section className="mt-6 rounded-xl border bg-white p-5">
+          <section className="mt-6 rounded-xl border bg-[var(--obsidian-card-hi)] p-5">
             <div className="flex items-start gap-3 mb-4">
               <div className="flex-shrink-0 h-9 w-9 rounded-full bg-blue-100 flex items-center justify-center">
                 <Droplet className="h-5 w-5 text-blue-700" />
@@ -1924,7 +1924,7 @@ function Page() {
           <h4 className="font-bold text-[var(--forest)] mb-3">Assessment Factors</h4>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {result.reasons.map((r, i) => (
-              <div key={r.key} className="rounded-lg border p-4 bg-white">
+              <div key={r.key} className="rounded-lg border p-4 bg-[var(--obsidian-card-hi)]">
                 <div className="flex items-start justify-between gap-2 mb-1">
                   <div className="flex items-center gap-1.5">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${r.color === "red" ? "bg-red-100 text-red-800 border-red-200" : r.color === "amber" ? "bg-amber-100 text-amber-800 border-amber-200" : r.color === "green" ? "bg-green-100 text-green-800 border-green-200" : "bg-gray-100 text-gray-600 border-gray-200"}`}>
@@ -1951,7 +1951,7 @@ function Page() {
 
               {/* Feature 4: Detailed Irrigation Explanation */}
               {result?.explanation && (
-                <section className="rounded-xl border border-[var(--forest)]/15 bg-white p-5 space-y-4">
+                <section className="rounded-xl border border-[var(--forest)]/15 bg-[var(--obsidian-card-hi)] p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Bot className="h-5 w-5 text-[var(--forest)]" />
@@ -2039,10 +2039,10 @@ function Page() {
                       <span>{ui.rain.title}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                      <span className="rounded-full bg-white/80 px-2.5 py-0.5 border border-current/20">
+                      <span className="rounded-full bg-[var(--obsidian-card-hi)]/80 px-2.5 py-0.5 border border-current/20">
                         {ui.rain.forecastLabel}: {schedResult.rain_adjustment.forecastRainMm} mm
                       </span>
-                      <span className="rounded-full bg-white/80 px-2.5 py-0.5 border border-current/20">
+                      <span className="rounded-full bg-[var(--obsidian-card-hi)]/80 px-2.5 py-0.5 border border-current/20">
                         {schedResult.rain_adjustment.action === "postpone"
                           ? ui.rain.postponeBadge
                           : schedResult.rain_adjustment.action === "reduce"
@@ -2070,7 +2070,7 @@ function Page() {
                   <p className="text-xs text-red-800/80 mb-3">{ui.missedAlert.subtitle}</p>
                   <div className="space-y-2 text-sm">
                     {overdueSchedules.map((s) => (
-                      <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/90 border border-red-200 p-3">
+                      <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--obsidian-card-hi)]/90 border border-red-200 p-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[10px] font-bold bg-red-100 text-red-800 rounded-full px-2 py-0.5">
@@ -2114,7 +2114,7 @@ function Page() {
               )}
 
               {/* 24-Hour Watering Plan */}
-              <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+              <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
                 <div className="flex items-center gap-2 mb-4">
                   <BarChart3 className="h-5 w-5 text-[var(--forest)]" />
                   <h3 className="font-bold text-[var(--forest)]">{ui.timetable.waterPlan24h}</h3>
@@ -2164,7 +2164,7 @@ function Page() {
               </section>
 
               {/* Daily Irrigation Summary + Completion Status Breakdown */}
-              <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5 space-y-4">
+              <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5 space-y-4">
                 <h3 className="font-bold text-[var(--forest)]">{ui.timetable.dailySummary}</h3>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
                   <div className="rounded-lg border p-3"><div className="text-xs text-[var(--ink)]/55">{ui.timetable.frequency}</div><div className="font-bold">{schedResult ? `${schedResult.daily_frequency} session(s)/day` : "—"}</div></div>
@@ -2191,7 +2191,7 @@ function Page() {
 
               {/* Smart Irrigation Timetable */}
               {schedResult && (
-                <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+                <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div className="flex items-center gap-2">
                       <Activity className="h-5 w-5 text-[var(--forest)]" />
@@ -2329,7 +2329,7 @@ function Page() {
 
               {/* Performance Summary */}
               {performanceStats && (
-                <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+                <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
                   <div className="flex items-center gap-2 mb-4">
                     <TrendingUp className="h-5 w-5 text-[var(--forest)]" />
                     <h3 className="font-bold text-[var(--forest)]">Irrigation Performance Summary (30 days)</h3>
@@ -2348,7 +2348,7 @@ function Page() {
 
 
               {/* Irrigation History */}
-              <section className="rounded-xl border border-[var(--forest)]/10 bg-white p-5">
+              <section className="rounded-xl border border-[var(--forest)]/10 bg-[var(--obsidian-card-hi)] p-5">
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <div className="flex items-center gap-2">
                     <Clock className="h-5 w-5 text-[var(--forest)]" />
@@ -2414,7 +2414,7 @@ function Page() {
         {/* Missed / Reschedule Modal */}
         {showMissedModal && missedSlot && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-            <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="w-full max-w-lg rounded-2xl bg-[var(--obsidian-card-hi)] p-6 shadow-2xl space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold text-[var(--forest)]">{ui.modal.title}</h3>
                 <button type="button" onClick={() => setShowMissedModal(false)} className="text-[var(--ink)]/60 hover:text-[var(--ink)]">

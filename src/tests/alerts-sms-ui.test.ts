@@ -3,274 +3,148 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   DeliveryHistoryTable,
-  SmsDeliveryChannelBox,
-  SmsStatusOverviewCard,
+  TelegramDeliveryChannelBox,
+  TelegramStatusOverviewCard,
   type AlertDeliveryLogItem,
 } from "../components/AlertsSmsSections";
-import type { TextbeltStatusSummary, TwilioStatusSummary } from "../lib/smsUi";
+import type { TelegramStatusSummary } from "../lib/smsUi";
 
-const BASE_TEXTBELT: TextbeltStatusSummary = {
+const BASE_TELEGRAM: TelegramStatusSummary = {
   configured: true,
-  providerLabel: "Textbelt",
-  endpoint: "https://textbelt.com/text",
-  usingFreeTestKey: false,
-  quotaRemaining: 10,
-  state: "ready",
-  testRecipientConfigured: true,
-  testRecipientMasked: "+91******8576",
+  botUsername: "BhoomiFarmAlertsBot",
+  botDeepLink: "https://t.me/BhoomiFarmAlertsBot",
+  linked: false,
+  chatIdMasked: null,
+  telegramUsername: null,
+  telegramFirstName: null,
+  connectedAt: null,
+  notificationsEnabled: true,
+  state: "not_linked",
   lastDeliveryStatus: null,
   error: null,
 };
 
-const BASE_TWILIO: TwilioStatusSummary = {
-  configured: true,
-  state: "ready",
-  senderMasked: "+15******0100",
-  testRecipientConfigured: true,
-  testRecipientMasked: "+91******8576",
-  lastErrorCode: null,
-  trialRestricted: false,
-  upgradeRequired: false,
-  verificationRequired: false,
-  error: null,
-};
-
-function makeSmsLog(overrides: Partial<AlertDeliveryLogItem>): AlertDeliveryLogItem {
+function makeTelegramLog(overrides: Partial<AlertDeliveryLogItem>): AlertDeliveryLogItem {
   return {
-    id: 1,
+    id: 101,
     farm_record_id: 2,
-    channel: "sms",
-    alert_code: "test_sms",
+    channel: "telegram",
+    alert_code: "test_telegram",
     severity: "info",
-    recipient: "+91******8576",
+    recipient: "812***901",
     message: "BHOOMI TEST",
-    status: "failed",
-    delivery_status: "failed",
-    twilio_sid: null,
-    http_status: 402,
-    provider_response: null,
-    created_at: "2026-12-09T12:24:54.328Z",
+    status: "sent",
+    delivery_status: "delivered",
+    telegram_message_id: 42,
+    http_status: 200,
+    provider_response: "Delivered via @BhoomiFarmAlertsBot (message_id: 42)",
+    created_at: "2026-12-11T12:00:00.000Z",
     ...overrides,
   };
 }
 
-describe("Alerts SMS Provider & Status UI", () => {
-  it("renders Textbelt out-of-quota state cleanly without Twilio labels or leaked keys", () => {
-    const outOfQuotaTb: TextbeltStatusSummary = {
-      ...BASE_TEXTBELT,
-      quotaRemaining: 0,
-      state: "out_of_quota",
-      error: "Out of quota. Refill at https://textbelt.com/purchase?key=secret_tb_key_123",
-    };
-
+describe("Alerts Telegram Status & Delivery UI", () => {
+  it("renders unlinked Telegram status with Connect Telegram and Open Telegram Bot actions", () => {
     const cardHtml = renderToStaticMarkup(
-      React.createElement(SmsStatusOverviewCard, {
-        smsProvider: "textbelt",
-        textbeltStatus: outOfQuotaTb,
-        twilioStatus: { ...BASE_TWILIO, state: "failed" },
-      })
+      React.createElement(TelegramStatusOverviewCard, { telegramStatus: BASE_TELEGRAM })
     );
-    expect(cardHtml).toContain("Textbelt SMS");
-    expect(cardHtml).toContain("Out of Quota");
-    expect(cardHtml).toContain("Textbelt account has no remaining credits.");
-    expect(cardHtml).not.toContain("Twilio SMS");
-    expect(cardHtml).not.toContain("secret_tb_key_123");
+    expect(cardHtml).toContain("Telegram Bot");
+    expect(cardHtml).toContain("Not Linked");
+    expect(cardHtml).toContain("@BhoomiFarmAlertsBot");
 
-    const channelHtml = renderToStaticMarkup(
-      React.createElement(SmsDeliveryChannelBox, {
-        smsProvider: "textbelt",
-        textbeltStatus: outOfQuotaTb,
-        twilioStatus: BASE_TWILIO,
-        smsEnabled: true,
-        smsPhone: "",
-        smsPhoneMasked: "+91******8576",
+    const boxHtml = renderToStaticMarkup(
+      React.createElement(TelegramDeliveryChannelBox, {
+        telegramStatus: BASE_TELEGRAM,
+        telegramEnabled: false,
+        connecting: false,
+        checkingLink: false,
+        pendingDeepLink: "https://t.me/BhoomiFarmAlertsBot?start=abc123",
         onToggleEnabled: () => undefined,
-        onChangePhone: () => undefined,
+        onConnectTelegram: () => undefined,
+        onCheckConnection: () => undefined,
+        onDisconnect: () => undefined,
       })
     );
-    expect(channelHtml).toContain("Textbelt SMS");
-    expect(channelHtml).toContain("Textbelt account has no remaining credits.");
-    expect(channelHtml).not.toContain("Twilio SMS");
-
-    const tableHtml = renderToStaticMarkup(
-      React.createElement(DeliveryHistoryTable, {
-        logs: [
-          makeSmsLog({
-            id: 88,
-            provider_response:
-              'Textbelt rejected request: Out of quota. Refill at https://textbelt.com/purchase?key=secret_tb_key_123 [Response: {"success":false,"error":"Out of quota","quotaRemaining":0}]',
-          }),
-        ],
-        smsProvider: "textbelt",
-        expandedLogId: 88,
-        onToggleExpand: () => undefined,
-        formatAlertCodeLabel: (code) => (code === "test_sms" ? "Test SMS" : code),
-      })
-    );
-    expect(tableHtml).toContain("Textbelt SMS");
-    expect(tableHtml).toContain("Failed");
-    expect(tableHtml).toContain("+91******8576");
-    expect(tableHtml).toContain("Textbelt account has no remaining credits.");
-    expect(tableHtml).not.toContain("secret_tb_key_123");
-    expect(tableHtml).toContain("[REDACTED]");
+    expect(boxHtml).toContain("Connect Telegram");
+    expect(boxHtml).toContain("Open Telegram Bot");
+    expect(boxHtml).toContain("https://t.me/BhoomiFarmAlertsBot?start=abc123");
+    expect(boxHtml).toContain("Check Connection");
   });
 
-  it("renders Textbelt country-restricted state accurately", () => {
-    const countryTb: TextbeltStatusSummary = {
-      ...BASE_TEXTBELT,
-      usingFreeTestKey: true,
-      state: "country_restricted",
-      error: "Sorry, free SMS are disabled for this country due to abuse.",
+  it("renders connected Telegram status with masked chat ID and Disconnect action", () => {
+    const connected: TelegramStatusSummary = {
+      ...BASE_TELEGRAM,
+      linked: true,
+      chatIdMasked: "812***901",
+      telegramUsername: "@ramesh_farm",
+      connectedAt: "2026-12-11T11:50:00.000Z",
+      state: "connected",
     };
 
     const cardHtml = renderToStaticMarkup(
-      React.createElement(SmsStatusOverviewCard, {
-        smsProvider: "textbelt",
-        textbeltStatus: countryTb,
-        twilioStatus: BASE_TWILIO,
-      })
+      React.createElement(TelegramStatusOverviewCard, { telegramStatus: connected })
     );
-    expect(cardHtml).toContain("Textbelt SMS");
-    expect(cardHtml).toContain("Country Restricted");
-    expect(cardHtml).toContain("Free Textbelt SMS is not available for this destination.");
+    expect(cardHtml).toContain("Connected");
+    expect(cardHtml).toContain("@ramesh_farm");
+    expect(cardHtml).toContain("812***901");
 
-    const tableHtml = renderToStaticMarkup(
-      React.createElement(DeliveryHistoryTable, {
-        logs: [
-          makeSmsLog({
-            id: 89,
-            http_status: 200,
-            provider_response:
-              'Free Textbelt SMS is not available for this destination. [Response: {"success":false,"error":"Sorry, free SMS are disabled for this country due to abuse."}]',
-          }),
-        ],
-        smsProvider: "textbelt",
-        expandedLogId: null,
-        onToggleExpand: () => undefined,
-        formatAlertCodeLabel: () => "Test SMS",
+    const boxHtml = renderToStaticMarkup(
+      React.createElement(TelegramDeliveryChannelBox, {
+        telegramStatus: connected,
+        telegramEnabled: true,
+        connecting: false,
+        checkingLink: false,
+        pendingDeepLink: null,
+        onToggleEnabled: () => undefined,
+        onConnectTelegram: () => undefined,
+        onCheckConnection: () => undefined,
+        onDisconnect: () => undefined,
       })
     );
-    expect(tableHtml).toContain("Textbelt SMS");
-    expect(tableHtml).toContain("Free Textbelt SMS is not available for this destination.");
+    expect(boxHtml).toContain("Disconnect");
+    expect(boxHtml).toContain("812***901");
   });
 
-  it("keeps Textbelt accepted and delivered states strictly distinct", () => {
-    const acceptedTb: TextbeltStatusSummary = {
-      ...BASE_TEXTBELT,
-      quotaRemaining: 9,
-      state: "accepted",
-      lastDeliveryStatus: "accepted",
-    };
-
-    const acceptedCardHtml = renderToStaticMarkup(
-      React.createElement(SmsStatusOverviewCard, {
-        smsProvider: "textbelt",
-        textbeltStatus: acceptedTb,
-        twilioStatus: BASE_TWILIO,
-      })
-    );
-    expect(acceptedCardHtml).toContain("Accepted (Unconfirmed)");
-    expect(acceptedCardHtml).toContain("carrier delivery not yet confirmed");
-    expect(acceptedCardHtml).not.toContain(">Delivered<");
-
-    const acceptedTableHtml = renderToStaticMarkup(
+  it("renders failed Telegram delivery logs clearly while redacting any bot token", () => {
+    const failedHtml = renderToStaticMarkup(
       React.createElement(DeliveryHistoryTable, {
         logs: [
-          makeSmsLog({
-            id: 90,
-            status: "sent",
-            delivery_status: "accepted",
-            http_status: 200,
-            twilio_sid: "textbelt:554433",
-            provider_response: "Accepted by Textbelt gateway (textId: 554433; carrier delivery unconfirmed)",
+          makeTelegramLog({
+            id: 205,
+            status: "failed",
+            delivery_status: "failed",
+            telegram_message_id: null,
+            http_status: 403,
+            provider_response:
+              "Error calling https://api.telegram.org/bot9006015142:SECRETTOKENVALUE1234567890/sendMessage: Forbidden: bot was blocked by the user",
           }),
         ],
-        smsProvider: "textbelt",
-        expandedLogId: 90,
+        expandedLogId: 205,
         onToggleExpand: () => undefined,
-        formatAlertCodeLabel: () => "Test SMS",
+        formatAlertCodeLabel: (code) => (code === "test_telegram" ? "Test Telegram" : code),
       })
     );
-    expect(acceptedTableHtml).toContain("Accepted (Unconfirmed)");
-    expect(acceptedTableHtml).toContain("Textbelt Text ID:");
-    expect(acceptedTableHtml).toContain("554433");
-    expect(acceptedTableHtml).not.toContain(">Delivered<");
 
-    const deliveredTb: TextbeltStatusSummary = {
-      ...BASE_TEXTBELT,
-      quotaRemaining: 8,
-      state: "delivered",
-      lastDeliveryStatus: "delivered",
-    };
-    const deliveredCardHtml = renderToStaticMarkup(
-      React.createElement(SmsStatusOverviewCard, {
-        smsProvider: "textbelt",
-        textbeltStatus: deliveredTb,
-        twilioStatus: BASE_TWILIO,
-      })
-    );
-    expect(deliveredCardHtml).toContain("Textbelt SMS");
-    expect(deliveredCardHtml).toContain(">Delivered<");
-
-    const deliveredTableHtml = renderToStaticMarkup(
-      React.createElement(DeliveryHistoryTable, {
-        logs: [
-          makeSmsLog({
-            id: 91,
-            status: "sent",
-            delivery_status: "delivered",
-            http_status: 200,
-            twilio_sid: "textbelt:554433",
-            provider_response: 'Textbelt status DELIVERED (textId: 554433): {"status":"DELIVERED"}',
-          }),
-        ],
-        smsProvider: "textbelt",
-        expandedLogId: null,
-        onToggleExpand: () => undefined,
-        formatAlertCodeLabel: () => "Test SMS",
-      })
-    );
-    expect(deliveredTableHtml).toContain(">Delivered<");
+    expect(failedHtml).toContain("telegram");
+    expect(failedHtml).toContain("Test Telegram");
+    expect(failedHtml).toContain("Failed");
+    expect(failedHtml).toContain("bot was blocked or stopped in Telegram");
+    expect(failedHtml).not.toContain("SECRETTOKENVALUE1234567890");
+    expect(failedHtml).toContain("bot[REDACTED]");
   });
 
-  it("renders Twilio SMS label and trial/failure explanations when SMS_PROVIDER=twilio", () => {
-    const trialTw: TwilioStatusSummary = {
-      ...BASE_TWILIO,
-      state: "trial_restricted",
-      lastErrorCode: 572006,
-      trialRestricted: true,
-      upgradeRequired: true,
-    };
-
-    const cardHtml = renderToStaticMarkup(
-      React.createElement(SmsStatusOverviewCard, {
-        smsProvider: "twilio",
-        textbeltStatus: BASE_TEXTBELT,
-        twilioStatus: trialTw,
-      })
-    );
-    expect(cardHtml).toContain("Twilio SMS");
-    expect(cardHtml).toContain("Trial Restricted");
-    expect(cardHtml).toContain("572006");
-    expect(cardHtml).not.toContain("Textbelt SMS");
-
-    const tableHtml = renderToStaticMarkup(
+  it("renders delivered Telegram message ID in expanded history row", () => {
+    const okHtml = renderToStaticMarkup(
       React.createElement(DeliveryHistoryTable, {
-        logs: [
-          makeSmsLog({
-            id: 75,
-            http_status: 400,
-            provider_response:
-              "Twilio Trial restriction (572006): Trial accounts block custom SMS bodies.",
-          }),
-        ],
-        smsProvider: "twilio",
-        expandedLogId: 75,
+        logs: [makeTelegramLog({ id: 301, telegram_message_id: 9876 })],
+        expandedLogId: 301,
         onToggleExpand: () => undefined,
-        formatAlertCodeLabel: () => "Test SMS",
+        formatAlertCodeLabel: () => "Low Soil Moisture",
       })
     );
-    expect(tableHtml).toContain("Twilio SMS");
-    expect(tableHtml).toContain("Twilio Trial blocks custom SMS messages (572006)");
+
+    expect(okHtml).toContain("Delivered");
+    expect(okHtml).toContain("Telegram Message ID:");
+    expect(okHtml).toContain("9876");
   });
 });

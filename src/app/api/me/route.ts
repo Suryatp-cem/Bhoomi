@@ -6,7 +6,11 @@ import { getSessionFarmer } from "@/lib/auth";
 
 export async function GET() {
   const farmer = await getSessionFarmer();
-  if (!farmer) return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+  if (!farmer) {
+    const res = NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
+    res.cookies.delete("bhoomi_session");
+    return res;
+  }
 
   const farmerId = farmer.farmerId;
   const f = await queryOne<{

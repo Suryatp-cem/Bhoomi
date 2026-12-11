@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   Activity,
   AlertTriangle,
@@ -10,10 +9,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   History,
+  Link2,
   Mail,
-  MessageSquare,
-  Phone,
   RefreshCw,
   Send,
   Sliders,
@@ -24,19 +23,16 @@ import { FarmSelector } from "@/components/FarmSelector";
 import { FieldReportActions } from "@/components/FieldReportActions";
 import {
   DeliveryHistoryTable,
-  SmsDeliveryChannelBox,
-  SmsStatusOverviewCard,
+  TelegramDeliveryChannelBox,
+  TelegramStatusOverviewCard,
 } from "@/components/AlertsSmsSections";
 import { useI18n } from "@/lib/i18n";
 import {
-  explainSmsFailureReason,
+  explainTelegramErrorReason,
   formatDeliveryStatusLabel,
-  getSmsProviderLabel,
-  isSmsSuccessStatus,
-  smsStatusBadgeClass,
-  type SmsProviderName,
-  type TextbeltStatusSummary,
-  type TwilioStatusSummary,
+  isNotificationSuccessStatus,
+  notificationStatusBadgeClass,
+  type TelegramStatusSummary,
 } from "@/lib/smsUi";
 
 type FarmRecord = {
@@ -54,17 +50,10 @@ type AlertSettings = {
   ml_confidence_min: number;
   sensor_stale_hours: number;
   push_enabled: boolean;
-  sms_enabled: boolean;
-  sms_phone: string | null;
-  sms_phone_masked?: string | null;
+  telegram_enabled: boolean;
+  telegram_chat_id_masked?: string | null;
   email_enabled: boolean;
   supervisor_email: string | null;
-};
-
-type FarmerPhoneInfo = {
-  mobileMasked: string | null;
-  mobile_verified: boolean;
-  sms_opt_in: boolean;
 };
 
 type PushStatusInfo = {
@@ -75,8 +64,7 @@ type PushStatusInfo = {
   error: string | null;
 };
 
-type TwilioStatusInfo = TwilioStatusSummary;
-type TextbeltStatusInfo = TextbeltStatusSummary;
+type TelegramStatusInfo = TelegramStatusSummary;
 
 type EmailStatusInfo = {
   configured: boolean;
@@ -108,7 +96,8 @@ type DeliveryLog = {
   message: string;
   status: string;
   delivery_status: string | null;
-  twilio_sid: string | null;
+  twilio_sid?: string | null;
+  telegram_message_id?: number | null;
   http_status: number | null;
   provider_response: string | null;
   created_at: string;
@@ -126,12 +115,12 @@ type ResolvedAlertRow = ActiveAlertRow & {
   resolved_at: string;
 };
 
-type PendingTestMode = "test_push" | "test_sms" | "test_email";
+type PendingTestMode = "test_push" | "test_telegram" | "test_email";
 
 const COPY = {
   en: {
     title: "Alerts & Notifications",
-    subtitle: "Monitor field alerts, contact preferences, channels, and delivery logs per farm.",
+    subtitle: "Monitor field alerts, Telegram connection, channels, and delivery logs per farm.",
     statusTitle: "Notification Channel Status",
     activeTitle: "Active Field Alerts",
     evaluateBtn: "Evaluate Latest Field Data",
@@ -139,7 +128,7 @@ const COPY = {
     noActiveAlerts: "No active unresolved alerts for this farm.",
     viewResolved: "View Resolved Alerts",
     hideResolved: "Hide Resolved Alerts",
-    contactTitle: "Farmer Contact Settings",
+    contactTitle: "Telegram Account Connection",
     thresholdsTitle: "Alert Settings & Thresholds",
     channelsTitle: "Delivery Channel Settings",
     testTitle: "Test Notifications",
@@ -242,7 +231,8 @@ function formatAlertCodeLabel(code: string) {
     case "low_water_availability": return "Low Water Availability";
     case "sensor_failure": return "Sensor Failure";
     case "test_push": return "Test Push";
-    case "test_sms": return "Test SMS";
+    case "test_telegram": return "Test Telegram";
+    case "test_sms": return "Test SMS (Legacy)";
     case "test_email": return "Test Email";
     case "test_alert": return "Test Alert";
     default: return code.replace(/_/g, " ");
@@ -272,17 +262,10 @@ function AlertsInner() {
     ml_confidence_min: 0.6,
     sensor_stale_hours: 6,
     push_enabled: true,
-    sms_enabled: false,
-    sms_phone: "",
-    sms_phone_masked: null,
+    telegram_enabled: false,
+    telegram_chat_id_masked: null,
     email_enabled: false,
     supervisor_email: "",
-  });
-
-  const [farmerPhone, setFarmerPhone] = useState<FarmerPhoneInfo>({
-    mobileMasked: null,
-    mobile_verified: false,
-    sms_opt_in: false,
   });
 
   const [pushStatus, setPushStatus] = useState<PushStatusInfo>({
@@ -293,33 +276,23 @@ function AlertsInner() {
     error: null,
   });
 
-  const [smsProvider, setSmsProvider] = useState<SmsProviderName>("textbelt");
-
-  const [textbeltStatus, setTextbeltStatus] = useState<TextbeltStatusInfo>({
-    configured: true,
-    providerLabel: "Textbelt",
-    endpoint: "https://textbelt.com/text",
-    usingFreeTestKey: true,
-    quotaRemaining: null,
-    state: "ready",
-    testRecipientConfigured: false,
-    testRecipientMasked: null,
+  const [telegramStatus, setTelegramStatus] = useState<TelegramStatusInfo>({
+    configured: false,
+    botUsername: "BhoomiFarmAlertsBot",
+    botDeepLink: "https://t.me/BhoomiFarmAlertsBot",
+    linked: false,
+    chatIdMasked: null,
+    telegramUsername: null,
+    telegramFirstName: null,
+    connectedAt: null,
+    notificationsEnabled: true,
+    state: "not_configured",
     lastDeliveryStatus: null,
     error: null,
   });
-
-  const [twilioStatus, setTwilioStatus] = useState<TwilioStatusInfo>({
-    configured: false,
-    state: "not_configured",
-    senderMasked: null,
-    testRecipientConfigured: false,
-    testRecipientMasked: null,
-    lastErrorCode: null,
-    trialRestricted: false,
-    upgradeRequired: false,
-    verificationRequired: false,
-    error: null,
-  });
+  const [tgConnecting, setTgConnecting] = useState(false);
+  const [tgCheckingLink, setTgCheckingLink] = useState(false);
+  const [tgPendingDeepLink, setTgPendingDeepLink] = useState<string | null>(null);
 
   const [emailStatus, setEmailStatus] = useState<EmailStatusInfo>({
     configured: false,
@@ -336,12 +309,11 @@ function AlertsInner() {
 
   const [logs, setLogs] = useState<DeliveryLog[]>([]);
   const [showAllLogs, setShowAllLogs] = useState(false);
-  const [channelFilter, setChannelFilter] = useState<"all" | "push" | "sms" | "email">("all");
+  const [channelFilter, setChannelFilter] = useState<"all" | "push" | "telegram" | "email">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "success" | "failed">("all");
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
 
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
-  const [testTarget, setTestTarget] = useState<"farmer" | "authorized_test">("farmer");
   const [pendingConfirm, setPendingConfirm] = useState<PendingTestMode | null>(null);
   const [resolvingAlerts, setResolvingAlerts] = useState<Set<string>>(new Set());
 
@@ -392,19 +364,15 @@ function AlertsInner() {
     if (sj?.ok && sj.settings) {
       setSettings({
         ...sj.settings,
-        sms_phone: sj.settings.sms_phone ?? "",
+        telegram_enabled: Boolean(sj.settings.telegram_enabled),
         supervisor_email: sj.settings.supervisor_email ?? "",
       });
     }
-    if (sj?.smsProvider === "twilio" || sj?.smsProvider === "textbelt") {
-      setSmsProvider(sj.smsProvider);
-    } else if (lj?.smsProvider === "twilio" || lj?.smsProvider === "textbelt") {
-      setSmsProvider(lj.smsProvider);
-    }
-    if (sj?.farmerPhone) setFarmerPhone(sj.farmerPhone);
     if (sj?.pushStatus) setPushStatus(sj.pushStatus);
-    if (sj?.textbeltStatus) setTextbeltStatus(sj.textbeltStatus);
-    if (sj?.twilioStatus) setTwilioStatus(sj.twilioStatus);
+    if (sj?.telegramStatus) {
+      setTelegramStatus(sj.telegramStatus);
+      if (sj.telegramStatus.linked) setTgPendingDeepLink(null);
+    }
     if (sj?.emailStatus) setEmailStatus(sj.emailStatus);
     if (lj?.ok && Array.isArray(lj.logs)) setLogs(lj.logs);
     if (lj?.ok && Array.isArray(lj.activeAlerts)) setActiveAlerts(lj.activeAlerts);
@@ -511,6 +479,69 @@ function AlertsInner() {
     }
   };
 
+  const connectTelegram = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setTgConnecting(true);
+    try {
+      const res = await fetch("/api/notifications/telegram/link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ farmRecordId: selectedFarmId === "" ? null : Number(selectedFarmId) }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.ok || typeof j.deepLink !== "string") {
+        setErrorMsg(j?.error || "Could not generate Telegram connection link.");
+        return;
+      }
+      setTgPendingDeepLink(j.deepLink);
+      setStatusMsg(`Telegram link generated for @${j.botUsername}. Tap "Open Telegram Bot", press Start, then click "Check Connection".`);
+    } catch {
+      setErrorMsg("Failed to connect to Telegram linking API.");
+    } finally {
+      setTgConnecting(false);
+    }
+  };
+
+  const checkTelegramConnection = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setTgCheckingLink(true);
+    try {
+      const res = await fetch("/api/notifications/telegram/link?sync=1&verify=1", { cache: "no-store" });
+      const j = await res.json().catch(() => ({}));
+      if (j?.linked) {
+        setTgPendingDeepLink(null);
+        setStatusMsg(`Telegram connected${j.telegramUsername ? ` (${j.telegramUsername})` : ""}! Notifications are ready.`);
+      } else {
+        setErrorMsg(j?.error || "Not linked yet. Open the Telegram bot link above, tap Start in Telegram, and click Check Connection again.");
+      }
+      if (selectedFarmId !== "") await loadFieldData(Number(selectedFarmId));
+    } catch {
+      setErrorMsg("Could not verify Telegram link status.");
+    } finally {
+      setTgCheckingLink(false);
+    }
+  };
+
+  const disconnectTelegram = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await fetch("/api/notifications/telegram/link", { method: "DELETE" });
+      if (res.ok) {
+        setTgPendingDeepLink(null);
+        setSettings((s) => ({ ...s, telegram_enabled: false, telegram_chat_id_masked: null }));
+        setStatusMsg("Telegram account disconnected.");
+        if (selectedFarmId !== "") await loadFieldData(Number(selectedFarmId));
+      } else {
+        setErrorMsg("Failed to disconnect Telegram.");
+      }
+    } catch {
+      setErrorMsg("Failed to disconnect Telegram.");
+    }
+  };
+
   const saveSettings = async () => {
     if (selectedFarmId === "") return;
     setSaving(true);
@@ -523,7 +554,7 @@ function AlertsInner() {
         body: JSON.stringify({
           farmRecordId: selectedFarmId,
           ...settings,
-          sms_opt_in: farmerPhone.sms_opt_in,
+          telegram_notifications_enabled: telegramStatus.notificationsEnabled,
         }),
       });
       const j = await res.json().catch(() => ({}));
@@ -551,17 +582,12 @@ function AlertsInner() {
         body: JSON.stringify({
           farmRecordId: selectedFarmId,
           mode,
-          testTarget,
-          smsPhone: settings.sms_phone ?? "",
-          smsEnabled: settings.sms_enabled,
+          telegramEnabled: settings.telegram_enabled,
           supervisorEmail: settings.supervisor_email ?? "",
           emailEnabled: settings.email_enabled,
         }),
       });
       const j = await res.json().catch(() => ({}));
-      if (j?.smsProvider === "twilio" || j?.smsProvider === "textbelt") {
-        setSmsProvider(j.smsProvider);
-      }
       if (!res.ok || !j?.ok) {
         setErrorMsg(j?.error || "Alert dispatch failed.");
       } else {
@@ -578,15 +604,13 @@ function AlertsInner() {
         if (j.noFieldData && typeof j.message === "string") {
           setErrorMsg(j.message);
         } else if (outcomes.length > 0) {
-          const activeSmsProv: SmsProviderName =
-            j?.smsProvider === "twilio" || j?.smsProvider === "textbelt" ? j.smsProvider : smsProvider;
           const summary = outcomes
             .map(
-              (o: { channel: string; alertCode: string; status: string; deliveryStatus?: string | null; detail: string; provider?: string }) => {
+              (o: { channel: string; alertCode: string; status: string; deliveryStatus?: string | null; detail: string }) => {
                 const eff = o.deliveryStatus || o.status;
-                const chName = o.channel === "sms" ? getSmsProviderLabel(o.provider || activeSmsProv) : o.channel.toUpperCase();
-                const cleanReason = o.channel === "sms" && eff === "failed"
-                  ? explainSmsFailureReason(o.detail, o.provider || activeSmsProv) || o.detail
+                const chName = o.channel === "telegram" ? "Telegram Bot" : o.channel.toUpperCase();
+                const cleanReason = o.channel === "telegram" && eff === "failed"
+                  ? explainTelegramErrorReason(o.detail) || o.detail
                   : o.detail;
                 return `${chName} [${formatAlertCodeLabel(o.alertCode)}]: ${formatDeliveryStatusLabel(eff)} — ${cleanReason}`;
               }
@@ -638,7 +662,7 @@ function AlertsInner() {
       const ch = l.channel.toLowerCase();
       if (channelFilter !== "all" && ch !== channelFilter) return false;
       const eff = (l.delivery_status || l.status || "").toLowerCase();
-      if (statusFilter === "success" && !isSmsSuccessStatus(eff)) return false;
+      if (statusFilter === "success" && !isNotificationSuccessStatus(eff)) return false;
       if (statusFilter === "failed" && eff !== "failed" && eff !== "undelivered") return false;
       return true;
     });
@@ -646,24 +670,14 @@ function AlertsInner() {
 
   const visibleLogs = showAllLogs ? filteredLogs : filteredLogs.slice(0, 5);
 
-  const activeTestRecipientConfigured =
-    smsProvider === "textbelt" ? textbeltStatus.testRecipientConfigured : twilioStatus.testRecipientConfigured;
-  const activeTestRecipientMasked =
-    smsProvider === "textbelt" ? textbeltStatus.testRecipientMasked : twilioStatus.testRecipientMasked;
-
-  const selectedSmsRecipientLabel =
-    testTarget === "authorized_test"
-      ? `Authorized Test Recipient (${activeTestRecipientMasked || "not set"})`
-      : settings.sms_phone && settings.sms_phone.trim()
-        ? `Entered SMS Number (${settings.sms_phone.trim()})`
-        : `Registered Farmer Mobile (${farmerPhone.mobileMasked || "Not set"}${farmerPhone.mobile_verified ? "" : " · Unverified"})`;
-
   const describeConfirmRecipient = (mode: PendingTestMode) => {
     if (mode === "test_push") {
       return pushSubscribed ? `This browser (${pushStatus.subscriptionCount} active subscription)` : "No browser subscribed yet";
     }
-    if (mode === "test_sms") {
-      return selectedSmsRecipientLabel;
+    if (mode === "test_telegram") {
+      return telegramStatus.linked
+        ? `${telegramStatus.telegramUsername || "Telegram Chat"} (${telegramStatus.chatIdMasked || "linked"})`
+        : "Not linked yet — connect your Telegram account first";
     }
     return settings.supervisor_email?.trim() || "No supervisor email entered";
   };
@@ -699,9 +713,9 @@ function AlertsInner() {
             <p className="mt-0.5 text-xs sm:text-sm text-[var(--ink)]/70">{c.subtitle}</p>
           </div>
           {selectedFarm && (
-            <div className="rounded-xl border border-[var(--forest)]/20 bg-emerald-50 px-3.5 py-2 text-xs">
-              <span className="font-bold text-[var(--forest)]">Active Farm:</span>{" "}
-              <span className="font-black text-[var(--forest)]">{selectedFarm.farm_name || `Farm #${selectedFarm.id}`}</span>
+            <div className="rounded-xl border border-[var(--gold)]/40 bg-[var(--obsidian-card-hi)] px-3.5 py-2 text-xs text-[#F2F0E9]">
+              <span className="font-bold text-[var(--gold)]">Active Farm:</span>{" "}
+              <span className="font-black text-[#F2F0E9]">{selectedFarm.farm_name || `Farm #${selectedFarm.id}`}</span>
               {selectedFarm.crop_name ? ` · ${selectedFarm.crop_name}` : ""}
               {selectedFarm.location ? ` · ${selectedFarm.location}` : ""}
             </div>
@@ -728,13 +742,13 @@ function AlertsInner() {
 
         {/* Global Action Feedback */}
         {statusMsg && (
-          <div className="flex items-start gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-sm font-semibold text-emerald-900">
+          <div className="flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/50 p-3.5 text-sm font-semibold text-emerald-200">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{statusMsg}</span>
           </div>
         )}
         {errorMsg && (
-          <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 p-3.5 text-sm font-semibold text-red-900">
+          <div className="flex items-start gap-2 rounded-xl border border-red-500/40 bg-red-950/50 p-3.5 text-sm font-semibold text-red-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -751,7 +765,7 @@ function AlertsInner() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-black text-[var(--forest)]">Web Push</span>
-                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${smsStatusBadgeClass(pushStatus.configured ? pushStatus.state : "not_configured")}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${notificationStatusBadgeClass(pushStatus.configured ? pushStatus.state : "not_configured")}`}>
                     {pushBadgeLabel}
                   </span>
                 </div>
@@ -759,11 +773,7 @@ function AlertsInner() {
               </div>
             </div>
 
-            <SmsStatusOverviewCard
-              smsProvider={smsProvider}
-              textbeltStatus={textbeltStatus}
-              twilioStatus={twilioStatus}
-            />
+            <TelegramStatusOverviewCard telegramStatus={telegramStatus} />
 
             <div className="card p-4 flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-700">
@@ -772,7 +782,7 @@ function AlertsInner() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-black text-[var(--forest)]">Email</span>
-                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${smsStatusBadgeClass(emailStatus.state)}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${notificationStatusBadgeClass(emailStatus.state)}`}>
                     {emailBadgeLabel}
                   </span>
                 </div>
@@ -824,10 +834,10 @@ function AlertsInner() {
                 const isCrit = a.severity === "critical";
                 const isWarn = a.severity === "warning";
                 const cardCls = isCrit
-                  ? "border-red-300 bg-red-50/70"
+                  ? "border-red-500/45 bg-red-950/35 text-[#F2F0E9]"
                   : isWarn
-                    ? "border-amber-300 bg-amber-50/70"
-                    : "border-sky-200 bg-sky-50/60";
+                    ? "border-amber-500/45 bg-amber-950/35 text-[#F2F0E9]"
+                    : "border-sky-500/45 bg-sky-950/35 text-[#F2F0E9]";
                 return (
                   <div key={a.alert_code} className={`rounded-xl border p-4 space-y-2 ${cardCls}`}>
                     <div className="flex items-center justify-between gap-2">
@@ -851,27 +861,27 @@ function AlertsInner() {
                     {fieldSnapshot && (
                       <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold text-[var(--forest)]">
                         {a.alert_code.includes("moisture") && fieldSnapshot.soilMoisture != null && (
-                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                          <span className="rounded-md bg-[var(--obsidian-card-hi)] px-2 py-0.5">
                             Moisture: {fieldSnapshot.soilMoisture.toFixed(1)}%
                           </span>
                         )}
                         {a.alert_code === "heat_stress" && fieldSnapshot.airTemperature != null && (
-                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                          <span className="rounded-md bg-[var(--obsidian-card-hi)] px-2 py-0.5">
                             Air Temp: {fieldSnapshot.airTemperature.toFixed(1)}°C
                           </span>
                         )}
                         {a.alert_code === "rain_skip" && fieldSnapshot.forecastRainMm != null && (
-                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                          <span className="rounded-md bg-[var(--obsidian-card-hi)] px-2 py-0.5">
                             Forecast Rain: {fieldSnapshot.forecastRainMm.toFixed(1)} mm
                           </span>
                         )}
                         {a.alert_code === "ml_irrigation_needed" && fieldSnapshot.mlConfidence != null && (
-                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                          <span className="rounded-md bg-[var(--obsidian-card-hi)] px-2 py-0.5">
                             ML Confidence: {Math.round(fieldSnapshot.mlConfidence * 100)}%
                           </span>
                         )}
                         {fieldSnapshot.recommendedLitres != null && fieldSnapshot.recommendedLitres > 0 && (
-                          <span className="rounded-md bg-white/80 px-2 py-0.5">
+                          <span className="rounded-md bg-[var(--obsidian-card-hi)] px-2 py-0.5">
                             Recommended: {Math.round(fieldSnapshot.recommendedLitres).toLocaleString("en-IN")} L
                             {fieldSnapshot.recommendedMm != null ? ` (${fieldSnapshot.recommendedMm.toFixed(1)} mm)` : ""}
                           </span>
@@ -887,7 +897,7 @@ function AlertsInner() {
                       type="button"
                       disabled={resolvingAlerts.has(a.alert_code) || selectedFarmId === ""}
                       onClick={() => void resolveAlert(a.alert_code)}
-                      className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--forest)]/20 bg-white text-[10px] font-bold text-[var(--forest)] hover:bg-[var(--cream)]/50 disabled:opacity-50"
+                      className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--obsidian-border)]/50 bg-[var(--obsidian-card-hi)] text-[10px] font-bold text-[var(--gold)] hover:bg-[var(--gold)]/20 disabled:opacity-50"
                     >
                       {resolvingAlerts.has(a.alert_code) ? "Resolving…" : "Mark Resolved"}
                     </button>
@@ -902,14 +912,14 @@ function AlertsInner() {
               <div className="text-xs font-black uppercase text-[var(--ink)]/65">Resolved Alerts</div>
               <div className="grid gap-2 sm:grid-cols-2">
                 {resolvedAlerts.map((r) => (
-                  <div key={`${r.alert_code}-${r.resolved_at}`} className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs">
-                    <div className="flex items-center justify-between font-bold text-gray-800">
+                  <div key={`${r.alert_code}-${r.resolved_at}`} className="rounded-lg border border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] p-3 text-xs text-[#F2F0E9]">
+                    <div className="flex items-center justify-between font-bold text-[#F2F0E9]">
                       <span>{formatAlertCodeLabel(r.alert_code)}</span>
-                      <span className="text-[11px] font-normal text-gray-500">
+                      <span className="text-[11px] font-normal text-[#D0D1CB]">
                         Resolved {new Date(r.resolved_at).toLocaleString()}
                       </span>
                     </div>
-                    {r.last_message && <div className="mt-1 text-gray-600">{r.last_message}</div>}
+                    {r.last_message && <div className="mt-1 text-[#D0D1CB]">{r.last_message}</div>}
                   </div>
                 ))}
               </div>
@@ -919,54 +929,91 @@ function AlertsInner() {
 
         {/* 4. FARMER CONTACT SETTINGS + 5. ALERT SETTINGS */}
         <section className="grid gap-6 lg:grid-cols-2">
-          {/* 4. Farmer Contact Settings */}
+          {/* 4. Telegram Account Connection */}
           <div className="card p-5 space-y-3">
             <div className="flex items-center gap-2">
-              <Phone className="h-5 w-5 text-[var(--forest)]" />
+              <Send className="h-5 w-5 text-[var(--forest)]" />
               <h2 className="text-lg font-black text-[var(--forest)]">{c.contactTitle}</h2>
             </div>
 
-            <div className="rounded-xl bg-[var(--cream)]/70 p-4 space-y-2 text-sm">
+            <div className="rounded-xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] p-4 space-y-2 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[var(--ink)]/70">Registered Farm Owner Mobile</span>
+                <span className="text-xs font-bold text-[#D0D1CB]">Bot Username</span>
                 <span className="font-mono font-black text-[var(--forest)]">
-                  {farmerPhone.mobileMasked || "Not set"}
+                  @{telegramStatus.botUsername}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#D0D1CB]">Linked Chat</span>
+                <span className="font-mono font-bold text-[#F2F0E9]">
+                  {telegramStatus.linked
+                    ? [telegramStatus.telegramUsername, telegramStatus.chatIdMasked].filter(Boolean).join(" · ")
+                    : "Not connected yet"}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    farmerPhone.mobile_verified ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"
-                  }`}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${notificationStatusBadgeClass(telegramStatus.state)}`}
                 >
-                  {farmerPhone.mobile_verified ? "Verified ✓" : "Unverified"}
+                  {telegramStatus.linked ? "Telegram Connected ✓" : "Not Connected"}
                 </span>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    farmerPhone.sms_opt_in ? "bg-emerald-100 text-emerald-800" : "bg-gray-100 text-gray-700"
-                  }`}
-                >
-                  {farmerPhone.sms_opt_in ? "SMS Consent Active" : "SMS Consent Disabled"}
-                </span>
+                {telegramStatus.linked && (
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${notificationStatusBadgeClass(
+                      telegramStatus.notificationsEnabled ? "connected" : "paused"
+                    )}`}
+                  >
+                    {telegramStatus.notificationsEnabled ? "Alerts Active" : "Alerts Paused"}
+                  </span>
+                )}
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-xs font-semibold text-[var(--forest)] cursor-pointer">
+            <div className="flex flex-wrap gap-2">
+              {!telegramStatus.linked && (
+                <button
+                  type="button"
+                  disabled={!telegramStatus.configured || tgConnecting}
+                  onClick={() => void connectTelegram()}
+                  className="btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs disabled:opacity-50"
+                >
+                  <Link2 className="h-4 w-4" />
+                  <span>{tgConnecting ? "Generating Link…" : "Connect Telegram"}</span>
+                </button>
+              )}
+              <a
+                href={tgPendingDeepLink || telegramStatus.botDeepLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-outline inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
+              >
+                <ExternalLink className="h-4 w-4" />
+                <span>Open Telegram Bot</span>
+              </a>
+              {!telegramStatus.linked && telegramStatus.configured && (
+                <button
+                  type="button"
+                  disabled={tgCheckingLink}
+                  onClick={() => void checkTelegramConnection()}
+                  className="btn-outline inline-flex items-center gap-1.5 px-3.5 py-2 text-xs disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${tgCheckingLink ? "animate-spin" : ""}`} />
+                  <span>{tgCheckingLink ? "Checking…" : "Check Connection"}</span>
+                </button>
+              )}
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-[var(--forest)] cursor-pointer pt-1">
               <input
                 type="checkbox"
-                checked={farmerPhone.sms_opt_in}
-                onChange={(e) => setFarmerPhone({ ...farmerPhone, sms_opt_in: e.target.checked })}
+                checked={telegramStatus.notificationsEnabled}
+                onChange={(e) =>
+                  setTelegramStatus({ ...telegramStatus, notificationsEnabled: e.target.checked })
+                }
                 className="h-4 w-4 accent-[var(--forest)]"
               />
-              <span>I consent to receive irrigation SMS alerts on my registered farm phone</span>
+              <span>Allow Telegram farm irrigation alerts on this account</span>
             </label>
-
-            <div className="rounded-xl border border-[var(--forest)]/15 bg-white p-3 text-xs text-[var(--ink)]/75 flex flex-wrap items-center justify-between gap-2">
-              <span>To update or verify your farm mobile number with OTP, open your Profile page.</span>
-              <Link href="/profile" className="font-bold text-[var(--forest)] underline">
-                Open Profile →
-              </Link>
-            </div>
           </div>
 
           {/* 5. Collapsible Alert Settings */}
@@ -1129,18 +1176,16 @@ function AlertsInner() {
               )}
             </div>
 
-            <SmsDeliveryChannelBox
-              smsProvider={smsProvider}
-              textbeltStatus={textbeltStatus}
-              twilioStatus={twilioStatus}
-              smsEnabled={settings.sms_enabled}
-              smsPhone={settings.sms_phone ?? ""}
-              smsPhoneMasked={settings.sms_phone_masked}
-              onToggleEnabled={(checked) => setSettings({ ...settings, sms_enabled: checked })}
-              onChangePhone={(val) => {
-                setSettings({ ...settings, sms_phone: val });
-                setTestTarget("farmer");
-              }}
+            <TelegramDeliveryChannelBox
+              telegramStatus={telegramStatus}
+              telegramEnabled={settings.telegram_enabled}
+              connecting={tgConnecting}
+              checkingLink={tgCheckingLink}
+              pendingDeepLink={tgPendingDeepLink}
+              onToggleEnabled={(checked) => setSettings({ ...settings, telegram_enabled: checked })}
+              onConnectTelegram={() => void connectTelegram()}
+              onCheckConnection={() => void checkTelegramConnection()}
+              onDisconnect={() => void disconnectTelegram()}
             />
 
             {/* Modular Email Channel */}
@@ -1149,7 +1194,7 @@ function AlertsInner() {
                 <div className="flex items-center gap-2 font-bold text-sm text-[var(--forest)]">
                   <Mail className="h-4 w-4" />
                   <span>Email (Supervisor)</span>
-                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${smsStatusBadgeClass(emailStatus.state)}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${notificationStatusBadgeClass(emailStatus.state)}`}>
                     {emailBadgeLabel}
                   </span>
                 </div>
@@ -1189,32 +1234,13 @@ function AlertsInner() {
           <div className="card p-5 space-y-4">
             <h2 className="text-lg font-black text-[var(--forest)]">{c.testTitle}</h2>
 
-            {/* Separate Test Recipient Selection for SMS */}
-            <div className="rounded-xl border border-[var(--forest)]/15 bg-[var(--cream)]/60 p-3.5 space-y-2 text-xs">
-              <div className="font-bold text-[var(--forest)]">SMS Test Recipient</div>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="testTarget"
-                  checked={testTarget === "farmer"}
-                  onChange={() => setTestTarget("farmer")}
-                />
-                <span>
-                  Farmer Registered / Field Mobile ({settings.sms_phone?.trim() || farmerPhone.mobileMasked || "Not set"})
-                  {!farmerPhone.mobile_verified && !settings.sms_phone?.trim() && " · Unverified"}
-                </span>
-              </label>
-              {activeTestRecipientConfigured && (
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="testTarget"
-                    checked={testTarget === "authorized_test"}
-                    onChange={() => setTestTarget("authorized_test")}
-                  />
-                  <span>Separate Configured Test Number ({activeTestRecipientMasked})</span>
-                </label>
-              )}
+            <div className="rounded-xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] p-3.5 space-y-1.5 text-xs">
+              <div className="font-bold text-[var(--forest)]">Telegram Recipient</div>
+              <div className="text-[#F2F0E9]">
+                {telegramStatus.linked
+                  ? `Connected: ${telegramStatus.telegramUsername || "Telegram Chat"} (${telegramStatus.chatIdMasked})`
+                  : "Not connected yet — tap Connect Telegram first, press Start in Telegram, then run Test Telegram."}
+              </div>
             </div>
 
             <div className="grid gap-2.5 sm:grid-cols-3">
@@ -1230,11 +1256,11 @@ function AlertsInner() {
               <button
                 type="button"
                 disabled={dispatching || selectedFarmId === ""}
-                onClick={() => setPendingConfirm("test_sms")}
+                onClick={() => setPendingConfirm("test_telegram")}
                 className="btn-outline inline-flex min-h-11 items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm disabled:opacity-50"
               >
-                <MessageSquare className="h-4 w-4" />
-                <span>Send Test SMS</span>
+                <Send className="h-4 w-4" />
+                <span>Send Test Telegram</span>
               </button>
               <button
                 type="button"
@@ -1249,25 +1275,20 @@ function AlertsInner() {
 
             {/* Confirmation before sending */}
             {pendingConfirm && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2.5 text-xs">
-                <div className="font-black text-amber-950">
+              <div className="rounded-xl border border-amber-500/50 bg-amber-950/60 p-4 space-y-2.5 text-xs text-amber-100">
+                <div className="font-black text-[#F2F0E9]">
                   Confirm {formatAlertCodeLabel(pendingConfirm)}
                 </div>
-                <div className="text-amber-900">
+                <div>
                   <b>Selected Recipient:</b> {describeConfirmRecipient(pendingConfirm)}
                 </div>
-                {pendingConfirm === "test_sms" && smsProvider === "textbelt" && (
-                  <p className="text-amber-900">
-                    Textbelt API Note: Accepted requests are logged as &ldquo;accepted (unconfirmed)&rdquo; until carrier delivery is verified via Textbelt&apos;s status API. Shared free keys disable India (+91), and quota=0 keys return an error without faking delivery.
-                  </p>
-                )}
-                {pendingConfirm === "test_sms" && smsProvider === "twilio" && twilioStatus.configured && (
-                  <p className="text-amber-900">
-                    Twilio Trial Note: Unverified destinations return 572002, and custom SMS bodies are blocked on Trial with 572006 unless the Twilio account is upgraded.
+                {pendingConfirm === "test_telegram" && !telegramStatus.linked && (
+                  <p className="text-amber-200">
+                    Your Telegram account is not linked yet. Connecting first ensures the bot knows your chat ID.
                   </p>
                 )}
                 {pendingConfirm === "test_email" && !emailStatus.configured && (
-                  <p className="text-amber-900">
+                  <p className="text-amber-200">
                     Email provider is Not Configured. Sending will accurately log Not Configured without faking email delivery.
                   </p>
                 )}
@@ -1293,8 +1314,8 @@ function AlertsInner() {
               </div>
             )}
 
-            <div className="text-xs text-[var(--ink)]/65">
-              Each channel reports actual upstream responses only — Web Push operates independently even when SMS is restricted by Trial rules or Email is not configured.
+            <div className="text-xs text-[var(--text-secondary)]">
+              Each channel reports actual upstream responses only — Web Push, Telegram Bot (@{telegramStatus.botUsername}), and Email operate independently.
             </div>
           </div>
         </section>
@@ -1304,13 +1325,15 @@ function AlertsInner() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-black text-[var(--forest)]">{c.historyTitle}</h2>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              {(["all", "push", "sms", "email"] as const).map((ch) => (
+              {(["all", "push", "telegram", "email"] as const).map((ch) => (
                 <button
                   key={ch}
                   type="button"
                   onClick={() => setChannelFilter(ch)}
-                  className={`rounded-full px-3 py-1 font-bold uppercase ${
-                    channelFilter === ch ? "bg-[var(--forest)] text-white" : "bg-[var(--cream)] text-[var(--forest)]"
+                  className={`rounded-full border px-3 py-1 font-bold uppercase ${
+                    channelFilter === ch
+                      ? "border-[var(--gold)] bg-[var(--gold)] text-[#17191B]"
+                      : "border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] text-[#F2F0E9]"
                   }`}
                 >
                   {ch}
@@ -1344,7 +1367,6 @@ function AlertsInner() {
           ) : (
             <DeliveryHistoryTable
               logs={visibleLogs}
-              smsProvider={smsProvider}
               expandedLogId={expandedLogId}
               onToggleExpand={setExpandedLogId}
               formatAlertCodeLabel={formatAlertCodeLabel}

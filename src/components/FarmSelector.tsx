@@ -46,15 +46,15 @@ export function FarmSelector<T extends number | string = number>({
 
   return (
     <section
-      className={`rounded-xl border border-[var(--forest)]/15 bg-white p-4 ${className}`.trim()}
+      className={`rounded-xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card)] p-4 shadow-sm ${className}`.trim()}
       aria-label={title}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Tractor className="h-4 w-4 text-[var(--forest)]" />
-          <span className="font-bold text-[var(--forest)]">{title}</span>
+          <Tractor className="h-5 w-5 text-[var(--gold)]" />
+          <span className="text-base font-black text-[var(--text-primary)]">{title}</span>
           {farms.length > 0 && (
-            <span className="rounded-full bg-[var(--leaf-light)] px-2 py-0.5 text-xs font-bold text-[var(--forest)]">
+            <span className="rounded-full bg-[var(--obsidian-card-hi)] border border-[var(--obsidian-border)] px-2.5 py-0.5 text-xs font-extrabold text-[var(--gold)]">
               {farms.length}
             </span>
           )}
@@ -63,7 +63,7 @@ export function FarmSelector<T extends number | string = number>({
           <button
             type="button"
             onClick={() => onSelect(null)}
-            className="text-xs font-semibold text-[var(--forest)] hover:underline"
+            className="rounded-lg border border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] px-2.5 py-1 text-xs font-bold text-[var(--gold)] hover:border-[var(--gold)]"
           >
             Clear selection
           </button>
@@ -71,15 +71,15 @@ export function FarmSelector<T extends number | string = number>({
       </div>
 
       {loading ? (
-        <p className="rounded-lg bg-[var(--leaf-light)] p-3 text-xs font-semibold text-[var(--forest)]">
+        <p className="rounded-lg bg-[var(--obsidian-card-hi)] border border-[var(--obsidian-border)] p-3 text-sm font-bold text-[var(--text-primary)]">
           Loading farms…
         </p>
       ) : farms.length === 0 ? (
-        <p className="rounded-lg bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+        <p className="rounded-lg bg-amber-950/40 border border-amber-500/40 p-3 text-sm font-bold text-amber-200">
           {emptyText}
         </p>
       ) : (
-        <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+        <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
           {farms.map((f, idx) => {
             const sel = hasSelection && String(selectedFarmId) === String(f.id);
             const sub = f.crop_name || f.subtitle || "—";
@@ -92,26 +92,26 @@ export function FarmSelector<T extends number | string = number>({
                   if (sel && allowDeselect) onSelect(null);
                   else onSelect(f.id as T);
                 }}
-                className={`flex flex-col items-center gap-1 rounded-lg border px-3 py-2.5 text-center text-sm transition-colors ${
+                className={`flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-xl border px-3.5 py-3 text-center transition-colors cursor-pointer ${
                   sel
-                    ? "border-[var(--forest)] bg-[var(--forest)] text-white shadow-sm"
-                    : "border-[var(--forest)]/15 bg-white text-[var(--ink)]/85 hover:bg-[var(--cream)]/60"
+                    ? "border-[var(--gold)] bg-[var(--gold)] text-[#17191B] shadow-md"
+                    : "border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] text-[#F2F0E9] hover:border-[var(--gold)] hover:bg-[#323639]"
                 }`}
               >
-                <div className="w-full truncate font-semibold">
+                <div className={`w-full truncate text-sm font-extrabold ${sel ? "text-[#17191B]" : "text-[#F2F0E9]"}`}>
                   {f.farm_name || "Farm"}
                 </div>
                 <div
-                  className={`w-full truncate text-xs ${
-                    sel ? "text-white/85" : "text-[var(--ink)]/60"
+                  className={`w-full truncate text-xs font-bold ${
+                    sel ? "text-[#17191B]/90" : "text-[#D8BA80]"
                   }`}
                 >
                   {sub}
                 </div>
                 {f.location && (
                   <div
-                    className={`w-full truncate text-[11px] ${
-                      sel ? "text-white/70" : "text-[var(--ink)]/45"
+                    className={`w-full truncate text-xs font-medium ${
+                      sel ? "text-[#17191B]/80" : "text-[#D0D1CB]"
                     }`}
                   >
                     {f.location}

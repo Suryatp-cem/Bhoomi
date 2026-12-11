@@ -91,7 +91,7 @@ export default function RegisterPage() {
           <div className="inline-flex items-center rounded-full bg-[var(--leaf-light)] px-3 py-1 text-xs font-extrabold tracking-wide text-[var(--leaf)]">1 / 3</div>
           <h1 className="mt-3 text-2xl font-black text-[var(--forest)] sm:text-3xl">{t.register.title}</h1>
           <p className="mt-1.5 text-sm text-[var(--ink)]/70 leading-relaxed">{t.register.intro}</p>
-          <p className="mt-3 rounded-xl border border-[var(--leaf)]/10 bg-gradient-to-r from-[var(--leaf-light)] to-white p-3 text-xs font-semibold text-[var(--forest)]">
+          <p className="mt-3 rounded-xl border border-[var(--obsidian-border)] bg-[var(--obsidian-card-hi)] p-3 text-xs font-semibold text-[#F2F0E9]">
             {(t.register as { dbNote?: string }).dbNote || "Your details are saved in the BHOOMI database. Password is stored securely (hashed), not as plain text."}
           </p>
           {formError && (
