@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Calendar, CheckCircle2, Cloud, Droplets, Radio, Thermometer, Tractor, Activity } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { DashboardExtras } from "@/components/DashboardExtras";
 import { FarmSelector } from "@/components/FarmSelector";
 import { SarvamSpeakButton } from "@/components/SarvamVoiceControls";
 import { useI18n } from "@/lib/i18n";
@@ -260,8 +259,6 @@ function Dash() {
             </div>
           </div>
         </section>
-
-        <DashboardExtras hasFarm={!dataLoading && (!!farm || farmRecords.length > 0) && !needsSelection} farmRecordId={selectedRecordId} />
       </div>
     </AppShell>
   );
