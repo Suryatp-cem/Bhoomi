@@ -432,7 +432,10 @@ function AlertsInner() {
         setErrorMsg(err);
         return { ok: false, error: err };
       }
-      const perm = await Notification.requestPermission();
+      const perm = await Promise.race([
+        Notification.requestPermission(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Notification permission prompt timed out. Check Chrome's address bar for the notification prompt.")), 15000)),
+      ]);
       if (perm !== "granted") {
         const err = "Browser notification permission was not granted. Allow notifications in Chrome site settings (not Incognito) and try again.";
         setErrorMsg(err);
@@ -456,10 +459,13 @@ function AlertsInner() {
       const fresh = await swReg.pushManager.getSubscription();
       const sub =
         fresh ??
-        (await swReg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(activeVapidKey),
-        }));
+        (await Promise.race([
+          swReg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(activeVapidKey),
+          }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Browser push registration timed out. Ensure Chrome is not blocking Google Push Service (FCM).")), 12000)),
+        ]));
 
       const res = await fetch("/api/notifications/push-subscribe", {
         method: "POST",
