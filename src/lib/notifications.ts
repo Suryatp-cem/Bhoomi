@@ -40,6 +40,12 @@ const RUNTIME_NOTIF_KEYS = new Set([
   "SMTP_FROM_EMAIL",
   "GMAIL_USER",
   "GMAIL_APP_PASSWORD",
+  "GMAIL_WEBHOOK_URL",
+  "GMAIL_WEBHOOK_SECRET",
+  "EMAIL_WEBHOOK_URL",
+  "EMAIL_WEBHOOK_SECRET",
+  "BREVO_API_KEY",
+  "BREVO_FROM_EMAIL",
 ]);
 
 export function getRuntimeNotificationEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -1468,10 +1474,46 @@ export function getSmtpConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv
   };
 }
 
+export interface EmailWebhookConfigStatus {
+  configured: boolean;
+  webhookUrl: string;
+  secret: string;
+  fromEmailMasked: string | null;
+  error: string | null;
+}
+
+export function getEmailWebhookConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): EmailWebhookConfigStatus {
+  const webhookUrl = cleanEnvVal(env.GMAIL_WEBHOOK_URL || env.EMAIL_WEBHOOK_URL);
+  const secret = cleanEnvVal(env.GMAIL_WEBHOOK_SECRET || env.EMAIL_WEBHOOK_SECRET);
+  const senderHint = cleanEnvVal(env.SMTP_USER || env.GMAIL_USER);
+  let validUrl = false;
+  if (webhookUrl) {
+    try {
+      const parsed = new URL(webhookUrl);
+      validUrl = parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      validUrl = false;
+    }
+  }
+  const configured = Boolean(webhookUrl && validUrl);
+  return {
+    configured,
+    webhookUrl,
+    secret,
+    fromEmailMasked: maskEmail(senderHint) || (configured ? "Apps Script HTTPS" : null),
+    error: !webhookUrl
+      ? "Missing GMAIL_WEBHOOK_URL (Google Apps Script Web App URL)."
+      : !validUrl
+        ? "GMAIL_WEBHOOK_URL must be a valid https:// URL."
+        : null,
+  };
+}
+
 export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): EmailProviderConfig {
-  const providerRaw = (env.EMAIL_PROVIDER || "").trim().toLowerCase();
+  const providerRaw = cleanEnvVal(env.EMAIL_PROVIDER).toLowerCase();
   const resendCfg = getResendConfig(env);
   const smtpCfg = getSmtpConfig(env);
+  const webhookCfg = getEmailWebhookConfig(env);
 
   if (providerRaw === "none" || providerRaw === "disabled") {
     return {
@@ -1480,6 +1522,40 @@ export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotifi
       providerLabel: "Not Configured",
       fromEmailMasked: null,
       error: "Transactional email provider is not configured.",
+    };
+  }
+
+  if (providerRaw === "webhook" || providerRaw === "gmail_webhook" || providerRaw === "apps_script") {
+    if (webhookCfg.configured) {
+      return {
+        configured: true,
+        provider: "webhook",
+        providerLabel: "Gmail HTTPS Relay",
+        fromEmailMasked: webhookCfg.fromEmailMasked,
+        error: null,
+      };
+    }
+    return {
+      configured: false,
+      provider: providerRaw,
+      providerLabel: "Gmail HTTPS Relay (Not Configured)",
+      fromEmailMasked: null,
+      error: webhookCfg.error || "Set GMAIL_WEBHOOK_URL to connect Gmail HTTPS Relay.",
+    };
+  }
+
+  // Prefer HTTPS Gmail Apps Script relay automatically over blocked SMTP or Resend sandbox
+  if (
+    (!providerRaw || providerRaw === "resend" || providerRaw === "gmail" || providerRaw === "smtp") &&
+    webhookCfg.configured &&
+    (!resendCfg.configured || resendCfg.fromEmail.toLowerCase() === "onboarding@resend.dev" || providerRaw === "gmail")
+  ) {
+    return {
+      configured: true,
+      provider: "webhook",
+      providerLabel: "Gmail HTTPS Relay",
+      fromEmailMasked: webhookCfg.fromEmailMasked,
+      error: null,
     };
   }
 
@@ -1790,10 +1866,13 @@ export async function sendSmtpEmail(
           ? e.responseCode
           : 502;
     const rawMsg = e?.message || "SMTP send failed";
+    const isTimeout = /timeout|timed out|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(rawMsg) || e?.code === "ETIMEDOUT";
     const detail =
       httpStatus === 401
         ? `${cfg.providerLabel} authentication failed (535). Verify SMTP_USER and Gmail App Password (SMTP_PASS).`
-        : `${cfg.providerLabel} error: ${rawMsg}`;
+        : isTimeout
+          ? `${cfg.providerLabel} connection timed out (Render Free tier blocks outbound SMTP ports 25/465/587). Use GMAIL_WEBHOOK_URL (free Google Apps Script over HTTPS) instead.`
+          : `${cfg.providerLabel} error: ${rawMsg}`;
     return {
       channel: "email",
       alertCode: "email",
@@ -1804,6 +1883,107 @@ export async function sendSmtpEmail(
       recipient,
       provider: "smtp",
       detail: detail.slice(0, 300),
+    };
+  }
+}
+
+export async function sendWebhookEmail(
+  toEmail: string | null | undefined,
+  subject: string,
+  textBody: string,
+  htmlBody?: string,
+  env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()
+): Promise<ChannelDispatchOutcome> {
+  const cfg = getEmailWebhookConfig(env);
+  const recipient = (toEmail || "").trim();
+
+  if (!cfg.configured) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "not_configured",
+      deliveryStatus: "not_configured",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      provider: "webhook",
+      detail: `Not Configured — ${cfg.error || "Set GMAIL_WEBHOOK_URL."}`,
+    };
+  }
+  if (!isValidEmail(recipient)) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "skipped",
+      deliveryStatus: "skipped",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      provider: "webhook",
+      detail: "No valid supervisor email configured for this field.",
+    };
+  }
+
+  try {
+    const res = await fetch(cfg.webhookUrl, {
+      method: "POST",
+      redirect: "follow",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({
+        to: recipient,
+        subject,
+        text: textBody,
+        html: htmlBody || undefined,
+        secret: cfg.secret || undefined,
+      }),
+    });
+    const rawText = await res.text().catch(() => "");
+    let parsed: { ok?: boolean; error?: string; message?: string } | null = null;
+    try {
+      parsed = rawText ? (JSON.parse(rawText) as { ok?: boolean; error?: string; message?: string }) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!res.ok || (parsed && parsed.ok === false)) {
+      const errMsg = parsed?.error || parsed?.message || rawText.slice(0, 180) || `HTTP ${res.status}`;
+      return {
+        channel: "email",
+        alertCode: "email",
+        status: "failed",
+        deliveryStatus: "failed",
+        twilioSid: null,
+        httpStatus: res.status || 502,
+        recipient,
+        provider: "webhook",
+        detail: `Gmail HTTPS Relay error: ${errMsg}`.slice(0, 300),
+      };
+    }
+
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "sent",
+      deliveryStatus: "accepted",
+      twilioSid: null,
+      httpStatus: res.status || 200,
+      recipient,
+      provider: "webhook",
+      detail: `HTTP ${res.status || 200} — Accepted by Gmail HTTPS Relay`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Gmail HTTPS Relay request failed";
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "failed",
+      deliveryStatus: "failed",
+      twilioSid: null,
+      httpStatus: 502,
+      recipient,
+      provider: "webhook",
+      detail: `Gmail HTTPS Relay error: ${msg}`.slice(0, 300),
     };
   }
 }
@@ -1829,6 +2009,10 @@ export async function sendTransactionalEmail(
       recipient: recipient || null,
       detail: `Not Configured — ${providerCfg.error || "Transactional email provider is not connected."}`,
     };
+  }
+
+  if (providerCfg.provider === "webhook") {
+    return sendWebhookEmail(toEmail, subject, textBody, htmlBody, env);
   }
 
   if (providerCfg.provider === "smtp") {

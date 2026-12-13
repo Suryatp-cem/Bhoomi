@@ -10,6 +10,7 @@ import {
   getEmailProviderConfig,
   getResendConfig,
   getSmtpConfig,
+  getEmailWebhookConfig,
   getSmsProviderName,
   getTextbeltConfig,
   getTwilioConfig,
@@ -18,6 +19,7 @@ import {
   mapTwilioErrorMessage,
   sendResendEmail,
   sendSmtpEmail,
+  sendWebhookEmail,
   sendTextbeltSms,
   sendTransactionalEmail,
   sendTwilioSms,
@@ -466,5 +468,39 @@ describe("Multi-channel Alert Thresholds & Delivery", () => {
     expect(mixedProvider.configured).toBe(true);
     expect(mixedProvider.provider).toBe("smtp");
     expect(mixedProvider.providerLabel).toBe("Gmail SMTP");
+
+    // HTTPS Google Apps Script relay takes priority on Render Free tier and works over port 443
+    const webhookEnv: NodeJS.ProcessEnv = {
+      ...mixedEnv,
+      GMAIL_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbTestRelay/exec",
+      GMAIL_WEBHOOK_SECRET: "sec_123",
+    };
+    const webhookCfg = getEmailWebhookConfig(webhookEnv);
+    expect(webhookCfg.configured).toBe(true);
+    const webhookProvider = getEmailProviderConfig(webhookEnv);
+    expect(webhookProvider.configured).toBe(true);
+    expect(webhookProvider.provider).toBe("webhook");
+    expect(webhookProvider.providerLabel).toBe("Gmail HTTPS Relay");
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    const webhookRes = await sendWebhookEmail(
+      "farmer2@example.com",
+      "[BHOOMI] Alert",
+      "Water needed",
+      "<p>Water needed</p>",
+      webhookEnv
+    );
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://script.google.com/macros/s/AKfycbTestRelay/exec",
+      expect.objectContaining({ method: "POST" })
+    );
+    expect(webhookRes.status).toBe("sent");
+    expect(webhookRes.recipient).toBe("farmer2@example.com");
+    expect(webhookRes.provider).toBe("webhook");
   });
 });

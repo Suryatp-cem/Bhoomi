@@ -76,3 +76,7 @@ services:
         sync: false # Gmail 16-character App Password or SMTP password
       - key: SMTP_FROM_EMAIL
         sync: false # Optional sender email override
+      - key: GMAIL_WEBHOOK_URL
+        sync: false # Google Apps Script Web App URL (HTTPS port 443 — works on Render Free tier!)
+      - key: GMAIL_WEBHOOK_SECRET
+        sync: false # Optional shared secret checked by your Apps Script doPost()

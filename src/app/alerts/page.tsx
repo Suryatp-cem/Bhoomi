@@ -593,6 +593,15 @@ function AlertsInner() {
       if (mode === "test_push" && (!pushSubscribed || needsResubscribe || pushStatus.subscriptionCount === 0)) {
         const subscribedOk = await subscribePush(needsResubscribe);
         if (!subscribedOk) return;
+      } else if (
+        mode === "evaluate" &&
+        settings.push_enabled &&
+        pushSupported &&
+        (!pushSubscribed || needsResubscribe || pushStatus.subscriptionCount === 0) &&
+        typeof Notification !== "undefined" &&
+        Notification.permission !== "denied"
+      ) {
+        await subscribePush(needsResubscribe);
       }
       const res = await fetch("/api/notifications/dispatch", {
         method: "POST",
