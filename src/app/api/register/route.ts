@@ -49,7 +49,10 @@ export async function POST(req: Request) {
       ]
     );
     const farmerId = row?.id as number;
-    await createSession({ farmerId, name: String(name).trim(), mobile: normalizedMobile });
+    await createSession(
+      { farmerId, name: String(name).trim(), mobile: normalizedMobile },
+      { onboarding: true }
+    );
     return NextResponse.json({ ok: true, farmerId, name: String(name).trim(), mobile: normalizedMobile });
   } catch {
     return NextResponse.json({ ok: false, error: "server" }, { status: 500 });

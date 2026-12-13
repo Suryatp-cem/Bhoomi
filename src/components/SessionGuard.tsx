@@ -26,7 +26,7 @@ export function SessionGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const verify = async () => {
       try {
         const res = await fetch("/api/me", { cache: "no-store" });
         if (cancelled) return;
@@ -50,8 +50,16 @@ export function SessionGuard({ children }: { children: React.ReactNode }) {
       } finally {
         if (!cancelled) setChecking(false);
       }
-    })();
-    return () => { cancelled = true; };
+    };
+    void verify();
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void verify();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, [router]);
 
   if (checking || !ok) {

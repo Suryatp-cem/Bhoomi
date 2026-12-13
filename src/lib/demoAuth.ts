@@ -3,16 +3,23 @@ const KEY = "bhoomi_auth";
 
 export function setAuthUser(u: AuthUser) {
   if (typeof window !== "undefined") {
-    localStorage.setItem(KEY, JSON.stringify(u));
+    window.sessionStorage.setItem(KEY, JSON.stringify(u));
+    window.localStorage.removeItem(KEY);
     window.dispatchEvent(new Event("bhoomi-auth-updated"));
   }
 }
 export function getAuthUser(): AuthUser | null {
   if (typeof window === "undefined") return null;
-  try { const v = localStorage.getItem(KEY); return v ? JSON.parse(v) : null; } catch { return null; }
+  try {
+    const v = window.sessionStorage.getItem(KEY) ?? window.localStorage.getItem(KEY);
+    return v ? JSON.parse(v) : null;
+  } catch {
+    return null;
+  }
 }
 export function clearAuth() {
   if (typeof window !== "undefined") {
+    window.sessionStorage.removeItem(KEY);
     localStorage.removeItem(KEY);
     window.sessionStorage.removeItem("bhoomi_session_verified_at");
     window.dispatchEvent(new Event("bhoomi-auth-cleared"));

@@ -2,7 +2,6 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 
 const COOKIE_NAME = "bhoomi_session";
-const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days
 
 function getSecret(): Uint8Array {
   const s = process.env.AUTH_SECRET;
@@ -59,20 +58,24 @@ export interface SessionFarmer {
   mobile: string;
 }
 
-export async function createSession(farmer: SessionFarmer): Promise<string> {
+export async function createSession(
+  farmer: SessionFarmer,
+  options?: { onboarding?: boolean }
+): Promise<string> {
   const SECRET = getSecret();
-  const token = await new SignJWT({ farmer })
+  const isOnboarding = Boolean(options?.onboarding);
+  const token = await new SignJWT({ farmer, onboarding: isOnboarding })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime(isOnboarding ? "2h" : "12h")
     .sign(SECRET);
 
   const cookieStore = await cookies();
+  // Session cookie (no maxAge) so closing the browser/web app automatically logs out.
   cookieStore.set(COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
-    maxAge: SESSION_MAX_AGE,
     path: "/",
   });
 

@@ -171,7 +171,7 @@ function Page() {
       if (isOnboarding) {
         await fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {});
         clearAuth();
-        window.location.assign("/login?registered=1");
+        window.location.replace("/login?registered=1");
         return;
       }
       setDone(true);
@@ -187,7 +187,7 @@ function Page() {
     try {
       await fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {});
       clearAuth();
-      window.location.assign("/login?registered=1");
+      window.location.replace("/login?registered=1");
     } finally {
       setBusy(false);
     }

@@ -101,11 +101,12 @@ function Page() {
         setFormError("Could not save farm details. Make sure the server is running.");
         return;
       }
+      if (isOnboarding) {
+        window.location.replace("/sensor-registration?onboarding=1");
+        return;
+      }
       setSuccess(j.geocoded ? "Farm details saved and location coordinates resolved for weather." : "Farm details saved successfully. If weather cannot detect your location automatically, enter latitude/longitude below.");
       await refreshFarms(recordId ? Number(recordId) : undefined);
-      if (isOnboarding) {
-        window.location.assign("/sensor-registration?onboarding=1");
-      }
     } catch {
       setFormError("Network/server error. Make sure the BHOOMI app server is running.");
     } finally {
