@@ -668,7 +668,7 @@ function AlertsInner() {
       ? "Failed"
       : "Working";
   const pushSummary = !pushStatus.configured
-    ? "Server VAPID keys missing."
+    ? (pushStatus.error || "Server VAPID keys missing.")
     : pushSubscribed
       ? `Active (${pushStatus.subscriptionCount} device${pushStatus.subscriptionCount === 1 ? "" : "s"}).`
       : "Ready — enable Push on this browser.";
@@ -1104,13 +1104,15 @@ function AlertsInner() {
                 />
               </div>
               <div className="text-xs text-[var(--ink)]/70">
-                {!pushSupported
-                  ? "Push API is not supported on this browser."
-                  : pushSubscribed
-                    ? needsResubscribe
-                      ? "Browser subscription needs refresh."
-                      : "This browser is subscribed for background push alerts."
-                    : "Browser not subscribed yet."}
+                {!pushStatus.configured
+                  ? (pushStatus.error || "Server VAPID keys missing (set NEXT_PUBLIC_VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY on the server).")
+                  : !pushSupported
+                    ? "Push API is not supported on this browser."
+                    : pushSubscribed
+                      ? needsResubscribe
+                        ? "Browser subscription needs refresh."
+                        : "This browser is subscribed for background push alerts."
+                      : "Browser not subscribed yet."}
               </div>
               {pushSupported && (
                 <div className="flex flex-wrap gap-2">
@@ -1177,14 +1179,18 @@ function AlertsInner() {
               </div>
               <input
                 type="email"
-                placeholder="Supervisor email address"
+                placeholder="Enter recipient email address (e.g. name@gmail.com)"
                 className="field text-xs sm:text-sm"
                 value={settings.supervisor_email ?? ""}
                 onChange={(e) => setSettings({ ...settings, supervisor_email: e.target.value })}
               />
-              {!emailStatus.configured && (
+              {emailStatus.configured ? (
+                <p className="text-[11px] text-[var(--ink)]/70">
+                  Sends via <b>{emailStatus.providerLabel}</b> ({emailStatus.fromEmailMasked || "ready"}) to whichever email address you enter above.
+                </p>
+              ) : (
                 <p className="text-[11px] text-[var(--ink)]/65">
-                  Email provider is currently Not Configured on the server. Delivery will not be faked until a supported provider is connected.
+                  {emailStatus.error || "Email provider is currently Not Configured on the server."}
                 </p>
               )}
             </div>
@@ -1243,7 +1249,11 @@ function AlertsInner() {
             </div>
 
             {/* Confirmation before sending */}
-            {pendingConfirm && (
+            {pendingConfirm && (() => {
+              const trimmedEmail = (settings.supervisor_email || "").trim();
+              const emailReady = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail);
+              const sendBlocked = pendingConfirm === "test_email" && !emailReady;
+              return (
               <div className="rounded-xl border border-amber-500/50 bg-amber-950/60 p-4 space-y-2.5 text-xs text-amber-100">
                 <div className="font-black text-[#F2F0E9]">
                   Confirm {formatAlertCodeLabel(pendingConfirm)}
@@ -1251,6 +1261,25 @@ function AlertsInner() {
                 <div>
                   <b>Selected Recipient:</b> {describeConfirmRecipient(pendingConfirm)}
                 </div>
+                {pendingConfirm === "test_email" && (
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold text-amber-200">
+                      Recipient Email Address (send to any email):
+                      <input
+                        type="email"
+                        placeholder="Enter recipient email (e.g. name@gmail.com)"
+                        className="field mt-1 text-xs"
+                        value={settings.supervisor_email ?? ""}
+                        onChange={(e) => setSettings({ ...settings, supervisor_email: e.target.value })}
+                      />
+                    </label>
+                    {!emailReady && (
+                      <p className="text-amber-200">
+                        Enter a valid recipient email address above to avoid a Skipped delivery.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {pendingConfirm === "test_telegram" && !telegramStatus.linked && (
                   <p className="text-amber-200">
                     Your Telegram account is not linked yet. Connecting first ensures the bot knows your chat ID.
@@ -1258,13 +1287,13 @@ function AlertsInner() {
                 )}
                 {pendingConfirm === "test_email" && !emailStatus.configured && (
                   <p className="text-amber-200">
-                    Email provider is Not Configured. Sending will accurately log Not Configured without faking email delivery.
+                    Email provider is Not Configured on the server. Set EMAIL_PROVIDER=gmail with SMTP_USER &amp; SMTP_PASS (Gmail App Password), or configure Resend.
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
-                    disabled={dispatching}
+                    disabled={dispatching || sendBlocked}
                     onClick={() => void runDispatch(pendingConfirm)}
                     className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs disabled:opacity-50"
                   >
@@ -1281,7 +1310,8 @@ function AlertsInner() {
                   </button>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             <div className="text-xs text-[var(--text-secondary)]">
               Each channel reports actual upstream responses only — Web Push, Telegram Bot (@{telegramStatus.botUsername}), and Email operate independently.

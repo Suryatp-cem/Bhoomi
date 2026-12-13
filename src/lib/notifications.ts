@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import * as webpush from "web-push";
 import twilio from "twilio";
 import { Resend } from "resend";
+import nodemailer from "nodemailer";
 import { execute, query, queryOne } from "@/lib/db";
 import { normalizeMobileE164 } from "@/lib/validation";
 import {
@@ -31,6 +32,14 @@ const RUNTIME_NOTIF_KEYS = new Set([
   "RESEND_API_KEY",
   "RESEND_FROM_EMAIL",
   "VERIFIED_FROM_EMAIL",
+  "SMTP_HOST",
+  "SMTP_PORT",
+  "SMTP_SECURE",
+  "SMTP_USER",
+  "SMTP_PASS",
+  "SMTP_FROM_EMAIL",
+  "GMAIL_USER",
+  "GMAIL_APP_PASSWORD",
 ]);
 
 export function getRuntimeNotificationEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -1319,9 +1328,70 @@ export interface EmailProviderConfig {
   error: string | null;
 }
 
+export interface SmtpConfigStatus {
+  configured: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  fromEmail: string;
+  fromEmailMasked: string | null;
+  providerLabel: string;
+  error: string | null;
+}
+
+export function getSmtpConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): SmtpConfigStatus {
+  const providerRaw = (env.EMAIL_PROVIDER || "").trim().toLowerCase();
+  const user = (env.SMTP_USER || env.GMAIL_USER || "").trim();
+  const rawPass = (env.SMTP_PASS || env.GMAIL_APP_PASSWORD || "").trim();
+  const defaultGmailHost =
+    providerRaw === "gmail" || Boolean(env.GMAIL_USER) || user.toLowerCase().endsWith("@gmail.com")
+      ? "smtp.gmail.com"
+      : "";
+  const host = (env.SMTP_HOST || defaultGmailHost).trim();
+  const isGmail = host.toLowerCase().includes("gmail.com") || providerRaw === "gmail";
+  const pass = isGmail && /^[a-z]{4}(\s+[a-z]{4}){3}$/i.test(rawPass) ? rawPass.replace(/\s+/g, "") : rawPass;
+
+  const parsedPort = Number((env.SMTP_PORT || "").trim());
+  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : isGmail ? 465 : 587;
+  const secureRaw = (env.SMTP_SECURE || "").trim().toLowerCase();
+  const secure = secureRaw === "true" ? true : secureRaw === "false" ? false : port === 465;
+
+  const fromEmail = (env.SMTP_FROM_EMAIL || user).trim();
+  const missing: string[] = [];
+  if (!host) missing.push("SMTP_HOST");
+  if (!user) missing.push("SMTP_USER (or GMAIL_USER)");
+  if (!pass) missing.push("SMTP_PASS (or GMAIL_APP_PASSWORD)");
+
+  const validFrom = !fromEmail || isValidEmail(fromEmail);
+  const configured = missing.length === 0 && Boolean(fromEmail) && validFrom;
+  const providerLabel = isGmail ? "Gmail SMTP" : "SMTP";
+  const error =
+    missing.length > 0
+      ? `Missing ${missing.join(", ")} in environment variables.`
+      : !validFrom
+        ? "SMTP_FROM_EMAIL / SMTP_USER is not a valid email address."
+        : null;
+
+  return {
+    configured,
+    host,
+    port,
+    secure,
+    user,
+    pass,
+    fromEmail,
+    fromEmailMasked: maskEmail(fromEmail),
+    providerLabel,
+    error,
+  };
+}
+
 export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): EmailProviderConfig {
   const providerRaw = (env.EMAIL_PROVIDER || "").trim().toLowerCase();
   const resendCfg = getResendConfig(env);
+  const smtpCfg = getSmtpConfig(env);
 
   if (providerRaw === "none" || providerRaw === "disabled") {
     return {
@@ -1330,6 +1400,35 @@ export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotifi
       providerLabel: "Not Configured",
       fromEmailMasked: null,
       error: "Transactional email provider is not configured.",
+    };
+  }
+
+  if (providerRaw === "smtp" || providerRaw === "gmail") {
+    if (smtpCfg.configured) {
+      return {
+        configured: true,
+        provider: "smtp",
+        providerLabel: smtpCfg.providerLabel,
+        fromEmailMasked: smtpCfg.fromEmailMasked,
+        error: null,
+      };
+    }
+    return {
+      configured: false,
+      provider: providerRaw,
+      providerLabel: `${smtpCfg.providerLabel} (Not Configured)`,
+      fromEmailMasked: null,
+      error: smtpCfg.error || `Set SMTP_USER and SMTP_PASS (Gmail App Password) to connect ${providerRaw}.`,
+    };
+  }
+
+  if (!providerRaw && smtpCfg.configured) {
+    return {
+      configured: true,
+      provider: "smtp",
+      providerLabel: smtpCfg.providerLabel,
+      fromEmailMasked: smtpCfg.fromEmailMasked,
+      error: null,
     };
   }
 
@@ -1477,15 +1576,20 @@ export async function sendResendEmail(
     const httpStatus = resp?.data?.id ? 200 : 500;
     const error = (resp as { error?: { message?: string } })?.error;
     if (error) {
+      const msg = error.message || "Resend rejected the email.";
+      const isSandboxRestriction = /only send testing emails to your own email|verify a domain/i.test(msg);
       return {
         channel: "email",
         alertCode: "email",
         status: "failed",
         deliveryStatus: "failed",
         twilioSid: null,
-        httpStatus: 400,
+        httpStatus: isSandboxRestriction ? 403 : 400,
         recipient,
-        detail: `Resend error: ${error.message}`.slice(0, 300),
+        provider: "resend",
+        detail: isSandboxRestriction
+          ? `Resend sandbox restriction: ${msg} To send to any email address entered here, verify a domain in Resend OR configure EMAIL_PROVIDER=gmail with SMTP_USER and SMTP_PASS (Gmail App Password).`.slice(0, 350)
+          : `Resend error: ${msg}`.slice(0, 300),
       };
     }
     return {
@@ -1496,6 +1600,7 @@ export async function sendResendEmail(
       twilioSid: null,
       httpStatus,
       recipient,
+      provider: "resend",
       detail: `HTTP ${httpStatus} — Accepted by Resend`,
     };
   } catch (err) {
@@ -1532,12 +1637,106 @@ export async function sendResendEmail(
   }
 }
 
+export async function sendSmtpEmail(
+  toEmail: string | null | undefined,
+  subject: string,
+  textBody: string,
+  htmlBody?: string,
+  env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()
+): Promise<ChannelDispatchOutcome> {
+  const cfg = getSmtpConfig(env);
+  const recipient = (toEmail || "").trim();
+
+  if (!cfg.configured) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "not_configured",
+      deliveryStatus: "not_configured",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      provider: "smtp",
+      detail: `Not Configured — ${cfg.error || "Set SMTP_USER and SMTP_PASS (Gmail App Password)."}`,
+    };
+  }
+  if (!isValidEmail(recipient)) {
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "skipped",
+      deliveryStatus: "skipped",
+      twilioSid: null,
+      httpStatus: null,
+      recipient: recipient || null,
+      provider: "smtp",
+      detail: "No valid supervisor email configured for this field.",
+    };
+  }
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      auth: { user: cfg.user, pass: cfg.pass },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
+    const info = await transporter.sendMail({
+      from: `BHOOMI Smart Irrigation <${cfg.fromEmail}>`,
+      to: recipient,
+      subject,
+      text: textBody,
+      html: htmlBody,
+    });
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "sent",
+      deliveryStatus: "accepted",
+      twilioSid: null,
+      httpStatus: 250,
+      recipient,
+      provider: "smtp",
+      detail: `Accepted by ${cfg.providerLabel}${info?.messageId ? ` (${info.messageId})` : ""}`.slice(0, 300),
+    };
+  } catch (err) {
+    const e = err as { code?: string; responseCode?: number; message?: string };
+    const httpStatus =
+      e?.code === "EAUTH" || e?.responseCode === 535
+        ? 401
+        : typeof e?.responseCode === "number" && e.responseCode >= 400
+          ? e.responseCode
+          : 502;
+    const rawMsg = e?.message || "SMTP send failed";
+    const detail =
+      httpStatus === 401
+        ? `${cfg.providerLabel} authentication failed (535). Verify SMTP_USER and Gmail App Password (SMTP_PASS).`
+        : `${cfg.providerLabel} error: ${rawMsg}`;
+    return {
+      channel: "email",
+      alertCode: "email",
+      status: "failed",
+      deliveryStatus: "failed",
+      twilioSid: null,
+      httpStatus,
+      recipient,
+      provider: "smtp",
+      detail: detail.slice(0, 300),
+    };
+  }
+}
+
 export async function sendTransactionalEmail(
   toEmail: string | null | undefined,
   subject: string,
-  textBody: string
+  textBody: string,
+  htmlBody?: string,
+  env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()
 ): Promise<ChannelDispatchOutcome> {
-  const providerCfg = getEmailProviderConfig();
+  const providerCfg = getEmailProviderConfig(env);
   const recipient = (toEmail || "").trim();
 
   if (!providerCfg.configured) {
@@ -1553,8 +1752,12 @@ export async function sendTransactionalEmail(
     };
   }
 
+  if (providerCfg.provider === "smtp") {
+    return sendSmtpEmail(toEmail, subject, textBody, htmlBody, env);
+  }
+
   if (providerCfg.provider === "resend") {
-    return sendResendEmail(toEmail, subject, textBody);
+    return sendResendEmail(toEmail, subject, textBody, htmlBody);
   }
 
   return {
@@ -1907,7 +2110,7 @@ export async function evaluateAndDispatchAlertsForField(
 
     if (settings.email_enabled) {
       const emailHtml = buildAlertHtml(input, alert, owner.farmerName);
-      const emailRes = await sendResendEmail(
+      const emailRes = await sendTransactionalEmail(
         settings.supervisor_email,
         `[BHOOMI] ${alert.title}`,
         `${alert.message}\n\nFarm Record ID: ${input.farmRecordId}\nOpen BHOOMI: /alerts`,

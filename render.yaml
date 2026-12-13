@@ -61,8 +61,18 @@ services:
       - key: TELEGRAM_WEBHOOK_SECRET
         sync: false
       - key: EMAIL_PROVIDER
-        value: resend
+        value: resend # Set to gmail (with SMTP_USER + SMTP_PASS) or resend
       - key: RESEND_API_KEY
         sync: false
       - key: RESEND_FROM_EMAIL
         sync: false
+      - key: SMTP_HOST
+        sync: false # Optional: defaults to smtp.gmail.com when EMAIL_PROVIDER=gmail
+      - key: SMTP_PORT
+        sync: false # Optional: 465 (SSL) or 587 (STARTTLS)
+      - key: SMTP_USER
+        sync: false # Gmail / SMTP sender address
+      - key: SMTP_PASS
+        sync: false # Gmail 16-character App Password or SMTP password
+      - key: SMTP_FROM_EMAIL
+        sync: false # Optional sender email override

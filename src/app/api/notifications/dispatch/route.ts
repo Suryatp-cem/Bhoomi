@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { getSessionFarmer } from "@/lib/auth";
 import { execute, query, queryOne } from "@/lib/db";
 import { sanitizeErrorText } from "@/lib/smsUi";
-import { maskTelegramChatId } from "@/lib/telegram";
+import { escapeTelegramHtml, maskTelegramChatId } from "@/lib/telegram";
 import {
   type ChannelDispatchOutcome,
   type DeliveryStatus,
@@ -322,9 +322,25 @@ export async function POST(req: Request) {
       if (shouldRunEmail) {
         const targetEmail = rawEnteredEmail || settings.supervisor_email;
         const emailAlertCode = body.mode === "test_email" ? "test_email" : "test_alert";
-        const emailRes = await sendTransactionalEmail(targetEmail, `[BHOOMI] ${title}`, plainMsg);
+        const testEmailHtml = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:20px;background:#f7faf7;border:1px solid #d1fae5;border-radius:10px">
+          <h2 style="margin:0 0 10px;color:#166534">BHOOMI Farm Alert (TEST)</h2>
+          <p style="margin:0 0 8px">Hello <strong>${escapeTelegramHtml(owner.farmerName)}</strong>,</p>
+          <p style="margin:0 0 8px">Test irrigation alert for your <strong>${escapeTelegramHtml(cropTitle)}</strong> field (<strong>${escapeTelegramHtml(farmTitle)}</strong>).</p>
+          <p style="margin:0 0 12px;color:#475569;font-size:13px">Time: ${escapeTelegramHtml(nowLabel)}</p>
+          <p style="margin:0;font-size:13px;color:#166534">Please check your irrigation schedule in BHOOMI.</p>
+        </div>`;
+        const emailRes = await sendTransactionalEmail(targetEmail, `[BHOOMI] ${title}`, plainMsg, testEmailHtml);
         emailRes.alertCode = emailAlertCode;
         outcomes.push(emailRes);
+        if (rawEnteredEmail) {
+          await execute(
+            `INSERT INTO alert_notification_settings (farmer_id, farm_record_id, supervisor_email, updated_at)
+             VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (farmer_id, farm_record_id)
+             DO UPDATE SET supervisor_email = EXCLUDED.supervisor_email, updated_at = NOW()`,
+            [farmer.farmerId, farmRecordId, rawEnteredEmail]
+          ).catch(() => undefined);
+        }
         await logDelivery(
           farmer.farmerId,
           farmRecordId,

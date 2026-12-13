@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
       "./.venv/**/*",
     ],
   },
-  serverExternalPackages: ["pg", "web-push", "twilio", "@sendgrid/mail"],
+  serverExternalPackages: ["pg", "web-push", "twilio", "@sendgrid/mail", "nodemailer"],
   allowedDevOrigins: ["192.0.0.2", "localhost", "192.168.18.64", "10.129.103.162"],
   async headers() {
     return [

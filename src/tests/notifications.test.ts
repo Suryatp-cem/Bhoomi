@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as webpush from "web-push";
+import nodemailer from "nodemailer";
 import manifest from "../app/manifest";
 import { buildWeeklyWaterSeries } from "../components/WaterUsageRecharts";
 import {
@@ -8,6 +9,7 @@ import {
   formatFarmAlertSms,
   getEmailProviderConfig,
   getResendConfig,
+  getSmtpConfig,
   getSmsProviderName,
   getTextbeltConfig,
   getTwilioConfig,
@@ -15,6 +17,7 @@ import {
   isValidEmail,
   mapTwilioErrorMessage,
   sendResendEmail,
+  sendSmtpEmail,
   sendTextbeltSms,
   sendTransactionalEmail,
   sendTwilioSms,
@@ -392,5 +395,62 @@ describe("Multi-channel Alert Thresholds & Delivery", () => {
     const countryBlocked = await sendTextbeltSms("+919876543210", "BHOOMI alert", process.env);
     expect(countryBlocked.status).toBe("failed");
     expect(countryBlocked.detail).toContain("disabled for this country");
+  });
+
+  it("supports Gmail/SMTP App Password email config and sends to any recipient email entered in UI", async () => {
+    const missing = getSmtpConfig({ NODE_ENV: "test", EMAIL_PROVIDER: "gmail" });
+    expect(missing.configured).toBe(false);
+    expect(missing.error).toContain("SMTP_USER");
+
+    const env: NodeJS.ProcessEnv = {
+      NODE_ENV: "test",
+      EMAIL_PROVIDER: "gmail",
+      SMTP_USER: "bhoomi.alerts@gmail.com",
+      SMTP_PASS: "abcd efgh ijkl mnop",
+    };
+    const cfg = getSmtpConfig(env);
+    expect(cfg.configured).toBe(true);
+    expect(cfg.host).toBe("smtp.gmail.com");
+    expect(cfg.port).toBe(465);
+    expect(cfg.secure).toBe(true);
+    expect(cfg.pass).toBe("abcdefghijklmnop");
+
+    const providerCfg = getEmailProviderConfig(env);
+    expect(providerCfg.configured).toBe(true);
+    expect(providerCfg.provider).toBe("smtp");
+    expect(providerCfg.providerLabel).toBe("Gmail SMTP");
+
+    const sendMailMock = vi.fn().mockResolvedValueOnce({ messageId: "<msg-1@gmail.com>" });
+    const createTransportSpy = vi.spyOn(nodemailer, "createTransport").mockReturnValueOnce({
+      sendMail: sendMailMock,
+    } as unknown as ReturnType<typeof nodemailer.createTransport>);
+
+    const res = await sendTransactionalEmail(
+      "another.farmer@yahoo.com",
+      "[BHOOMI] Test Alert",
+      "Irrigation needed",
+      "<p>Irrigation needed</p>",
+      env
+    );
+    expect(createTransportSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+      })
+    );
+    expect(sendMailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "another.farmer@yahoo.com",
+        subject: "[BHOOMI] Test Alert",
+      })
+    );
+    expect(res.status).toBe("sent");
+    expect(res.deliveryStatus).toBe("accepted");
+    expect(res.recipient).toBe("another.farmer@yahoo.com");
+    expect(res.detail).toContain("Gmail SMTP");
+
+    const skipped = await sendSmtpEmail("", "Subj", "Body", undefined, env);
+    expect(skipped.status).toBe("skipped");
   });
 });
