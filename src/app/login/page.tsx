@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Leaf, Sun, Cloud, Droplet, Sparkles } from "lucide-react";
@@ -7,11 +7,20 @@ import { Brand } from "@/components/Brand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n";
 import { isMobile, required } from "@/lib/validation";
-import { setAuthUser } from "@/lib/demoAuth";
+import { clearAuth, setAuthUser } from "@/lib/demoAuth";
 
 function RegisteredNotice() {
   const searchParams = useSearchParams();
-  if (searchParams.get("registered") !== "1") return null;
+  const isRegistered = searchParams.get("registered") === "1";
+  const reason = searchParams.get("reason");
+  if (!isRegistered && reason !== "idle") return null;
+  if (reason === "idle") {
+    return (
+      <p className="mt-4 rounded-xl border border-amber-500/40 bg-amber-950/40 p-3 text-sm font-semibold text-amber-200">
+        You were logged out automatically after inactivity. Please log in again.
+      </p>
+    );
+  }
   return (
     <p className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-950/40 p-3 text-sm font-semibold text-emerald-200">
       Registration complete! Please log in with your mobile number and password to open your dashboard.
@@ -28,6 +37,11 @@ export default function LoginPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    clearAuth();
+    window.sessionStorage.removeItem("bhoomi_last_activity");
+  }, []);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

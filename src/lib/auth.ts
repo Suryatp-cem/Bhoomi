@@ -2,6 +2,8 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 
 const COOKIE_NAME = "bhoomi_session";
+const ACTIVITY_COOKIE_NAME = "bhoomi_last_active";
+const SESSION_VERSION = 2;
 
 function getSecret(): Uint8Array {
   const s = process.env.AUTH_SECRET;
@@ -64,15 +66,21 @@ export async function createSession(
 ): Promise<string> {
   const SECRET = getSecret();
   const isOnboarding = Boolean(options?.onboarding);
-  const token = await new SignJWT({ farmer, onboarding: isOnboarding })
+  const token = await new SignJWT({ farmer, onboarding: isOnboarding, v: SESSION_VERSION })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(isOnboarding ? "2h" : "12h")
     .sign(SECRET);
 
   const cookieStore = await cookies();
-  // Session cookie (no maxAge) so closing the browser/web app automatically logs out.
+  // Session cookies (no maxAge) so closing the browser/web app automatically logs out.
   cookieStore.set(COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+  });
+  cookieStore.set(ACTIVITY_COOKIE_NAME, String(Date.now()), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -91,6 +99,13 @@ export async function destroySession(): Promise<void> {
     maxAge: 0,
     path: "/",
   });
+  cookieStore.set(ACTIVITY_COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 0,
+    path: "/",
+  });
 }
 
 export async function getSessionFarmer(): Promise<SessionFarmer | null> {
@@ -101,7 +116,9 @@ export async function getSessionFarmer(): Promise<SessionFarmer | null> {
 
   try {
     const { payload } = await jwtVerify(token, SECRET);
-    const farmer = (payload as { farmer: SessionFarmer }).farmer;
+    const typed = payload as { farmer?: SessionFarmer; v?: number };
+    if (typed.v !== SESSION_VERSION) return null;
+    const farmer = typed.farmer;
     if (!farmer || !farmer.farmerId) return null;
     return farmer;
   } catch {
