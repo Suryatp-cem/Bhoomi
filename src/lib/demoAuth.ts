@@ -2,7 +2,10 @@ export type AuthUser = { farmerId: number; name: string; mobile: string };
 const KEY = "bhoomi_auth";
 
 export function setAuthUser(u: AuthUser) {
-  if (typeof window !== "undefined") localStorage.setItem(KEY, JSON.stringify(u));
+  if (typeof window !== "undefined") {
+    localStorage.setItem(KEY, JSON.stringify(u));
+    window.dispatchEvent(new Event("bhoomi-auth-updated"));
+  }
 }
 export function getAuthUser(): AuthUser | null {
   if (typeof window === "undefined") return null;

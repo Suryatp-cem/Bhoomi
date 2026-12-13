@@ -10,11 +10,11 @@ import {
   Clock as ClockIcon, TrendingUp, TrendingDown, RefreshCw, Filter,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
+import { useActiveFarm, type FarmOption } from "@/lib/farmContext";
 import type { Lang } from "@/types";
 import { irrigationUiDict, normalizeDisplayStatus } from "@/translations/irrigationUi";
 import { SessionGuard } from "@/components/SessionGuard";
 import { AppShell } from "@/components/layout/AppShell";
-import { FarmSelector } from "@/components/FarmSelector";
 import { WateringPlanChart } from "@/components/WateringPlanChart";
 import { BhoomiAiChatbot } from "@/components/BhoomiAiChatbot";
 import { SarvamTranslateBar } from "@/components/SarvamVoiceControls";
@@ -24,16 +24,7 @@ import { computeUsableWaterCapacity, localDateYmd } from "@/lib/waterBalance";
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-type FarmRecord = {
-  id: number;
-  farm_name: string;
-  crop_name: string | null;
-  growth_stage: string | null;
-  soil_type: string | null;
-  farm_area: number | null;
-  area_unit: string | null;
-  location: string | null;
-};
+type FarmRecord = FarmOption;
 
 type SensorReading = {
   id: number;
@@ -369,9 +360,7 @@ function initialInputs(): Record<string, string | number | null> {
 function Page() {
   const { lang, setLang, t } = useI18n();
   const ui = irrigationUiDict[lang] ?? irrigationUiDict.en;
-
-  const [farms, setFarms] = useState<FarmRecord[]>([]);
-  const [selectedFarmId, setSelectedFarmId] = useState<number | null>(null);
+  const { farms, selectedFarmId, selectedFarm: primary, loading: farmsLoading } = useActiveFarm();
   const [assessing, setAssessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -384,8 +373,6 @@ function Page() {
 
   const [sensorData, setSensorData] = useState<SensorReading | null>(null);
   const [sensorLoading, setSensorLoading] = useState(false);
-
-  const primary = farms.find((f) => f.id === selectedFarmId) ?? null;
 
   const [irrigationHistory, setIrrigationHistory] = useState<{
     id?: number | null;
@@ -490,20 +477,15 @@ function Page() {
   const [rescheduleTime, setRescheduleTime] = useState<string>("06:00");
 
   // ─────────────────────────────────────────────────────────────────────────
-  // Load farms + check ML health on mount
+  // Check ML health on mount
   // ─────────────────────────────────────────────────────────────────────────
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [cropsRes, mlRes] = await Promise.all([
-          fetch("/api/crop-history", { cache: "no-store" }),
-          fetch("/api/ml/health", { cache: "no-store" }),
-        ]);
-        const j = await cropsRes.json().catch(() => ({}));
+        const mlRes = await fetch("/api/ml/health", { cache: "no-store" });
         const mj = await mlRes.json().catch(() => ({}));
         if (cancelled) return;
-        if (j.ok && Array.isArray(j.crops)) setFarms(j.crops);
         setMlServiceStatus({ ok: mj.ok === true, error: mj.error || undefined });
       } catch { /* ignore */ }
     })();
@@ -810,8 +792,7 @@ function Page() {
     } catch { /* ignore */ }
   }, []);
 
-  const handleSelectFarm = useCallback((farmId: number | null) => {
-    setSelectedFarmId(farmId);
+  const applySelectedFarm = useCallback((farmId: number | null, farmObj: FarmRecord | null) => {
     setResult(null);
     setScheduleResult(null);
     setWeatherData(null);
@@ -852,34 +833,39 @@ function Page() {
       pump_capacity_hp: "",
     });
 
-    if (farmId === null) {
+    if (farmId === null || !farmObj) {
       setInputs(initialInputs());
       return;
     }
 
-    const f = farms.find((x) => x.id === farmId);
-    if (!f) return;
-
     setInputs({
       ...initialInputs(),
-      farm_record_id: f.id,
-      farm_name: f.farm_name ?? "",
-      crop_name: f.crop_name ?? "",
-      growth_stage: f.growth_stage ?? "",
-      soil_type: f.soil_type ?? "",
-      farm_area: f.farm_area != null ? String(f.farm_area) : "",
-      area_unit: f.area_unit ?? "acres",
-      location: f.location ?? "",
+      farm_record_id: farmObj.id,
+      farm_name: farmObj.farm_name ?? "",
+      crop_name: farmObj.crop_name ?? "",
+      growth_stage: farmObj.growth_stage ?? "",
+      soil_type: farmObj.soil_type ?? "",
+      farm_area: farmObj.farm_area != null ? String(farmObj.farm_area) : "",
+      area_unit: farmObj.area_unit ?? "acres",
+      location: farmObj.location ?? "",
     });
 
-    void loadSensorData(farmId, f.id);
-    void fetchWeatherForFarm(f);
+    void loadSensorData(farmId, farmObj.id);
+    void fetchWeatherForFarm(farmObj);
     void loadIrrigationHistory(farmId);
     void loadWaterAvailability(farmId);
     void loadExistingSchedule(farmId);
     void loadOverdueSchedules(farmId);
     void loadPerformanceStats(farmId);
-  }, [farms, loadSensorData, fetchWeatherForFarm, loadIrrigationHistory, loadWaterAvailability, loadExistingSchedule, loadOverdueSchedules, loadPerformanceStats]);
+  }, [loadSensorData, fetchWeatherForFarm, loadIrrigationHistory, loadWaterAvailability, loadExistingSchedule, loadOverdueSchedules, loadPerformanceStats]);
+
+  useEffect(() => {
+    if (farmsLoading) return;
+    const tmr = setTimeout(() => {
+      applySelectedFarm(selectedFarmId, primary);
+    }, 0);
+    return () => clearTimeout(tmr);
+  }, [selectedFarmId, primary, farmsLoading, applySelectedFarm]);
 
   // ─────────────────────────────────────────────────────────────────────────
   // Save water availability
@@ -1329,13 +1315,6 @@ function Page() {
               {success}
             </div>
           )}
-
-          {/* Farm Selection */}
-          <FarmSelector
-            farms={farms}
-            selectedFarmId={selectedFarmId}
-            onSelect={(id) => handleSelectFarm(id)}
-          />
 
           {/* Assessment Form */}
           <form onSubmit={(e) => { e.preventDefault(); void runAssessment(); }} className="space-y-6">
@@ -2472,7 +2451,7 @@ function Page() {
           farmRecordId={selectedFarmId}
           farmName={primary?.farm_name ?? null}
           cropType={primary?.crop_name ?? (typeof inputs.crop_name === "string" && inputs.crop_name ? inputs.crop_name : null)}
-          farm={primary}
+          farm={primary as unknown as Record<string, unknown> | null}
           soilMoisture={inputs.soil_moisture !== "" && inputs.soil_moisture != null ? Number(inputs.soil_moisture) : sensorData?.moisture ?? null}
           features={inputs}
           result={result}

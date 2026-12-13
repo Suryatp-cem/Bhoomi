@@ -1,11 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
-
-type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
+import { useActiveFarm } from "@/lib/farmContext";
 
 type WaterRequirementResult = {
   ok?: boolean;
@@ -45,48 +43,16 @@ export default function WaterRequirementPage() {
 }
 
 function Page() {
-  const [records, setRecords] = useState<FarmRecord[]>([]);
-  const [selected, setSelected] = useState<number | "">("");
-  const [recordsLoading, setRecordsLoading] = useState(true);
-  const [recordsError, setRecordsError] = useState("");
+  const { farms: records, selectedFarmId, selectedFarm: selectedRecord, loading: recordsLoading, error: recordsError } = useActiveFarm();
+  const selected: number | "" = selectedFarmId ?? "";
   const [data, setData] = useState<WaterRequirementResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const needsSelection = records.length > 1 && selected === "";
+  const needsSelection = false;
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setRecordsLoading(true);
-      setRecordsError("");
-      try {
-        const r = await fetch("/api/crop-history", { cache: "no-store" });
-        const j = await r.json().catch(() => ({}));
-        if (cancelled) return;
-        if (!r.ok || j?.ok === false) {
-          setRecordsError(typeof j?.error === "string" ? j.error : "Could not load farm records.");
-          setRecords([]);
-          return;
-        }
-        const recs: FarmRecord[] = Array.isArray(j.crops) ? j.crops : [];
-        setRecords(recs);
-        if (recs.length === 1) setSelected(recs[0].id);
-      } catch {
-        if (!cancelled) {
-          setRecordsError("Network error while loading farm records.");
-          setRecords([]);
-        }
-      } finally {
-        if (!cancelled) setRecordsLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (recordsLoading || needsSelection) return;
+    if (recordsLoading) return;
+    if (records.length > 0 && selected === "") return;
     let cancelled = false;
     const controller = new AbortController();
     (async () => {
@@ -121,15 +87,10 @@ function Page() {
       cancelled = true;
       controller.abort();
     };
-  }, [selected, needsSelection, recordsLoading]);
+  }, [selected, recordsLoading, records.length]);
 
   const showSelectionPrompt = !recordsLoading && !recordsError && needsSelection;
   const showCalc = !recordsLoading && !recordsError && !needsSelection;
-
-  const selectedRecord = useMemo(
-    () => (selected === "" ? null : records.find((r) => r.id === selected) || null),
-    [records, selected]
-  );
 
   const farmName = selectedRecord?.farm_name || (records.length === 1 ? records[0]?.farm_name : null) || "Your farm";
   const cropName = data?.inputs?.cropName || selectedRecord?.crop_name || records[0]?.crop_name || "Crop";
@@ -165,22 +126,6 @@ function Page() {
             </div>
           )}
         </div>
-
-        {!recordsLoading && !recordsError && records.length > 0 && (
-          <FarmSelector
-            farms={records}
-            selectedFarmId={selected}
-            onSelect={(id) => {
-              const v = id ?? "";
-              setSelected(v);
-              if (v === "") {
-                setData(null);
-                setError("");
-                setLoading(false);
-              }
-            }}
-          />
-        )}
 
         {showSelectionPrompt && (
           <div className="rounded-xl border border-[var(--gold)]/30 bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)]">

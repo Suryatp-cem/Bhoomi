@@ -1,12 +1,11 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
+import { useActiveFarm } from "@/lib/farmContext";
 
 export default function SensorDataInputPage() { return <SessionGuard><Page /></SessionGuard>; }
 
-type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type FieldErrors = Record<string, string>;
 const FIELD_LABEL: Record<string, string> = {
   sensor_id: "Sensor ID",
@@ -20,21 +19,13 @@ const FIELD_LABEL: Record<string, string> = {
 };
 
 function Page() {
-  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
+  const { farms: farmRecords, selectedFarmId } = useActiveFarm();
+  const selectedRecordId: number | "" = selectedFarmId ?? "";
   const [form, setForm] = useState({ sensor_id: "SENSOR-001", moisture: "", soil_temperature: "", temperature: "", humidity: "", water_level: "", rainfall: "" });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [generalErrors, setGeneralErrors] = useState<string[]>([]);
-
-  useEffect(() => {
-    fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).then((j) => {
-      const recs: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
-      setFarmRecords(recs);
-      if (recs.length === 1) setSelectedRecordId(recs[0].id);
-    }).catch(() => {});
-  }, []);
 
   const set = (k: keyof typeof form, v: string) => {
     setForm((p) => ({ ...p, [k]: v }));
@@ -113,16 +104,6 @@ function Page() {
   return (
     <AppShell>
       <div className="mx-auto max-w-4xl space-y-6">
-        {farmRecords.length > 0 && (
-          <FarmSelector
-            farms={farmRecords}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => {
-              setSelectedRecordId(id ?? "");
-              setMsg(null);
-            }}
-          />
-        )}
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Submit sensor reading</h2>
           <p className="mt-1 text-sm text-[var(--ink)]/70">Select a farm above and enter measured values. Readings are stored for the selected farm record only. Leave a field blank if not recorded.</p>

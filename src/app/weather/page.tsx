@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Cloud, CloudRain, Droplets, MapPin, RefreshCw, Thermometer, Wind } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector, FarmSelectorOption } from "@/components/FarmSelector";
 import { TrendChart } from "@/components/TrendChart";
+import { useActiveFarm } from "@/lib/farmContext";
 
 type WeatherNow = {
   city?: string; country?: string; temperature: number; feelsLike: number; humidity: number;
@@ -32,10 +32,22 @@ function normLoc(parts: (string | undefined | null)[]) {
 
 export default function WeatherPage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
+  const { farms: ctxFarms, selectedFarmId, loading: farmsLoading } = useActiveFarm();
   const [farm, setFarm] = useState<Farm | null>(null);
-  const [crops, setCrops] = useState<CropRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const crops = useMemo<CropRecord[]>(
+    () =>
+      ctxFarms.map((c) => ({
+        id: c.id,
+        farm_name: c.farm_name ?? undefined,
+        crop_name: c.crop_name ?? undefined,
+        location: c.location ?? undefined,
+        planting_date: c.planting_date ?? undefined,
+        growth_stage: c.growth_stage ?? undefined,
+        soil_type: c.soil_type ?? undefined,
+      })),
+    [ctxFarms]
+  );
   const [states, setStates] = useState<Record<string, WeatherState>>({});
   const [requested, setRequested] = useState<Record<string, boolean>>({});
   const [nowMs] = useState(() => Date.now());
@@ -112,40 +124,31 @@ function Page() {
   const loadBase = useCallback(async () => {
     setLoading(true);
     try {
-      const [me, ch] = await Promise.all([fetch("/api/me", { cache: "no-store" }), fetch("/api/crop-history", { cache: "no-store" })]);
+      const me = await fetch("/api/me", { cache: "no-store" });
       const meJ = await me.json().catch(() => null);
-      const chJ = await ch.json().catch(() => null);
       setFarm((meJ?.farm as Farm) || null);
-      setCrops(chJ?.ok && Array.isArray(chJ.crops) ? (chJ.crops as CropRecord[]) : []);
     } catch {
-      setFarm(null); setCrops([]);
+      setFarm(null);
     } finally { setLoading(false); }
   }, []);
 
   useEffect(() => { const t = setTimeout(() => { void loadBase(); }, 0); return () => clearTimeout(t); }, [loadBase]);
 
-  const activeOpenId = openId && sections.some((s) => s.key === openId) ? openId : (sections[0]?.key ?? null);
+  const activeSection =
+    (selectedFarmId !== null ? sections.find((s) => s.recordId === selectedFarmId) : null) ||
+    sections[0] ||
+    null;
+  const activeOpenId = activeSection?.key ?? null;
 
   useEffect(() => {
-    if (!activeOpenId) return;
+    if (!activeOpenId || farmsLoading) return;
     const sec = sections.find((s) => s.key === activeOpenId);
     if (!sec || requested[activeOpenId]) return;
     const t = setTimeout(() => { void loadWeather(sec.key, sec.location, sec.isCurrent, sec.isCurrent, sec.recordId); }, 0);
     return () => clearTimeout(t);
-  }, [activeOpenId, sections, requested, loadWeather]);
+  }, [activeOpenId, sections, requested, loadWeather, farmsLoading]);
 
-  const selectorOptions: FarmSelectorOption[] = useMemo(
-    () =>
-      sections.map((s) => ({
-        id: s.key,
-        farm_name: s.title,
-        crop_name: s.isCurrent ? `${farm?.crop_name || "Current farm"}` : (crops.find((c) => c.id === s.recordId)?.crop_name || "Saved record"),
-        location: s.location || null,
-      })),
-    [sections, farm?.crop_name, crops],
-  );
-
-  const selectedSection = sections.find((s) => s.key === activeOpenId) || null;
+  const selectedSection = activeSection;
   const st = selectedSection ? states[selectedSection.key] : undefined;
 
   return (
@@ -163,15 +166,6 @@ function Page() {
 
         {!loading && sections.length > 0 && (
           <>
-            <FarmSelector
-              farms={selectorOptions}
-              selectedFarmId={activeOpenId}
-              allowDeselect={false}
-              onSelect={(id) => {
-                if (id != null) setOpenId(String(id));
-              }}
-            />
-
             {selectedSection && (
               <div className="card overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--obsidian-border)] p-5">

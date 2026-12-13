@@ -2,13 +2,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
+import { useActiveFarm } from "@/lib/farmContext";
 import { extraDicts, fmt } from "@/translations/dashboardExtras";
 import { useI18n } from "@/lib/i18n";
 
 export default function IrrigationRecommendationsPage() { return <SessionGuard><Page/></SessionGuard>; }
 
-type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type Summary = {
   advisory?: { code?: string; moisture?: number | null; rainChance?: number | null; min?: number; max?: number };
   ideal?: { min: number; max: number; isDefault?: boolean };
@@ -31,16 +30,15 @@ type MlResponse = { farms?: MlFarm[]; note?: string };
 function Page(){
   const { lang } = useI18n();
   const x = extraDicts[lang];
-  const [records, setRecords] = useState<FarmRecord[]>([]);
-  const [selected, setSelected] = useState<number | "">("");
+  const { farms: records, selectedFarmId, selectedFarm: selectedRecord, loading: farmsLoading } = useActiveFarm();
+  const selected: number | "" = selectedFarmId ?? "";
   const [sum,setSum]=useState<Summary | null>(null);
   const [ml,setMl]=useState<MlResponse | null>(null);
   const [mlLoading,setMlLoading]=useState(false);
-  const needsSelection = records.length > 1 && selected === "";
+  const needsSelection = false;
 
-  useEffect(()=>{ fetch('/api/crop-history',{cache:'no-store'}).then(r=>r.json()).then(j=>{ const recs: FarmRecord[] = j?.ok&&Array.isArray(j.crops)?j.crops:[]; setRecords(recs); if (recs.length===1) setSelected(recs[0].id); }).catch(()=>{}); },[]);
   useEffect(()=>{
-    if (needsSelection) return;
+    if (farmsLoading || (records.length > 0 && selected === "")) return;
     let cancelled = false;
     const q = selected !== "" ? `&farmRecordId=${selected}` : "";
     fetch(`/api/sensors/summary?range=24h${q}`,{cache:'no-store'})
@@ -48,10 +46,10 @@ function Page(){
       .then(j=>{ if (!cancelled) setSum(j?.ok?j:null); })
       .catch(()=>{ if (!cancelled) setSum(null); });
     return () => { cancelled = true; };
-  },[selected, needsSelection]);
+  },[selected, farmsLoading, records.length]);
 
   useEffect(()=>{
-    if (needsSelection) return;
+    if (farmsLoading || (records.length > 0 && selected === "")) return;
     let cancelled = false;
     (async () => {
       setMlLoading(true);
@@ -100,7 +98,7 @@ function Page(){
       }
     })();
     return () => { cancelled = true; };
-  },[selected, needsSelection, records]);
+  },[selected, farmsLoading, records]);
 
   const activeSum = needsSelection ? null : sum;
   const activeMl = needsSelection ? null : ml;
@@ -114,7 +112,6 @@ function Page(){
     if (farms.length === 1) return farms[0];
     return null;
   }, [activeMl, selected]);
-  const selectedRecord = records.find((r)=>r.id===selected) || (records.length===1 ? records[0] : null);
   const rainChance = advisory?.rainChance ?? activeSum?.rain?.chancePercent ?? null;
   const rainMm = activeSum?.rain?.mm ?? null;
 
@@ -123,13 +120,6 @@ function Page(){
       <h2 className="text-xl font-black text-[var(--forest)]">Recommendations</h2>
       <p className="mt-1 text-sm text-[var(--ink)]/70">Farmer-friendly guidance for the selected farm record. <b>Rule-based advice</b> (moisture/rain thresholds from available sensor and weather data) is shown separately from the <b>prediction result</b> (provisional estimate). They are independent decision-support signals, not guarantees.</p>
     </div>
-    {records.length > 0 && (
-      <FarmSelector
-        farms={records}
-        selectedFarmId={selected}
-        onSelect={(id) => setSelected(id ?? "")}
-      />
-    )}
 
     <div className="card p-6 space-y-4">
     {needsSelection ? <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view its recommendations.</p> : (

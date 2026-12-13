@@ -19,8 +19,8 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
 import { FieldReportActions } from "@/components/FieldReportActions";
+import { useActiveFarm } from "@/lib/farmContext";
 import {
   DeliveryHistoryTable,
   TelegramDeliveryChannelBox,
@@ -34,13 +34,6 @@ import {
   notificationStatusBadgeClass,
   type TelegramStatusSummary,
 } from "@/lib/smsUi";
-
-type FarmRecord = {
-  id: number;
-  farm_name?: string | null;
-  crop_name?: string | null;
-  location?: string | null;
-};
 
 type AlertSettings = {
   moisture_low_threshold: number;
@@ -250,9 +243,8 @@ export default function AlertsPage() {
 function AlertsInner() {
   const { lang } = useI18n();
   const c = COPY[lang] ?? COPY.en;
-
-  const [farms, setFarms] = useState<FarmRecord[]>([]);
-  const [selectedFarmId, setSelectedFarmId] = useState<number | "">("");
+  const { selectedFarmId: rawFarmId, selectedFarm } = useActiveFarm();
+  const selectedFarmId: number | "" = rawFarmId ?? "";
 
   const [settings, setSettings] = useState<AlertSettings>({
     moisture_low_threshold: 25,
@@ -328,11 +320,6 @@ function AlertsInner() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const selectedFarm = useMemo(
-    () => farms.find((f) => f.id === Number(selectedFarmId)) ?? null,
-    [farms, selectedFarmId]
-  );
-
   const loadPushStatus = useCallback(async () => {
     const supported = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window;
     setPushSupported(supported);
@@ -383,29 +370,21 @@ function AlertsInner() {
   useEffect(() => {
     const t = setTimeout(() => {
       void loadPushStatus();
-      void (async () => {
-        const res = await fetch("/api/crop-history", { cache: "no-store" });
-        const j = await res.json().catch(() => ({}));
-        const list: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
-        setFarms(list);
-        if (list.length > 0) {
-          setSelectedFarmId(list[0].id);
-          await loadFieldData(list[0].id);
-        }
-      })();
     }, 0);
     return () => clearTimeout(t);
-  }, [loadFieldData, loadPushStatus]);
+  }, [loadPushStatus]);
 
-  const onSelectFarm = async (id: number | null) => {
-    if (id == null) return;
-    setSelectedFarmId(id);
-    setStatusMsg(null);
-    setErrorMsg(null);
-    setPendingConfirm(null);
-    setExpandedLogId(null);
-    await loadFieldData(id);
-  };
+  useEffect(() => {
+    if (rawFarmId == null) return;
+    const t = setTimeout(() => {
+      setStatusMsg(null);
+      setErrorMsg(null);
+      setPendingConfirm(null);
+      setExpandedLogId(null);
+      void loadFieldData(rawFarmId);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [rawFarmId, loadFieldData]);
 
   const subscribePush = async (forceResubscribe = false) => {
     setErrorMsg(null);
@@ -721,16 +700,6 @@ function AlertsInner() {
             </div>
           )}
         </div>
-
-        {/* 1. FARM SELECTOR */}
-        {farms.length > 0 && (
-          <FarmSelector
-            farms={farms}
-            selectedFarmId={selectedFarmId}
-            allowDeselect={false}
-            onSelect={(id) => void onSelectFarm(id)}
-          />
-        )}
 
         {selectedFarmId !== "" && (
           <FieldReportActions

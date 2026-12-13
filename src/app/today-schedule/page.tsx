@@ -17,15 +17,8 @@ import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
 import { SarvamSpeakButton } from "@/components/SarvamVoiceControls";
 import { WaterUsageRecharts } from "@/components/WaterUsageRecharts";
+import { useActiveFarm } from "@/lib/farmContext";
 import { useI18n } from "@/lib/i18n";
-
-type FarmRecord = {
-  id: number;
-  farm_name?: string | null;
-  crop_name?: string | null;
-  growth_stage?: string | null;
-  location?: string | null;
-};
 
 type FieldSummary = {
   farmId: number;
@@ -170,62 +163,56 @@ export default function TodaySchedulePage() {
 function TodayScheduleInner() {
   const { lang } = useI18n();
   const c = COPY[lang] ?? COPY.en;
+  const { farms: ctxFarms, selectedFarmId, selectedFarm, loading: farmsLoading } = useActiveFarm();
 
   const [fields, setFields] = useState<FieldSummary[]>([]);
-  const [farmNameMap, setFarmNameMap] = useState<Record<number, string>>({});
   const [schedules, setSchedules] = useState<ScheduleSlot[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  const farmNameMap = useMemo(() => {
+    const map: Record<number, string> = {};
+    for (const r of ctxFarms) map[r.id] = r.farm_name || `Farm #${r.id}`;
+    return map;
+  }, [ctxFarms]);
+
   const loadAll = useCallback(async () => {
+    if (farmsLoading) return;
+    if (ctxFarms.length > 0 && selectedFarmId === null) return;
     setLoading(true);
     try {
-      const [cropRes, schedRes] = await Promise.all([
-        fetch("/api/crop-history", { cache: "no-store" }),
-        fetch("/api/irrigation-schedule?limit=100", { cache: "no-store" }),
+      const q = selectedFarmId !== null ? `&farmRecordId=${selectedFarmId}` : "";
+      const [schedRes, sumRes] = await Promise.all([
+        fetch(`/api/irrigation-schedule?limit=100${q}`, { cache: "no-store" }),
+        selectedFarmId !== null
+          ? fetch(`/api/sensors/summary?range=24h&farmRecordId=${selectedFarmId}`, { cache: "no-store" })
+          : Promise.resolve(null),
       ]);
-      const cropJson = await cropRes.json().catch(() => ({}));
       const schedJson = await schedRes.json().catch(() => ({}));
+      const sj = await sumRes?.json().catch(() => null);
 
-      const recs: FarmRecord[] = cropJson?.ok && Array.isArray(cropJson.crops) ? cropJson.crops : [];
-      const nameMap: Record<number, string> = {};
-      for (const r of recs) nameMap[r.id] = r.farm_name || `Farm #${r.id}`;
-      setFarmNameMap(nameMap);
       const schedList: ScheduleSlot[] = schedJson?.ok && Array.isArray(schedJson.schedules) ? schedJson.schedules : [];
       setSchedules(schedList);
 
-      const summaries = await Promise.all(
-        recs.slice(0, 8).map(async (rec): Promise<FieldSummary> => {
-          try {
-            const sr = await fetch(`/api/sensors/summary?range=24h&farmRecordId=${rec.id}`, { cache: "no-store" });
-            const sj = await sr.json().catch(() => null);
-            return {
-              farmId: rec.id,
-              farmName: rec.farm_name || `Farm #${rec.id}`,
-              cropName: rec.crop_name || "Crop",
-              level: (sj?.level as FieldSummary["level"]) || "unknown",
-              moisture: sj?.latest?.moisture?.value ?? null,
-              idealMin: sj?.ideal?.min ?? 25,
-              idealMax: sj?.ideal?.max ?? 65,
-            };
-          } catch {
-            return {
-              farmId: rec.id,
-              farmName: rec.farm_name || `Farm #${rec.id}`,
-              cropName: rec.crop_name || "Crop",
-              level: "unknown",
-              moisture: null,
-              idealMin: 25,
-              idealMax: 65,
-            };
-          }
-        })
-      );
-      setFields(summaries);
+      if (selectedFarm) {
+        setFields([
+          {
+            farmId: selectedFarm.id,
+            farmName: selectedFarm.farm_name || `Farm #${selectedFarm.id}`,
+            cropName: selectedFarm.crop_name || "Crop",
+            level: (sj?.level as FieldSummary["level"]) || "unknown",
+            moisture: sj?.latest?.moisture?.value ?? null,
+            idealMin: sj?.ideal?.min ?? 25,
+            idealMax: sj?.ideal?.max ?? 65,
+          },
+        ]);
+      } else {
+        setFields([]);
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [farmsLoading, ctxFarms.length, selectedFarmId, selectedFarm]);
 
   useEffect(() => {
     const t = setTimeout(() => { void loadAll(); }, 0);

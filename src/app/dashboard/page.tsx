@@ -3,18 +3,17 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Calendar, CheckCircle2, Cloud, Droplets, Leaf, Radio, Thermometer, Tractor, Activity } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
+import { useActiveFarm } from "@/lib/farmContext";
 import { SarvamSpeakButton } from "@/components/SarvamVoiceControls";
 import { useI18n } from "@/lib/i18n";
 
 type Sensor = { id: number | string; sensor_name?: string; sensor_id?: string; sensor_type?: string; status?: string };
 type Farm = { id?: number; farm_name?: string; crop_name?: string; soil_type?: string; farm_location?: string; village?: string; district?: string; state?: string; farm_area?: string | number; area_unit?: string; growth_stage?: string; planting_date?: string };
-type CropRecord = { id: number; farm_name?: string; crop_name?: string; planting_date?: string; growth_stage?: string; soil_type?: string; farm_area?: string; area_unit?: string; location?: string };
 type MeData = { farmer?: { name?: string }; farm?: Farm | null; sensors?: Sensor[] } | null;
 type SummaryData = { latest?: { moisture?: { value?: number }; air_temperature?: { value?: number }; soil_temperature?: { value?: number }; humidity?: { value?: number } }; level?: string; counts?: { lastReadingAt?: string } } | null;
 type OverdueSession = { id: number; farm_record_id?: number | null; farm_name?: string | null; crop_name?: string | null; scheduled_date: string; scheduled_time: string; water_litres?: number; next_action?: string | null };
 
-function farmKey(r: { farm_name?: string; location?: string; crop_name?: string; soil_type?: string; planting_date?: string; growth_stage?: string }) {
+function farmKey(r: { farm_name?: string | null; location?: string | null; crop_name?: string | null; soil_type?: string | null; planting_date?: string | null; growth_stage?: string | null }) {
   return [r.farm_name, r.location, r.crop_name, r.soil_type, r.planting_date, r.growth_stage].map((v) => (v || "").trim().toLowerCase()).join("|");
 }
 
@@ -22,44 +21,38 @@ export default function DashboardPage() { return <SessionGuard><Dash /></Session
 
 function Dash() {
   const { t, lang } = useI18n();
+  const { farms: farmRecords, selectedFarmId, loading: farmsLoading } = useActiveFarm();
+  const selectedRecordId: number | "" = selectedFarmId ?? "";
   const [data, setData] = useState<MeData>(null);
   const [dataLoading, setDataLoading] = useState(true);
   const [summary, setSummary] = useState<SummaryData>(null);
-  const [farmRecords, setFarmRecords] = useState<CropRecord[]>([]);
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [overdueSessions, setOverdueSessions] = useState<OverdueSession[]>([]);
   const [completingOverdueId, setCompletingOverdueId] = useState<number | null>(null);
 
-  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
-
   const loadDashboard = useCallback(async (cancelledRef?: { current: boolean }, showLoading = false) => {
+    if (farmsLoading) return;
     if (showLoading) { setDataLoading(true); }
     try {
       const qp = selectedRecordId !== "" ? `?farmRecordId=${selectedRecordId}` : "";
       const q = selectedRecordId !== "" ? `&farmRecordId=${selectedRecordId}` : "";
-      const [meRes, sumRes, sensRes, cropRes, overdueRes] = await Promise.all([
+      const [meRes, sumRes, sensRes, overdueRes] = await Promise.all([
         fetch("/api/me", { cache: "no-store" }),
-        needsSelection ? Promise.resolve(null) : fetch(`/api/sensors/summary?range=24h${q}`, { cache: "no-store" }),
-        needsSelection ? Promise.resolve(null) : fetch(`/api/sensors${qp}`, { cache: "no-store" }),
-        fetch("/api/crop-history", { cache: "no-store" }),
+        fetch(`/api/sensors/summary?range=24h${q}`, { cache: "no-store" }),
+        fetch(`/api/sensors${qp}`, { cache: "no-store" }),
         fetch(`/api/irrigation-schedule/overdue${qp}`, { cache: "no-store" }),
       ]);
       const d = await meRes.json().catch(() => null);
       const s = await sumRes?.json().catch(() => null);
       const sr = await sensRes?.json().catch(() => null);
-      const c = await cropRes.json().catch(() => null);
       const ov = await overdueRes.json().catch(() => null);
       if (cancelledRef?.current) return;
       const sensors = Array.isArray(sr?.sensors) ? sr.sensors : (Array.isArray(d?.sensors) ? d.sensors : []);
       setData({ ...(d || {}), sensors, farm: d?.farm ?? null });
-      const recs: CropRecord[] = c?.ok && Array.isArray(c.crops) ? c.crops : [];
-      setFarmRecords(recs);
-      setSelectedRecordId((prev) => (prev === "" && recs.length === 1 ? recs[0].id : prev));
       setSummary(s?.ok ? s : null);
       setOverdueSessions(ov?.ok && Array.isArray(ov.overdue) ? ov.overdue : []);
-    } catch { if (!cancelledRef?.current) { setData(null); setFarmRecords([]); setOverdueSessions([]); } }
+    } catch { if (!cancelledRef?.current) { setData(null); setOverdueSessions([]); } }
     finally { if (!cancelledRef?.current) { setDataLoading(false); } }
-  }, [selectedRecordId, needsSelection, farmRecords.length]);
+  }, [selectedRecordId, farmsLoading]);
 
   const markOverdueComplete = async (id: number) => {
     setCompletingOverdueId(id);
@@ -96,10 +89,10 @@ function Dash() {
   const latest = summary?.latest || {};
   const currentLocation = [...new Set([farm?.farm_location, farm?.village, farm?.district, farm?.state].map((p) => (p || "").trim()).filter(Boolean))].join(", ");
   const currentRecord = farm ? { farm_name: farm.farm_name, crop_name: farm.crop_name, planting_date: (farm as { planting_date?: string }).planting_date, growth_stage: farm.growth_stage, soil_type: farm.soil_type, location: currentLocation } : null;
-  let farmCountRows = [...farmRecords];
+  let farmCountRows: Array<{ farm_name?: string | null; location?: string | null; crop_name?: string | null; soil_type?: string | null; planting_date?: string | null; growth_stage?: string | null }> = [...farmRecords];
   if (currentRecord) {
     const ck = farmKey(currentRecord);
-    if (!farmCountRows.some((r) => farmKey(r) === ck)) farmCountRows = [currentRecord as CropRecord, ...farmCountRows];
+    if (!farmCountRows.some((r) => farmKey(r) === ck)) farmCountRows = [currentRecord, ...farmCountRows];
   }
   const seenF = new Set<string>();
   farmCountRows = farmCountRows.filter((r) => { const k = farmKey(r); if (seenF.has(k)) return false; seenF.add(k); return true; });
@@ -133,15 +126,6 @@ function Dash() {
             <Stat label={a.dash.humidity} value={dataLoading ? "…" : humidityNow == null ? "–" : `${humidityNow}%`} icon={<Cloud className="h-5 w-5" />} />
           </div>
         </div>
-
-        {farmRecords.length > 0 && (
-          <FarmSelector
-            farms={farmRecords}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => setSelectedRecordId(id ?? "")}
-          />
-        )}
-        {needsSelection && <p className="rounded-md bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)] border border-[var(--gold)]/30">Select a farm above to view its dashboard data.</p>}
 
         {overdueSessions.length > 0 && (
           <div className="rounded-md border border-[var(--gold)]/30 bg-[var(--gold)]/10 p-4 space-y-2">

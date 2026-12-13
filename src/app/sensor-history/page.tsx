@@ -4,10 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
 import { TrendChart } from "@/components/TrendChart";
+import { useActiveFarm } from "@/lib/farmContext";
 
-type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type Reading = {
   id: number;
   sensor_id: string;
@@ -33,28 +32,26 @@ export default function SensorHistoryPage() {
 }
 
 function History() {
-  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
+  const { farms: farmRecords, selectedFarmId, selectedFarm, loading: farmsLoading } = useActiveFarm();
+  const selectedRecordId: number | "" = selectedFarmId ?? "";
   const [readings, setReadings] = useState<Reading[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  const [pageState, setPageState] = useState<{ farmId: number | ""; page: number }>({ farmId: "", page: 1 });
+  const page = pageState.farmId === selectedRecordId ? pageState.page : 1;
+  const setPage = (next: number | ((p: number) => number)) => {
+    setPageState((prev) => {
+      const base = prev.farmId === selectedRecordId ? prev.page : 1;
+      return { farmId: selectedRecordId, page: typeof next === "function" ? next(base) : next };
+    });
+  };
   const [total, setTotal] = useState(0);
   const limit = 25;
   const [chartMetric, setChartMetric] = useState<"moisture" | "air_temperature" | "humidity" | "rainfall">("air_temperature");
 
   useEffect(() => {
-    fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).then((j) => {
-      const recs: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
-      setFarmRecords(recs);
-      if (recs.length === 1) setSelectedRecordId(recs[0].id);
-    }).catch(() => {});
-  }, []);
-
-  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
-
-  useEffect(() => {
-    if (needsSelection) return;
+    if (farmsLoading) return;
+    if (farmRecords.length > 0 && selectedRecordId === "") return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -86,15 +83,16 @@ function History() {
       }
     })();
     return () => { cancelled = true; };
-  }, [page, selectedRecordId, needsSelection]);
+  }, [page, selectedRecordId, farmsLoading, farmRecords.length]);
 
-  const selected = farmRecords.find((r) => r.id === selectedRecordId) || farmRecords[0] || null;
+  const selected = selectedFarm || farmRecords[0] || null;
   const farmName = selected?.farm_name || "Farm";
 
-  const displayReadings = needsSelection ? [] : readings;
-  const displayTotal = needsSelection ? 0 : total;
-  const displayLoading = needsSelection ? false : loading;
-  const displayError = needsSelection ? null : error;
+  const needsSelection = false;
+  const displayReadings = readings;
+  const displayTotal = total;
+  const displayLoading = farmsLoading || loading;
+  const displayError = error;
 
   const moisturePoints = useMemo(() => {
     const asc = [...displayReadings].sort((a, b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
@@ -141,17 +139,6 @@ function History() {
             </a>
           </div>
         </div>
-
-        {farmRecords.length > 0 && (
-          <FarmSelector
-            farms={farmRecords}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => {
-              setSelectedRecordId(id ?? "");
-              setPage(1);
-            }}
-          />
-        )}
 
         {needsSelection && <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view its sensor history.</p>}
         {displayError && !needsSelection && <p className="rounded-xl bg-red-50 p-4 text-sm font-semibold text-red-800">{displayError}</p>}

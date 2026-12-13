@@ -1,14 +1,13 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
+import { useActiveFarm } from "@/lib/farmContext";
 import { useI18n } from "@/lib/i18n";
 import { required } from "@/lib/validation";
 
-type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type S = {
   id: string;
   sensorName: string;
@@ -48,10 +47,10 @@ export default function SensorRegistrationPage() {
 function Page() {
   const { t } = useI18n();
   const router = useRouter();
+  const { farms: farmRecords, selectedFarmId: rawFarmId, selectedFarm: selectedRecord, loading: farmsLoading } = useActiveFarm();
+  const selectedRecordId: number | "" = rawFarmId ?? "";
   const [loading, setLoading] = useState(true);
   const [farmName, setFarmName] = useState("");
-  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [sensors, setSensors] = useState<S[]>([]);
   const [errors, setErrors] = useState<Record<string, Record<string, string>>>({});
   const [formError, setFormError] = useState("");
@@ -62,18 +61,9 @@ function Page() {
   useEffect(() => {
     (async () => {
       try {
-        const [farmRes, cropsRes] = await Promise.all([
-          fetch(`/api/farm`, { cache: "no-store" }),
-          fetch(`/api/crop-history`, { cache: "no-store" }),
-        ]);
+        const farmRes = await fetch(`/api/farm`, { cache: "no-store" });
         const fd = await farmRes.json().catch(() => ({}));
-        const cd = await cropsRes.json().catch(() => ({}));
-        const fName = fd?.farm?.farm_name || "";
-        setFarmName(fName);
-        const records: FarmRecord[] = cd?.ok && Array.isArray(cd.crops) ? cd.crops : [];
-        setFarmRecords(records);
-        const initialId = records.length === 1 ? records[0].id : "";
-        setSelectedRecordId(initialId);
+        setFarmName(fd?.farm?.farm_name || "");
       } catch {
         setSensors([blank("")]);
       } finally {
@@ -82,13 +72,11 @@ function Page() {
     })();
   }, []);
 
-  const selectedRecord = useMemo(() => farmRecords.find((r) => r.id === selectedRecordId) || null, [farmRecords, selectedRecordId]);
-  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
-  const visibleSensors = needsSelection ? [] : sensors;
+  const needsSelection = false;
+  const visibleSensors = sensors;
 
   useEffect(() => {
-    if (loading) return;
-    if (needsSelection) return;
+    if (loading || farmsLoading) return;
     const q = selectedRecordId ? `?farmRecordId=${selectedRecordId}` : "";
     (async () => {
       try {
@@ -101,7 +89,7 @@ function Page() {
         setSensors([blank(selectedRecord?.farm_name || farmName)]);
       }
     })();
-  }, [selectedRecordId, needsSelection, loading, farmName, selectedRecord?.farm_name]);
+  }, [selectedRecordId, farmsLoading, loading, farmName, selectedRecord?.farm_name]);
 
   const update = (id: string, k: keyof S, v: string) => setSensors((p) => p.map((s) => (s.id === id ? { ...s, [k]: v } : s)));
   const add = () => setSensors((p) => [...p, blank(selectedRecord?.farm_name || farmName)]);
@@ -209,16 +197,6 @@ function Page() {
   return (
     <AppShell title="Sensor Registration">
       <div className="mx-auto max-w-4xl space-y-6">
-        {farmRecords.length > 0 && (
-          <FarmSelector
-            farms={farmRecords}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => {
-              setSelectedRecordId(id ?? "");
-              setFormError("");
-            }}
-          />
-        )}
         <form onSubmit={submit} className="card p-6 sm:p-8">
           <h2 className="text-xl font-black text-[var(--forest)]">{t.sensor.title}</h2>
           <p className="mt-1 text-sm text-[var(--ink)]/70">{t.sensor.intro}</p>

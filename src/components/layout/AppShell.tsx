@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { BhoomiAiChatbot } from "@/components/BhoomiAiChatbot";
+import { GlobalFarmSelector } from "@/components/GlobalFarmSelector";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { clearAuth } from "@/lib/demoAuth";
 import { useI18n } from "@/lib/i18n";
@@ -139,12 +140,12 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
         </div>
       )}
       <div className={`${collapsed ? "lg:pl-20" : "lg:pl-72"} min-h-screen transition-all duration-300`}>
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--obsidian-border)] bg-[var(--obsidian-dark)]/90 px-4 py-3 backdrop-blur-md">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-[var(--obsidian-border)] bg-[var(--obsidian-dark)]/90 px-4 py-3 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <button type="button" onClick={() => setMobileOpen(true)} className="inline-flex items-center justify-center rounded-md border border-[var(--obsidian-border)]/50 p-2 text-[var(--text-secondary)] hover:text-[var(--gold)] lg:hidden" aria-label={t.common.menu}><Menu size={20} /></button>
             {computedTitle && <h1 className="text-lg font-semibold text-[var(--text-primary)] sm:text-xl tracking-tight">{computedTitle}</h1>}
           </div>
-          <div className="flex items-center gap-2"><LanguageSwitcher /></div>
+          <div className="flex items-center gap-2"><GlobalFarmSelector /><LanguageSwitcher /></div>
         </header>
         <main className="mx-auto max-w-7xl px-4 py-6 pb-24 sm:py-8 lg:pb-8">{children}</main>
       </div>

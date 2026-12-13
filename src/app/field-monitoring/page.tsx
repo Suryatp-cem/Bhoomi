@@ -2,10 +2,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
 import { TrendChart } from "@/components/TrendChart";
+import { useActiveFarm } from "@/lib/farmContext";
 
-type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type Summary = {
   latest?: Record<string, { value: number | null; at?: string } | null>;
   counts?: { lastReadingAt?: string; last24h?: number };
@@ -15,24 +14,15 @@ type StoredReading = { recorded_at: string; moisture?: number | null; air_temper
 export default function FieldMonitoringPage() { return <SessionGuard><Page /></SessionGuard>; }
 
 function Page() {
-  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
+  const { farms: farmRecords, selectedFarmId, loading: farmsLoading } = useActiveFarm();
+  const selectedRecordId: number | "" = selectedFarmId ?? "";
   const [summary, setSummary] = useState<Summary | null>(null);
   const [readings, setReadings] = useState<StoredReading[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).then((j) => {
-      const recs: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
-      setFarmRecords(recs);
-      if (recs.length === 1) setSelectedRecordId(recs[0].id);
-    }).catch(() => {});
-  }, []);
-
-  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
-
-  useEffect(() => {
-    if (needsSelection) return;
+    if (farmsLoading) return;
+    if (farmRecords.length > 0 && selectedRecordId === "") return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -53,12 +43,11 @@ function Page() {
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedRecordId, needsSelection]);
+  }, [selectedRecordId, farmsLoading, farmRecords.length]);
 
-  const selected = farmRecords.find((r) => r.id === selectedRecordId) || farmRecords[0] || null;
-  const displaySummary = needsSelection ? null : summary;
-  const displayReadings = needsSelection ? [] : readings;
-  const displayLoading = needsSelection ? false : loading;
+  const displaySummary = summary;
+  const displayReadings = readings;
+  const displayLoading = farmsLoading || loading;
 
   const latest = displaySummary?.latest || {};
   const latestCards = [
@@ -94,25 +83,14 @@ function Page() {
           <p className="mt-1 text-sm text-[var(--text-secondary)]">Select a farm below to view its sensors and latest field conditions.</p>
         </div>
 
-        {farmRecords.length > 0 && (
-          <FarmSelector
-            farms={farmRecords}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => setSelectedRecordId(id ?? "")}
-          />
-        )}
-
-        {needsSelection && <p className="rounded-md bg-[var(--gold)]/10 p-4 text-sm font-semibold text-[var(--gold)] border border-[var(--gold)]/30">Select a farm above to view field monitoring data.</p>}
-
-        {!needsSelection && !displayLoading && displayReadings.length === 0 && (
+        {!displayLoading && displayReadings.length === 0 && (
           <div className="rounded-md border border-dashed border-[var(--gold)]/30 bg-[var(--gold)]/10 p-4 text-sm text-[var(--text-secondary)]">
             <p className="font-bold">No stored sensor readings yet for this farm record</p>
             <p className="mt-1">Submit readings in <span className="font-semibold">Sensor Data Input</span> for the selected farm record. Recorded values will appear here automatically.</p>
           </div>
         )}
 
-        {!needsSelection && (
-          <>
+        <>
             <div className="card p-6">
               <div>
                 <h2 className="text-xl font-bold text-[var(--text-primary)]">Current field conditions (latest readings)</h2>
@@ -143,8 +121,7 @@ function Page() {
                 <TrendChart points={chartPoints.points} from={from} to={to} unit={chartPoints.unit} label={chartPoints.label} color={chartPoints.color} yMin={chartPoints.yMin} yMax={chartPoints.yMax} dateOnly={to - from > 2 * 86400000} emptyText={chartPoints.empty} />
               </div>
             </div>
-          </>
-        )}
+        </>
       </div>
     </AppShell>
   );

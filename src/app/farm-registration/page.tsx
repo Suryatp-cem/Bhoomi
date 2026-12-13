@@ -3,6 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { useActiveFarm } from "@/lib/farmContext";
 import { useI18n } from "@/lib/i18n";
 import { isPositive, required } from "@/lib/validation";
 
@@ -18,6 +19,7 @@ export default function FarmRegistrationPage() {
 
 function Page() {
   const { t } = useI18n();
+  const { refreshFarms } = useActiveFarm();
   const searchParams = useSearchParams();
   const isNew = searchParams.get("new") === "1";
   const recordIdParam = searchParams.get("recordId") || "";
@@ -97,6 +99,7 @@ function Page() {
         return;
       }
       setSuccess(j.geocoded ? "Farm details saved and location coordinates resolved for weather." : "Farm details saved successfully. If weather cannot detect your location automatically, enter latitude/longitude below.");
+      await refreshFarms(recordId ? Number(recordId) : undefined);
     } catch {
       setFormError("Network/server error. Make sure the BHOOMI app server is running.");
     } finally {

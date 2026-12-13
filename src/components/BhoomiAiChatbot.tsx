@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Send, Trash2, X } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
+import { useActiveFarm } from "@/lib/farmContext";
 import { SARVAM_LANG_OPTIONS, SarvamSpeakButton, type SarvamLang } from "@/components/SarvamVoiceControls";
 
 type JsonObj = Record<string, unknown>;
@@ -158,6 +159,7 @@ export function BhoomiAiChatbot({
   waterAvailability = null,
 }: BhoomiAiChatbotProps) {
   const { lang } = useI18n();
+  const { selectedFarmId: globalFarmId, selectedFarm: globalFarm } = useActiveFarm();
   const [open, setOpen] = useState(false);
   const [langOverride, setLangOverride] = useState<{ baseLang: SarvamLang; selected: SarvamLang } | null>(null);
   const language: SarvamLang = langOverride && langOverride.baseLang === lang ? langOverride.selected : lang;
@@ -264,14 +266,15 @@ export function BhoomiAiChatbot({
     };
   }, [open]);
 
-  const resolvedFarmRecordId = farmRecordId !== undefined ? farmRecordId : storedFarmId;
+  const resolvedFarmRecordId = farmRecordId !== undefined ? farmRecordId : (globalFarmId ?? storedFarmId);
+  const resolvedFarm = farm ?? (globalFarm as JsonObj | null);
 
   const context = useMemo(
     () => ({
-      cropType: cropType ?? (typeof farm?.crop_name === "string" ? farm.crop_name : null),
-      farmName: farmName ?? (typeof farm?.farm_name === "string" ? farm.farm_name : null),
+      cropType: cropType ?? (typeof resolvedFarm?.crop_name === "string" ? resolvedFarm.crop_name : null),
+      farmName: farmName ?? (typeof resolvedFarm?.farm_name === "string" ? resolvedFarm.farm_name : null),
       farmRecordId: resolvedFarmRecordId,
-      farm,
+      farm: resolvedFarm,
       soilMoisture,
       features,
       result,
@@ -286,7 +289,7 @@ export function BhoomiAiChatbot({
       cropType,
       farmName,
       resolvedFarmRecordId,
-      farm,
+      resolvedFarm,
       soilMoisture,
       features,
       result,

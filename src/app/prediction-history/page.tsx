@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Filter, ChevronRight, X } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
+import { useActiveFarm } from "@/lib/farmContext";
 
 type PredictionRecord = {
   id: string;
@@ -24,8 +24,6 @@ type PredictionRecord = {
   scenario_name: string | null;
   created_at: string;
 };
-
-type FarmRecord = { id: number; farm_name: string | null; crop_name: string | null; location: string | null };
 
 type FilterState = { search: string; farmRecordId: string; status: string; dateFrom: string; dateTo: string };
 
@@ -50,41 +48,35 @@ function DetailView({ record }: { record: PredictionRecord | null }) {
 }
 
 function HistoryPage() {
+  const { farms: farmRecords, selectedFarmId, loading: farmsLoading } = useActiveFarm();
+  const selectedRecordId: number | "" = selectedFarmId ?? "";
   const [records, setRecords] = useState<PredictionRecord[]>([]);
-  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  const [pageState, setPageState] = useState<{ farmId: number | ""; page: number }>({ farmId: "", page: 1 });
+  const page = pageState.farmId === selectedRecordId ? pageState.page : 1;
+  const setPage = (next: number | ((p: number) => number)) => {
+    setPageState((prev) => {
+      const base = prev.farmId === selectedRecordId ? prev.page : 1;
+      return { farmId: selectedRecordId, page: typeof next === "function" ? next(base) : next };
+    });
+  };
   const [total, setTotal] = useState(0);
   const limit = 25;
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [filter, setFilter] = useState<FilterState>({
     search: "", farmRecordId: "", status: "all", dateFrom: "", dateTo: "",
   });
   const [detailId, setDetailId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/crop-history", { cache: "no-store" });
-        const j = await res.json().catch(() => ({}));
-        if (cancelled) return;
-        const recs: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
-        setFarmRecords(recs);
-        if (recs.length === 1) setSelectedRecordId(recs[0].id);
-      } catch { if (!cancelled) setFarmRecords([]); }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  const needsSelection = false;
 
   const recordLabels: Record<string, string> = {};
   farmRecords.forEach((r) => { recordLabels[String(r.id)] = r.farm_name || `Farm #${r.id}`; });
 
   const load = useCallback(async () => {
+    if (farmsLoading) return;
+    if (farmRecords.length > 0 && selectedRecordId === "") return;
     setLoading(true); setError(null);
     let cancelled = false;
     try {
@@ -111,7 +103,7 @@ function HistoryPage() {
       if (!cancelled) { setRecords([]); setTotal(0); setError("Could not load prediction history."); }
     } finally { if (!cancelled) setLoading(false); }
     return () => { cancelled = true; };
-  }, [page, selectedRecordId, filter, limit]);
+  }, [page, selectedRecordId, filter, limit, farmsLoading, farmRecords.length]);
 
   useEffect(() => {
     const t = setTimeout(() => { void load(); }, 0);
@@ -159,17 +151,6 @@ function HistoryPage() {
   return (
     <AppShell title="Prediction History">
       <div className="space-y-6">
-        {farmRecords.length > 0 && (
-          <FarmSelector
-            farms={farmRecords}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => {
-              setSelectedRecordId(id ?? "");
-              setPage(1);
-            }}
-          />
-        )}
-
         {loading ? (
           <div className="card p-6 flex items-center justify-center min-h-[240px]">
             <p className="text-sm font-semibold text-[var(--forest)]">Loading prediction history…</p>

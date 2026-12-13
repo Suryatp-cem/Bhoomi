@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
+import { useActiveFarm } from "@/lib/farmContext";
 import { useI18n } from "@/lib/i18n";
 
 export default function FarmsPage() {
@@ -20,6 +21,7 @@ function keyOf(r: CropRecord) {
 
 function Page() {
   const { lang } = useI18n();
+  const { refreshFarms } = useActiveFarm();
   const [data, setData] = useState<{ farm?: Farm | null } | null>(null);
   const [crops, setCrops] = useState<CropRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -29,11 +31,12 @@ function Page() {
     const [me, ch] = await Promise.all([
       fetch("/api/me", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
       fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+      refreshFarms(),
     ]);
     setData(me);
     setCrops(ch?.ok && Array.isArray(ch.crops) ? ch.crops : []);
     setLoading(false);
-  }, []);
+  }, [refreshFarms]);
 
   useEffect(() => {
     const t = setTimeout(() => { void load(true); }, 0);

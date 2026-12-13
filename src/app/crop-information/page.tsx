@@ -2,15 +2,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
+import { useActiveFarm } from "@/lib/farmContext";
 
 type Farm = {
   farm_name?: string; farm_location?: string; village?: string; district?: string; state?: string;
   farm_area?: string; area_unit?: string; soil_type?: string; crop_name?: string; planting_date?: string; growth_stage?: string;
-};
-type CropHistory = {
-  id: number; farm_name: string; crop_name: string; planting_date: string | null;
-  harvest_date?: string | null; growth_stage: string; soil_type: string; location: string; created_at: string;
 };
 
 const emptyCrop = { farmName: "", cropName: "", plantingDate: "", growthStage: "", soilType: "", location: "" };
@@ -18,9 +14,9 @@ const emptyCrop = { farmName: "", cropName: "", plantingDate: "", growthStage: "
 export default function CropInformationPage() { return <SessionGuard><Page /></SessionGuard>; }
 
 function Page() {
+  const { farms: history, selectedFarmId, loading: farmsLoading, refreshFarms } = useActiveFarm();
+  const selectedRecordId: number | "" = selectedFarmId ?? "";
   const [farm, setFarm] = useState<Farm | null>(null);
-  const [history, setHistory] = useState<CropHistory[]>([]);
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState(emptyCrop);
   const [busy, setBusy] = useState(false);
@@ -28,16 +24,9 @@ function Page() {
 
   const load = useCallback(async () => {
     try {
-      const [meR, histR] = await Promise.all([
-        fetch("/api/me", { cache: "no-store" }),
-        fetch("/api/crop-history", { cache: "no-store" }),
-      ]);
+      const meR = await fetch("/api/me", { cache: "no-store" });
       const me = await meR.json().catch(() => null);
-      const hist = await histR.json().catch(() => null);
-      const crops: CropHistory[] = Array.isArray(hist?.crops) ? hist.crops : [];
       setFarm(me?.farm || null);
-      setHistory(crops);
-      setSelectedRecordId((prev) => (prev !== "" ? prev : crops[0]?.id ?? ""));
     } finally {
       setLoading(false);
     }
@@ -63,7 +52,7 @@ function Page() {
       if (!res.ok) { setMsg({ type: "err", text: "Could not save crop details." }); return; }
       setMsg({ type: "ok", text: "Crop details saved." });
       setForm(emptyCrop);
-      await load();
+      await Promise.all([load(), refreshFarms()]);
     } catch { setMsg({ type: "err", text: "Network/server error." }); } finally { setBusy(false); }
   };
 
@@ -91,17 +80,9 @@ function Page() {
   return (
     <AppShell>
       <div className="space-y-6">
-        {history.length > 0 && (
-          <FarmSelector
-            farms={history}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => setSelectedRecordId(id ?? "")}
-          />
-        )}
-
         <div className="card p-6">
           <h2 className="text-xl font-black text-[var(--forest)]">Current crop details</h2>
-          {loading ? <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p> : activeCropView ? (
+          {(loading || (farmsLoading && history.length === 0)) ? <p className="mt-4 rounded-xl bg-[var(--leaf-light)] p-4 text-sm font-semibold text-[var(--forest)]">Loading...</p> : activeCropView ? (
             <dl className="mt-4 grid gap-3 sm:grid-cols-2 text-sm">
               {([["Farm name", val(activeCropView.farm_name)],["Crop name", val(activeCropView.crop_name)],["Planting date", val(activeCropView.planting_date)],["Growth stage", val(activeCropView.growth_stage)],["Soil type", val(activeCropView.soil_type)],["Location", val(activeCropView.location)]] as [string,string][]).map(([k,v])=> (
                 <div key={k} className="rounded-xl bg-[var(--cream)] p-4"><dt className="font-bold text-[var(--forest)]">{k}</dt><dd className="mt-1 text-[var(--ink)]/85">{v}</dd></div>

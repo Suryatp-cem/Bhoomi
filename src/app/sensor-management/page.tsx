@@ -3,9 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
+import { useActiveFarm } from "@/lib/farmContext";
 
-type FarmRecord = { id: number; farm_name?: string; crop_name?: string; location?: string };
 type Sensor = { id: number; sensor_id: string; sensor_name: string; sensor_type: string; associated_farm?: string; sensor_location?: string; installation_date?: string; status?: string };
 type HistorySensor = { sensor_id: string; first_seen?: string; last_seen?: string; reading_count?: number };
 
@@ -24,24 +23,15 @@ type Row = {
 
 export default function SensorManagementPage() { return <SessionGuard><Page /></SessionGuard>; }
 function Page() {
-  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
+  const { farms: farmRecords, selectedFarmId, selectedFarm, loading: farmsLoading } = useActiveFarm();
+  const selectedRecordId: number | "" = selectedFarmId ?? "";
   const [sensors, setSensors] = useState<Sensor[]>([]);
   const [history, setHistory] = useState<HistorySensor[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/crop-history", { cache: "no-store" }).then((r) => r.json()).then((j) => {
-      const recs: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
-      setFarmRecords(recs);
-      if (recs.length === 1) setSelectedRecordId(recs[0].id);
-    }).catch(() => {});
-  }, []);
-
-  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
-
-  useEffect(() => {
-    if (needsSelection) return;
+    if (farmsLoading) return;
+    if (farmRecords.length > 0 && selectedRecordId === "") return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -57,12 +47,12 @@ function Page() {
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedRecordId, needsSelection]);
+  }, [selectedRecordId, farmsLoading, farmRecords.length]);
 
-  const selected = farmRecords.find((r) => r.id === selectedRecordId) || farmRecords[0] || null;
-  const displaySensors = needsSelection ? [] : sensors;
-  const displayHistory = needsSelection ? [] : history;
-  const displayLoading = needsSelection ? false : loading;
+  const selected = selectedFarm || farmRecords[0] || null;
+  const displaySensors = sensors;
+  const displayHistory = history;
+  const displayLoading = farmsLoading || loading;
 
   const rows = useMemo<Row[]>(() => {
     const byId = new Map<string, HistorySensor>();
@@ -117,18 +107,8 @@ function Page() {
           </div>
         </div>
 
-        {farmRecords.length > 0 && (
-          <FarmSelector
-            farms={farmRecords}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => setSelectedRecordId(id ?? "")}
-          />
-        )}
-
         <div className="card p-6">
-        {needsSelection ? (
-          <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Select a farm above to view its sensors.</p>
-        ) : displayLoading ? <p className="text-sm">Loading...</p> : rows.length === 0 ? (
+        {displayLoading ? <p className="text-sm">Loading...</p> : rows.length === 0 ? (
           <p className="rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">No sensors or sensor readings found for this farm record. Use <b>Add / Register Sensors</b> to register sensors, or submit readings in Sensor Data Input for the selected farm.</p>
         ) : (
           <div className="overflow-x-auto">

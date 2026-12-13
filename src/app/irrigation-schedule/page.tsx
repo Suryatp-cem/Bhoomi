@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, FormEvent } from "react";
 import { Calendar, Clock, CheckCircle2, Download, Edit2, Plus, Trash2, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { SessionGuard } from "@/components/SessionGuard";
-import { FarmSelector } from "@/components/FarmSelector";
+import { useActiveFarm } from "@/lib/farmContext";
 
 type ScheduleRow = {
   id: number; farmer_id: number; farm_id: number | null; farm_record_id: number | null;
@@ -24,13 +24,13 @@ export default function IrrigationSchedulePage() {
 }
 
 function SchedulePage() {
+  const { farms: farmRecords, selectedFarmId, loading: farmsLoading } = useActiveFarm();
+  const selectedRecordId: number | "" = selectedFarmId ?? "";
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
-  const [farmRecords, setFarmRecords] = useState<FarmRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
-  const [selectedRecordId, setSelectedRecordId] = useState<number | "">("");
   const [openModal, setOpenModal] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "edit">("create");
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -43,24 +43,11 @@ function SchedulePage() {
     irrigation_amount_mm: "", water_litres: "", irrigation_probability: "", notes: "",
   });
 
-  const needsSelection = farmRecords.length > 1 && selectedRecordId === "";
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/crop-history", { cache: "no-store" });
-        const j = await res.json().catch(() => ({}));
-        if (cancelled) return;
-        const recs: FarmRecord[] = j?.ok && Array.isArray(j.crops) ? j.crops : [];
-        setFarmRecords(recs);
-        if (recs.length === 1) setSelectedRecordId(recs[0].id);
-      } catch { if (!cancelled) setFarmRecords([]); }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  const needsSelection = false;
 
   const load = useCallback(async () => {
+    if (farmsLoading) return;
+    if (farmRecords.length > 0 && selectedRecordId === "") return;
     setLoading(true); setError(null);
     let cancelled = false;
     try {
@@ -73,7 +60,7 @@ function SchedulePage() {
     } catch { if (!cancelled) setError("Failed to load schedules."); }
     finally { if (!cancelled) setLoading(false); }
     return () => { cancelled = true; };
-  }, [selectedRecordId]);
+  }, [selectedRecordId, farmsLoading, farmRecords.length]);
 
   useEffect(() => {
     const t = setTimeout(() => { void load(); }, 0);
@@ -202,14 +189,6 @@ function SchedulePage() {
   return (
     <AppShell title="Irrigation Schedule">
       <div className="space-y-6">
-        {farmRecords.length > 0 && (
-          <FarmSelector
-            farms={farmRecords}
-            selectedFarmId={selectedRecordId}
-            onSelect={(id) => setSelectedRecordId(id ?? "")}
-          />
-        )}
-
         {loading ? (
           <div className="card p-6 flex items-center gap-2 text-sm font-semibold text-[var(--forest)]">
             <svg className="animate-spin h-5 w-5 text-[var(--forest)]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> Loading schedule…
