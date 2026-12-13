@@ -160,10 +160,10 @@ export default function LoginPage() {
                   <div className="flex items-center justify-between mb-2">
                     <label className="label" htmlFor="password">{t.login.password}</label>
                   </div>
-                  <div className="relative">
+                  <div className="field field-wrap flex items-center gap-2 py-1 pr-1.5">
                     <input
                       id="password"
-                      className="field pr-24"
+                      className="w-full min-w-0 bg-transparent py-1.5 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                       type={show ? "text" : "password"}
                       autoComplete="current-password"
                       value={password}
@@ -172,12 +172,14 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={() => setShow((v) => !v)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)] transition-colors"
+                      aria-label={show ? t.login.hide : t.login.show}
+                      aria-pressed={show}
+                      className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-bold text-[var(--gold)] hover:bg-[var(--obsidian-card)] transition-colors cursor-pointer"
                     >
                       {show ? (
-                        <><EyeOff size={16} />{t.login.hide}</>
+                        <><EyeOff size={16} /><span>{t.login.hide}</span></>
                       ) : (
-                        <><Eye size={16} />{t.login.show}</>
+                        <><Eye size={16} /><span>{t.login.show}</span></>
                       )}
                     </button>
                   </div>

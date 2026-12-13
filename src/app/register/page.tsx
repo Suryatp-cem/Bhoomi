@@ -79,7 +79,7 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[var(--cream)] px-4 py-8 sm:py-10">
+    <div className="relative min-h-screen overflow-x-hidden bg-[var(--cream)] px-4 py-8 sm:py-10">
       <div className="pointer-events-none absolute -top-20 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-[var(--leaf)]/10 blur-3xl" />
       <div className="pointer-events-none absolute bottom-0 right-0 h-64 w-64 rounded-full bg-[var(--water)]/10 blur-3xl" />
       <div className="relative mx-auto max-w-2xl animate-fade-up">
@@ -105,9 +105,9 @@ export default function RegisterPage() {
               {errors.name && <p className="err">{errors.name}</p>}
             </div>
             {/* Mobile with country code */}
-            <div>
+            <div className="min-w-0 sm:col-span-2 md:col-span-1">
               <label className="label">{t.register.mobile}</label>
-              <div className="flex gap-2">
+              <div className="flex w-full min-w-0 items-center gap-2">
                 <select
                   aria-label="Country code"
                   className="field w-24 shrink-0"
@@ -120,9 +120,10 @@ export default function RegisterPage() {
                   <option value="+971">+971</option>
                 </select>
                 <input
-                  className="field flex-1"
+                  className="field min-w-0 flex-1"
                   inputMode="tel"
-                  placeholder="9876543210 or +919876543210"
+                  autoComplete="tel"
+                  placeholder="9876543210"
                   value={f.mobile}
                   onChange={(e) => set("mobile", e.target.value)}
                 />
@@ -130,24 +131,27 @@ export default function RegisterPage() {
               {errors.mobile && <p className="err">{errors.mobile}</p>}
             </div>
             {/* Password with show/hide */}
-            <div>
+            <div className="min-w-0 sm:col-span-2 md:col-span-1">
               <label className="label">{t.login.password}</label>
-              <div className="relative">
+              <div className="field field-wrap flex items-center gap-2 py-1 pr-1.5">
                 <input
-                  className="field pr-24"
+                  className="w-full min-w-0 bg-transparent py-1.5 text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   type={show ? "text" : "password"}
+                  autoComplete="new-password"
                   value={f.password}
                   onChange={(e) => set("password", e.target.value)}
                 />
                 <button
                   type="button"
                   onClick={() => setShow((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 z-10 inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-[var(--forest)] hover:bg-[var(--leaf-light)] transition-colors"
+                  aria-label={show ? t.login.hide : t.login.show}
+                  aria-pressed={show}
+                  className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-bold text-[var(--gold)] hover:bg-[var(--obsidian-card)] transition-colors cursor-pointer"
                 >
                   {show ? (
-                    <><EyeOff size={16} />{t.login.hide}</>
+                    <><EyeOff size={16} /><span>{t.login.hide}</span></>
                   ) : (
-                    <><Eye size={16} />{t.login.show}</>
+                    <><Eye size={16} /><span>{t.login.show}</span></>
                   )}
                 </button>
               </div>
