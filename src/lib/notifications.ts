@@ -1667,7 +1667,7 @@ export async function sendResendEmail(
         recipient,
         provider: "resend",
         detail: isSandboxRestriction
-          ? `Resend sandbox restriction: ${msg} To send to any email address entered here, verify a domain in Resend OR configure EMAIL_PROVIDER=gmail with SMTP_USER and SMTP_PASS (Gmail App Password).`.slice(0, 350)
+          ? "Resend sandbox only sends to your own email. To send to any email entered here, add SMTP_USER & SMTP_PASS (Gmail App Password) on Render or verify a domain in Resend."
           : `Resend error: ${msg}`.slice(0, 300),
       };
     }

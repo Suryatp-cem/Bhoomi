@@ -320,27 +320,6 @@ function AlertsInner() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadPushStatus = useCallback(async () => {
-    const supported = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window;
-    setPushSupported(supported);
-    const res = await fetch("/api/notifications/push-subscribe", { cache: "no-store" });
-    const j = await res.json().catch(() => ({}));
-    if (j?.vapidPublicKey) setVapidPublicKey(j.vapidPublicKey);
-    setVapidError(typeof j?.vapidError === "string" ? j.vapidError : null);
-
-    if (supported) {
-      const reg = await navigator.serviceWorker.getRegistration("/").catch(() => null);
-      const sub = await reg?.pushManager?.getSubscription().catch(() => null);
-      setPushSubscribed(Boolean(sub));
-      if (sub && j?.vapidPublicKey) {
-        const subKey = arrayBufferToBase64Url(sub.options?.applicationServerKey);
-        setNeedsResubscribe(Boolean(subKey && subKey !== j.vapidPublicKey));
-      } else {
-        setNeedsResubscribe(false);
-      }
-    }
-  }, []);
-
   const loadFieldData = useCallback(async (farmId: number) => {
     const [setRes, logRes] = await Promise.all([
       fetch(`/api/notifications/settings?farmRecordId=${farmId}`, { cache: "no-store" }),
@@ -367,6 +346,38 @@ function AlertsInner() {
     if (lj?.ok) setFieldSnapshot(lj.fieldSnapshot ?? null);
   }, []);
 
+  const loadPushStatus = useCallback(async () => {
+    const supported = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window;
+    setPushSupported(supported);
+    const res = await fetch("/api/notifications/push-subscribe", { cache: "no-store" });
+    const j = await res.json().catch(() => ({}));
+    if (j?.vapidPublicKey) setVapidPublicKey(j.vapidPublicKey);
+    setVapidError(typeof j?.vapidError === "string" ? j.vapidError : null);
+
+    if (supported) {
+      const reg =
+        (await navigator.serviceWorker.getRegistration("/").catch(() => null)) ??
+        (await navigator.serviceWorker.getRegistration().catch(() => null));
+      const sub = await reg?.pushManager?.getSubscription().catch(() => null);
+      const subKey = sub ? arrayBufferToBase64Url(sub.options?.applicationServerKey) : "";
+      const keyMismatch = Boolean(sub && j?.vapidPublicKey && subKey && subKey !== j.vapidPublicKey);
+      setNeedsResubscribe(keyMismatch);
+      setPushSubscribed(Boolean(sub));
+
+      // If browser holds a valid matching subscription that isn't saved for the current farmer yet, sync it cleanly.
+      if (sub && !keyMismatch && (j?.subscriptionCount ?? 0) === 0) {
+        const syncRes = await fetch("/api/notifications/push-subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sub.toJSON()),
+        }).catch(() => null);
+        if (syncRes?.ok && selectedFarmId !== "") {
+          void loadFieldData(Number(selectedFarmId));
+        }
+      }
+    }
+  }, [loadFieldData, selectedFarmId]);
+
   useEffect(() => {
     const t = setTimeout(() => {
       void loadPushStatus();
@@ -386,36 +397,58 @@ function AlertsInner() {
     return () => clearTimeout(t);
   }, [rawFarmId, loadFieldData]);
 
-  const subscribePush = async (forceResubscribe = false) => {
+  const subscribePush = async (forceResubscribe = false): Promise<boolean> => {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      if (!vapidPublicKey) {
-        setErrorMsg(vapidError || "Server VAPID public key is not configured.");
-        return;
+      let activeVapidKey = vapidPublicKey;
+      let activeVapidError = vapidError;
+      if (!activeVapidKey) {
+        const keyRes = await fetch("/api/notifications/push-subscribe", { cache: "no-store" });
+        const keyJson = await keyRes.json().catch(() => ({}));
+        if (keyJson?.vapidPublicKey) {
+          activeVapidKey = keyJson.vapidPublicKey;
+          setVapidPublicKey(keyJson.vapidPublicKey);
+        }
+        if (typeof keyJson?.vapidError === "string") {
+          activeVapidError = keyJson.vapidError;
+          setVapidError(keyJson.vapidError);
+        }
+      }
+      if (!activeVapidKey) {
+        setErrorMsg(activeVapidError || "Server VAPID public key is not configured.");
+        return false;
+      }
+      if (typeof window === "undefined" || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+        setErrorMsg("Web Push is not supported in this browser tab. On iPhone/iPad, use Share → Add to Home Screen first, or use Chrome/Edge/macOS Safari.");
+        return false;
       }
       const perm = await Notification.requestPermission();
       if (perm !== "granted") {
-        setErrorMsg("Browser notification permission was denied.");
-        return;
+        setErrorMsg("Browser notification permission was denied. Allow notifications in your browser's site settings and try again.");
+        return false;
       }
       const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
-      await navigator.serviceWorker.ready;
+      const readyReg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Service worker activation timed out. Reload the page and try again.")), 10000)),
+      ]);
+      const swReg = reg.active ? reg : readyReg;
 
-      const existing = await reg.pushManager.getSubscription();
+      const existing = await swReg.pushManager.getSubscription();
       if (existing) {
         const existingKey = arrayBufferToBase64Url(existing.options?.applicationServerKey);
-        if (forceResubscribe || (existingKey && existingKey !== vapidPublicKey)) {
+        if (forceResubscribe || (existingKey && existingKey !== activeVapidKey)) {
           await existing.unsubscribe();
         }
       }
 
-      const fresh = await reg.pushManager.getSubscription();
+      const fresh = await swReg.pushManager.getSubscription();
       const sub =
         fresh ??
-        (await reg.pushManager.subscribe({
+        (await swReg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+          applicationServerKey: urlBase64ToUint8Array(activeVapidKey),
         }));
 
       const res = await fetch("/api/notifications/push-subscribe", {
@@ -426,14 +459,16 @@ function AlertsInner() {
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
         setErrorMsg(j?.error || "Could not save browser push subscription.");
-        return;
+        return false;
       }
       setPushSubscribed(true);
       setNeedsResubscribe(false);
       setStatusMsg(forceResubscribe ? "Browser push subscription refreshed." : "Browser push notifications enabled.");
       if (selectedFarmId !== "") await loadFieldData(Number(selectedFarmId));
+      return true;
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : "Failed to subscribe to push notifications.");
+      return false;
     }
   };
 
@@ -555,6 +590,10 @@ function AlertsInner() {
     setStatusMsg(null);
     setErrorMsg(null);
     try {
+      if (mode === "test_push" && (!pushSubscribed || needsResubscribe || pushStatus.subscriptionCount === 0)) {
+        const subscribedOk = await subscribePush(needsResubscribe);
+        if (!subscribedOk) return;
+      }
       const res = await fetch("/api/notifications/dispatch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1261,6 +1300,13 @@ function AlertsInner() {
                 <div>
                   <b>Selected Recipient:</b> {describeConfirmRecipient(pendingConfirm)}
                 </div>
+                {pendingConfirm === "test_push" && (!pushSubscribed || needsResubscribe) && (
+                  <p className="text-amber-200">
+                    {pushSupported
+                      ? "Clicking Confirm & Send will automatically enable browser push notifications and send a live push alert to this browser."
+                      : "Web Push is not supported in this browser tab. On iPhone/iPad Safari, tap Share → Add to Home Screen first, or use Chrome/Edge/macOS Safari."}
+                  </p>
+                )}
                 {pendingConfirm === "test_email" && (
                   <div className="space-y-1.5">
                     <label className="block text-[11px] font-bold text-amber-200">

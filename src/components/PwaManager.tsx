@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Download, WifiOff } from "lucide-react";
+import { Bell, Download, WifiOff, X } from "lucide-react";
+
+type LivePushBanner = {
+  title: string;
+  body: string;
+  url?: string;
+};
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -21,10 +27,20 @@ const getServerSnapshot = () => true;
 
 export function PwaManager() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [livePush, setLivePush] = useState<LivePushBanner | null>(null);
   const isOnline = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, getServerSnapshot);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    let dismissTimer: number | null = null;
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type !== "BHOOMI_PUSH_RECEIVED" || !event.data?.payload) return;
+      const p = event.data.payload as LivePushBanner;
+      setLivePush({ title: p.title || "BHOOMI Alert", body: p.body || "", url: p.url });
+      if (dismissTimer) window.clearTimeout(dismissTimer);
+      dismissTimer = window.setTimeout(() => setLivePush(null), 10000);
+    };
+
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker
         .register("/sw.js", { scope: "/", updateViaCache: "none" })
@@ -32,6 +48,7 @@ export function PwaManager() {
         .catch(() => {
           // Non-fatal in unsupported/dev environments
         });
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
     }
 
     const onBeforeInstall = (e: Event) => {
@@ -41,6 +58,10 @@ export function PwaManager() {
 
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     return () => {
+      if (dismissTimer) window.clearTimeout(dismissTimer);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      }
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
     };
   }, []);
@@ -54,6 +75,30 @@ export function PwaManager() {
 
   return (
     <>
+      {livePush && (
+        <div
+          role="alert"
+          className="fixed top-4 right-4 z-[70] max-w-sm rounded-2xl border border-emerald-400/50 bg-[#142a1b] p-4 text-white shadow-2xl"
+        >
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+              <Bell className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-black text-emerald-200">{livePush.title}</div>
+              <p className="mt-1 text-xs text-white/90 break-words">{livePush.body}</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close notification"
+              onClick={() => setLivePush(null)}
+              className="shrink-0 rounded-lg p-1 text-white/70 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
       {!isOnline && (
         <div
           role="status"

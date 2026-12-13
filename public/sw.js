@@ -89,16 +89,26 @@ self.addEventListener("push", (event) => {
   }
 
   event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: "/icon-192x192.png",
-      badge: "/badge-72x72.png",
-      vibrate: [150, 75, 150],
-      tag: data.tag,
-      renotify: true,
-      requireInteraction: data.severity === "critical",
-      data: { url: data.url, dateOfArrival: Date.now() },
-    })
+    Promise.all([
+      self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: "/icon-192x192.png",
+        badge: "/badge-72x72.png",
+        vibrate: [150, 75, 150],
+        tag: data.tag,
+        renotify: true,
+        requireInteraction: data.severity === "critical",
+        data: { url: data.url, dateOfArrival: Date.now() },
+      }),
+      self.clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((clients) => {
+          for (const client of clients) {
+            client.postMessage({ type: "BHOOMI_PUSH_RECEIVED", payload: data });
+          }
+        })
+        .catch(() => undefined),
+    ])
   );
 });
 
