@@ -121,12 +121,23 @@ export function SessionGuard({ children }: { children: React.ReactNode }) {
     };
 
     const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) void verify();
+      if (e.persisted) {
+        setOk(false);
+        setChecking(true);
+        void verify();
+      }
+    };
+
+    const onAuthCleared = () => {
+      clientSessionVerifiedAt = 0;
+      setOk(false);
+      router.replace("/login");
     };
 
     window.addEventListener("focus", onVisibilityOrFocus);
     document.addEventListener("visibilitychange", onVisibilityOrFocus);
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("bhoomi-auth-cleared", onAuthCleared);
 
     return () => {
       cancelled = true;
@@ -137,6 +148,7 @@ export function SessionGuard({ children }: { children: React.ReactNode }) {
       window.removeEventListener("focus", onVisibilityOrFocus);
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("bhoomi-auth-cleared", onAuthCleared);
     };
   }, [router]);
 

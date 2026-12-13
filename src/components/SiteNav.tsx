@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { Menu, X } from "lucide-react";
 import { Brand } from "./Brand";
 import { LanguageSwitcher } from "./LanguageSwitcher";
@@ -36,8 +35,8 @@ export function SiteNav() {
         </nav>
         <div className="hidden md:flex" style={{ alignItems: "center", gap: ".5rem" }}>
           <LanguageSwitcher />
-          <Link href="/login" style={{ padding: ".55rem .9rem", borderRadius: 10, border: "1.5px solid rgba(255,255,255,.35)", color: "#fff", fontWeight: 700, fontSize: ".88rem", textDecoration: "none" }}>{t.common.login}</Link>
-          <Link href="/register" style={{ padding: ".55rem .9rem", borderRadius: 10, background: "#fff", color: "#1f4d2b", fontWeight: 800, fontSize: ".88rem", textDecoration: "none" }}>{t.common.register}</Link>
+          <a href="/login" style={{ padding: ".55rem .9rem", borderRadius: 10, border: "1.5px solid rgba(255,255,255,.35)", color: "#fff", fontWeight: 700, fontSize: ".88rem", textDecoration: "none" }}>{t.common.login}</a>
+          <a href="/register" style={{ padding: ".55rem .9rem", borderRadius: 10, background: "#fff", color: "#1f4d2b", fontWeight: 800, fontSize: ".88rem", textDecoration: "none" }}>{t.common.register}</a>
         </div>
         <button className="md:hidden" onClick={() => setOpen((v) => !v)} aria-label={open ? t.common.close : t.common.menu} aria-expanded={open} style={{ background: "transparent", border: "none", color: "#fff", padding: 8, cursor: "pointer" }}>
           {open ? <X /> : <Menu />}
@@ -50,8 +49,8 @@ export function SiteNav() {
           </nav>
           <div style={{ display: "flex", flexDirection: "column", gap: ".5rem" }}>
             <LanguageSwitcher />
-            <Link href="/login" onClick={() => setOpen(false)} className="btn-secondary" style={{ textAlign: "center", textDecoration: "none" }}>{t.common.login}</Link>
-            <Link href="/register" onClick={() => setOpen(false)} className="btn-primary" style={{ justifyContent: "center", textDecoration: "none" }}>{t.common.register}</Link>
+            <a href="/login" onClick={() => setOpen(false)} className="btn-secondary" style={{ textAlign: "center", textDecoration: "none" }}>{t.common.login}</a>
+            <a href="/register" onClick={() => setOpen(false)} className="btn-primary" style={{ justifyContent: "center", textDecoration: "none" }}>{t.common.register}</a>
           </div>
         </div>
       )}

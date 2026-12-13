@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useEffect } from "react";
 import { Droplets, Sprout, ClipboardList, Radio, Leaf, Lightbulb, Tractor, Cpu, BarChart3, CloudSun } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
@@ -95,8 +94,8 @@ export function HomeSections() {
         <div className="reveal" style={{ position: "relative", zIndex: 1, maxWidth: "48rem", margin: "0 auto", textAlign: "center", color: "#fff" }}>
           <h2 style={{ margin: 0, fontSize: "clamp(1.6rem,3vw,2.3rem)", fontWeight: 900, lineHeight: 1.2 }}>{t.cta.heading}</h2>
           <div style={{ marginTop: "1.6rem", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: ".8rem" }}>
-            <Link href="/register" className="btn-primary">{t.cta.register}</Link>
-            <Link href="/login" className="btn-secondary">{t.cta.login}</Link>
+            <a href="/register" className="btn-primary">{t.cta.register}</a>
+            <a href="/login" className="btn-secondary">{t.cta.login}</a>
           </div>
         </div>
       </section>

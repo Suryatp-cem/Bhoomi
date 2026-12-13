@@ -1,8 +1,8 @@
 "use client";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, EyeOff, Leaf, Sun, Cloud, Droplet, Sparkles } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Eye, EyeOff, Leaf, Sun, Droplet, Sparkles } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n";
@@ -30,21 +30,36 @@ function RegisteredNotice() {
 
 export default function LoginPage() {
   const { t } = useI18n();
-  const router = useRouter();
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
+  const mountLogoutAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     clearAuth();
     window.sessionStorage.removeItem("bhoomi_last_activity");
+    const controller = new AbortController();
+    mountLogoutAbortRef.current = controller;
+    fetch("/api/logout", {
+      method: "POST",
+      credentials: "include",
+      signal: controller.signal,
+    }).catch(() => undefined);
+    return () => {
+      controller.abort();
+      if (mountLogoutAbortRef.current === controller) {
+        mountLogoutAbortRef.current = null;
+      }
+    };
   }, []);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    mountLogoutAbortRef.current?.abort();
+    mountLogoutAbortRef.current = null;
     const err: Record<string, string> = {};
     if (!required(mobile)) err.mobile = t.common.required;
     else if (!isMobile(mobile)) err.mobile = t.common.invalidMobile;
@@ -80,7 +95,7 @@ export default function LoginPage() {
         return;
       }
       setAuthUser({ farmerId: data.farmerId, name: data.name, mobile: data.mobile });
-      router.replace("/dashboard");
+      window.location.replace("/dashboard");
     } catch {
       setFormError("Network/server error. Make sure the BHOOMI app server is running.");
     } finally {

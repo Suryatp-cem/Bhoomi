@@ -1,9 +1,6 @@
-const CACHE_NAME = "bhoomi-pwa-v2";
+const CACHE_NAME = "bhoomi-pwa-v3";
 const PRECACHE_URLS = [
   "/",
-  "/dashboard",
-  "/today-schedule",
-  "/alerts",
   "/icon-192x192.png",
   "/icon-512x512.png",
   "/badge-72x72.png",
@@ -40,13 +37,13 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          if (res.ok && !res.redirected && url.pathname === "/") {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => undefined);
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match("/dashboard")))
+        .catch(() => caches.match(req).then((cached) => cached || caches.match("/")))
     );
     return;
   }
