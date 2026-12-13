@@ -42,10 +42,14 @@ from train_lstm import train_and_evaluate_lstm
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-PROJECT_ROOT = Path("/Users/suryatp/Desktop/BHOOMI")
-DATA_PATH = Path("/Users/suryatp/Downloads/BHOOMI_irrigation_prediction_with_labels.csv")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_PATH = Path(
+    os.getenv(
+        "BHOOMI_TRAINING_DATA_PATH",
+        str(PROJECT_ROOT / "data" / "BHOOMI_irrigation_prediction_with_labels.csv"),
+    )
+)
 V2_DIR = PROJECT_ROOT / "ml-model" / "v2"
-V2_DIR.mkdir(parents=True, exist_ok=True)
 
 FORECAST_HOURS = 24
 TOLERANCE_MINUTES = 30
@@ -467,6 +471,7 @@ def main():
         ],
     }
 
+    V2_DIR.mkdir(parents=True, exist_ok=True)
     model_path = V2_DIR / "bhoomi_soil_moisture_v2.pkl"
     joblib.dump(best_pipeline, model_path)
 

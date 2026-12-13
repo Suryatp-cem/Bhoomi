@@ -22,12 +22,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
-V2_DIR = Path("/Users/suryatp/Desktop/BHOOMI/ml-model/v2")
+ML_SERVICE_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = ML_SERVICE_DIR.parent
+V2_DIR = REPO_ROOT / "ml-model" / "v2"
 MODEL_PATH = V2_DIR / "bhoomi_soil_moisture_v2.pkl"
 FEATURES_PATH = V2_DIR / "features.json"
 META_PATH = V2_DIR / "metadata.json"
 
-sys.path.insert(0, str(Path("/Users/suryatp/Desktop/BHOOMI/ml-service")))
+if str(ML_SERVICE_DIR) not in sys.path:
+    sys.path.insert(0, str(ML_SERVICE_DIR))
 
 from train_v2 import NUMERIC_FEATURES, CATEGORICAL_FEATURES  # noqa: E402
 
