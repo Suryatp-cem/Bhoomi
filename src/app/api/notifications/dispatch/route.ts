@@ -158,6 +158,7 @@ export async function POST(req: Request) {
       telegramEnabled?: boolean;
       supervisorEmail?: string | null;
       emailEnabled?: boolean;
+      clientPushError?: string | null;
     };
     const farmRecordId = Number(body.farmRecordId);
     if (!Number.isFinite(farmRecordId) || farmRecordId <= 0) {
@@ -218,54 +219,85 @@ export async function POST(req: Request) {
         body.mode === "test_push" ||
         (body.mode === "test" && (settings.push_enabled || subs.length > 0));
       if (shouldRunPush) {
-        const vapid = await getOrCreateVapidConfig();
-        const pushRes = await sendWebPushToSubscriptions(
-          subs,
-          {
-            title,
-            body: `Test alert for ${farmTitle} (${cropTitle}) at ${nowLabel}.`,
-            url: "/alerts",
-            tag: `bhoomi-test-${farmRecordId}`,
-            severity: "info",
-          },
-          vapid
-        );
-        for (const ep of pushRes.expiredEndpoints) {
-          await execute(`DELETE FROM push_subscriptions WHERE endpoint = $1`, [ep]).catch(() => undefined);
-        }
-        const pushStatus: DeliveryStatus =
-          pushRes.sent > 0
-            ? "sent"
-            : !vapid.configured
-              ? "not_configured"
-              : subs.length === 0
-                ? "skipped"
-                : "failed";
-
         const pushAlertCode = body.mode === "test_push" ? "test_push" : "test_alert";
-        const pushOutcome: ChannelDispatchOutcome = {
-          channel: "push",
-          alertCode: pushAlertCode,
-          status: pushStatus,
-          deliveryStatus: pushStatus,
-          httpStatus: pushRes.httpStatus,
-          recipient: pushRes.recipientSummary,
-          detail: pushRes.detail,
-          requiresResubscribe: pushRes.requiresResubscribe,
-        };
-        outcomes.push(pushOutcome);
-        await logDelivery(
-          farmer.farmerId,
-          farmRecordId,
-          "push",
-          pushAlertCode,
-          "info",
-          pushOutcome.recipient,
-          plainMsg,
-          pushStatus,
-          pushRes.httpStatus,
-          pushRes.detail
-        );
+        const rawClientPushErr =
+          body.mode === "test_push" && typeof body.clientPushError === "string"
+            ? sanitizeErrorText(body.clientPushError.trim()).slice(0, 300)
+            : "";
+
+        if (rawClientPushErr) {
+          const pushOutcome: ChannelDispatchOutcome = {
+            channel: "push",
+            alertCode: pushAlertCode,
+            status: "failed",
+            deliveryStatus: "failed",
+            httpStatus: null,
+            recipient: "This browser (not subscribed)",
+            detail: rawClientPushErr,
+            requiresResubscribe: true,
+          };
+          outcomes.push(pushOutcome);
+          await logDelivery(
+            farmer.farmerId,
+            farmRecordId,
+            "push",
+            pushAlertCode,
+            "info",
+            pushOutcome.recipient,
+            plainMsg,
+            "failed",
+            null,
+            rawClientPushErr
+          );
+        } else {
+          const vapid = await getOrCreateVapidConfig();
+          const pushRes = await sendWebPushToSubscriptions(
+            subs,
+            {
+              title,
+              body: `Test alert for ${farmTitle} (${cropTitle}) at ${nowLabel}.`,
+              url: "/alerts",
+              tag: `bhoomi-test-${farmRecordId}`,
+              severity: "info",
+            },
+            vapid
+          );
+          for (const ep of pushRes.expiredEndpoints) {
+            await execute(`DELETE FROM push_subscriptions WHERE endpoint = $1`, [ep]).catch(() => undefined);
+          }
+          const pushStatus: DeliveryStatus =
+            pushRes.sent > 0
+              ? "sent"
+              : !vapid.configured
+                ? "not_configured"
+                : subs.length === 0
+                  ? "skipped"
+                  : "failed";
+
+          const pushOutcome: ChannelDispatchOutcome = {
+            channel: "push",
+            alertCode: pushAlertCode,
+            status: pushStatus,
+            deliveryStatus: pushStatus,
+            httpStatus: pushRes.httpStatus,
+            recipient: pushRes.recipientSummary,
+            detail: pushRes.detail,
+            requiresResubscribe: pushRes.requiresResubscribe,
+          };
+          outcomes.push(pushOutcome);
+          await logDelivery(
+            farmer.farmerId,
+            farmRecordId,
+            "push",
+            pushAlertCode,
+            "info",
+            pushOutcome.recipient,
+            plainMsg,
+            pushStatus,
+            pushRes.httpStatus,
+            pushRes.detail
+          );
+        }
       }
 
       const shouldRunTelegram =

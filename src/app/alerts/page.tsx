@@ -319,6 +319,7 @@ function AlertsInner() {
   const [dispatching, setDispatching] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [testFeedback, setTestFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadFieldData = useCallback(async (farmId: number) => {
     const [setRes, logRes] = await Promise.all([
@@ -392,12 +393,13 @@ function AlertsInner() {
       setErrorMsg(null);
       setPendingConfirm(null);
       setExpandedLogId(null);
+      setTestFeedback(null);
       void loadFieldData(rawFarmId);
     }, 0);
     return () => clearTimeout(t);
   }, [rawFarmId, loadFieldData]);
 
-  const subscribePush = async (forceResubscribe = false): Promise<boolean> => {
+  const subscribePush = async (forceResubscribe = false): Promise<{ ok: boolean; error?: string }> => {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
@@ -416,17 +418,25 @@ function AlertsInner() {
         }
       }
       if (!activeVapidKey) {
-        setErrorMsg(activeVapidError || "Server VAPID public key is not configured.");
-        return false;
+        const err = activeVapidError || "Server VAPID public key is not configured.";
+        setErrorMsg(err);
+        return { ok: false, error: err };
       }
       if (typeof window === "undefined" || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
-        setErrorMsg("Web Push is not supported in this browser tab. On iPhone/iPad, use Share → Add to Home Screen first, or use Chrome/Edge/macOS Safari.");
-        return false;
+        const err = "Web Push is not supported in this browser tab. On iPhone/iPad, use Share → Add to Home Screen first, or use Chrome/Edge/macOS Safari.";
+        setErrorMsg(err);
+        return { ok: false, error: err };
+      }
+      if (Notification.permission === "denied") {
+        const err = "Notifications are blocked for this site in Chrome. Click the tune/lock icon to the left of the URL bar → set Notifications to Allow, then try again.";
+        setErrorMsg(err);
+        return { ok: false, error: err };
       }
       const perm = await Notification.requestPermission();
       if (perm !== "granted") {
-        setErrorMsg("Browser notification permission was denied. Allow notifications in your browser's site settings and try again.");
-        return false;
+        const err = "Browser notification permission was not granted. Allow notifications in Chrome site settings (not Incognito) and try again.";
+        setErrorMsg(err);
+        return { ok: false, error: err };
       }
       const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
       const readyReg = await Promise.race([
@@ -458,17 +468,19 @@ function AlertsInner() {
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        setErrorMsg(j?.error || "Could not save browser push subscription.");
-        return false;
+        const err = j?.error || "Could not save browser push subscription.";
+        setErrorMsg(err);
+        return { ok: false, error: err };
       }
       setPushSubscribed(true);
       setNeedsResubscribe(false);
       setStatusMsg(forceResubscribe ? "Browser push subscription refreshed." : "Browser push notifications enabled.");
       if (selectedFarmId !== "") await loadFieldData(Number(selectedFarmId));
-      return true;
+      return { ok: true };
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : "Failed to subscribe to push notifications.");
-      return false;
+      const err = e instanceof Error ? e.message : "Failed to subscribe to push notifications.";
+      setErrorMsg(err);
+      return { ok: false, error: err };
     }
   };
 
@@ -589,10 +601,14 @@ function AlertsInner() {
     setPendingConfirm(null);
     setStatusMsg(null);
     setErrorMsg(null);
+    if (mode !== "evaluate") setTestFeedback(null);
     try {
+      let clientPushError: string | undefined;
       if (mode === "test_push" && (!pushSubscribed || needsResubscribe || pushStatus.subscriptionCount === 0)) {
-        const subscribedOk = await subscribePush(needsResubscribe);
-        if (!subscribedOk) return;
+        const subRes = await subscribePush(needsResubscribe);
+        if (!subRes.ok) {
+          clientPushError = subRes.error || "Browser push subscription failed.";
+        }
       } else if (
         mode === "evaluate" &&
         settings.push_enabled &&
@@ -612,16 +628,20 @@ function AlertsInner() {
           telegramEnabled: settings.telegram_enabled,
           supervisorEmail: settings.supervisor_email ?? "",
           emailEnabled: settings.email_enabled,
+          ...(clientPushError ? { clientPushError } : {}),
         }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j?.ok) {
-        setErrorMsg(j?.error || "Alert dispatch failed.");
+        const msg = j?.error || "Alert dispatch failed.";
+        setErrorMsg(msg);
+        if (mode !== "evaluate") setTestFeedback({ ok: false, text: msg });
       } else {
         const outcomes = Array.isArray(j.outcomes) ? j.outcomes : [];
         const suppressed = Array.isArray(j.suppressedAlerts) ? j.suppressedAlerts : [];
         const hasFailure = outcomes.some((o: { status: string }) => o.status === "failed");
         const hasNotConfigured = outcomes.some((o: { status: string }) => o.status === "not_configured");
+        const hasSkipped = outcomes.some((o: { status: string }) => o.status === "skipped");
         const resubNeeded = outcomes.some((o: { requiresResubscribe?: boolean }) => Boolean(o.requiresResubscribe));
         if (resubNeeded) {
           setNeedsResubscribe(true);
@@ -643,8 +663,13 @@ function AlertsInner() {
               }
             )
             .join(" | ");
-          if (hasFailure || hasNotConfigured) setErrorMsg(summary);
-          else setStatusMsg(summary);
+          if (hasFailure || hasNotConfigured) {
+            setErrorMsg(summary);
+            if (mode !== "evaluate") setTestFeedback({ ok: false, text: summary });
+          } else {
+            setStatusMsg(summary);
+            if (mode !== "evaluate") setTestFeedback({ ok: !hasSkipped, text: summary });
+          }
         } else if (suppressed.length > 0) {
           setStatusMsg(suppressed.map((s: { code: string; reason: string }) => `${formatAlertCodeLabel(s.code)}: ${s.reason}`).join(" | "));
         } else {
@@ -1371,6 +1396,17 @@ function AlertsInner() {
             <div className="text-xs text-[var(--text-secondary)]">
               Each channel reports actual upstream responses only — Web Push, Telegram Bot (@{telegramStatus.botUsername}), and Email operate independently.
             </div>
+            {testFeedback && (
+              <div
+                className={`rounded-xl border p-3 text-xs font-semibold ${
+                  testFeedback.ok
+                    ? "border-emerald-500/40 bg-emerald-950/50 text-emerald-200"
+                    : "border-red-500/40 bg-red-950/50 text-red-200"
+                }`}
+              >
+                {testFeedback.text}
+              </div>
+            )}
           </div>
         </section>
 
