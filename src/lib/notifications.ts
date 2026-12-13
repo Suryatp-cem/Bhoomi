@@ -1946,8 +1946,14 @@ export async function sendWebhookEmail(
       parsed = null;
     }
 
-    if (!res.ok || (parsed && parsed.ok === false)) {
-      const errMsg = parsed?.error || parsed?.message || rawText.slice(0, 180) || `HTTP ${res.status}`;
+    if (!res.ok || !parsed || parsed.ok !== true) {
+      const errMsg =
+        parsed?.error ||
+        parsed?.message ||
+        (rawText.trim().startsWith("<")
+          ? "Apps Script returned HTML instead of JSON — check deployment 'Who has access' is set to 'Anyone'."
+          : rawText.slice(0, 180)) ||
+        `HTTP ${res.status}`;
       return {
         channel: "email",
         alertCode: "email",
