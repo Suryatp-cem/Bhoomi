@@ -968,7 +968,7 @@ function AlertsInner() {
 
                     <div className="text-[11px] text-[var(--ink)]/60">
                       Duplicate alerts suppressed until resolved
-                      {a.last_sent_at ? ` · Last notified: ${new Date(a.last_sent_at).toLocaleString()}` : ""}
+                      {a.last_sent_at ? ` · Last notified: ${new Date(a.last_sent_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}` : ""}
                     </div>
                     <button
                       type="button"
@@ -993,7 +993,7 @@ function AlertsInner() {
                     <div className="flex items-center justify-between font-bold text-[#F2F0E9]">
                       <span>{formatAlertCodeLabel(r.alert_code)}</span>
                       <span className="text-[11px] font-normal text-[#D0D1CB]">
-                        Resolved {new Date(r.resolved_at).toLocaleString()}
+                        Resolved {new Date(r.resolved_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}
                       </span>
                     </div>
                     {r.last_message && <div className="mt-1 text-[#D0D1CB]">{r.last_message}</div>}

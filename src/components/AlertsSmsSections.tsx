@@ -253,7 +253,7 @@ export function DeliveryHistoryTable({
                   <td className="py-2.5 pr-3 font-mono text-xs text-[#F2F0E9]">{l.recipient || "–"}</td>
                   <td className="py-2.5 pr-3 whitespace-nowrap text-xs text-[#D0D1CB]">
                     <span className="inline-flex items-center gap-1">
-                      <span>{new Date(l.created_at).toLocaleString()}</span>
+                      <span>{new Date(l.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}</span>
                       {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                     </span>
                   </td>

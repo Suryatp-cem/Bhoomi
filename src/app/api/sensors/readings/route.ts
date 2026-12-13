@@ -10,6 +10,7 @@ import {
 import { getSessionFarmer } from "@/lib/auth";
 import { isInvalidFarmRecord, resolveFarmRecordId } from "@/lib/farmRecord";
 import { writeSensorPointToInflux } from "@/lib/timeseries";
+import { evaluateAndDispatchAlertsForField } from "@/lib/notifications";
 
 function csvCell(v: unknown): string {
   if (v === null || v === undefined) return "";
@@ -126,6 +127,64 @@ export async function POST(req: Request) {
       waterLevel: n.water_level,
       rainfall: n.rainfall,
     });
+
+    if (v.status === "valid" && farmRecordId != null) {
+      void (async () => {
+        const rec = await queryOne<{ farm_name: string | null; crop_name: string | null }>(
+          `SELECT farm_name, crop_name FROM crop_history WHERE id=$1 AND farm_id=$2`,
+          [farmRecordId, farmer.farmerId]
+        );
+        if (!rec) return;
+        const [latestPred, latestWeather, latestForecast] = await Promise.all([
+          queryOne<{
+            irrigation_needed: boolean | null;
+            irrigation_probability: number | null;
+            irrigation_amount_mm: number | null;
+            water_litres: number | null;
+          }>(
+            `SELECT irrigation_needed, irrigation_probability, irrigation_amount_mm, water_litres
+               FROM ml_prediction_history
+              WHERE farm_id=$1 AND farm_record_id=$2
+              ORDER BY created_at DESC LIMIT 1`,
+            [farmer.farmerId, farmRecordId]
+          ).catch(() => null),
+          queryOne<{ temperature: number | null; rainfall_mm: number | null }>(
+            `SELECT temperature, rainfall_mm
+               FROM weather_records
+              WHERE farm_id=$1 AND farm_record_id=$2
+              ORDER BY recorded_at DESC LIMIT 1`,
+            [farmer.farmerId, farmRecordId]
+          ).catch(() => null),
+          queryOne<{ payload: Record<string, unknown> }>(
+            `SELECT payload
+               FROM weather_forecast_cache
+              WHERE farm_id=$1 AND farm_record_id=$2
+              ORDER BY fetched_at DESC LIMIT 1`,
+            [farmer.farmerId, farmRecordId]
+          ).catch(() => null),
+        ]);
+        const fc = (latestForecast?.payload ?? {}) as Record<string, unknown>;
+        await evaluateAndDispatchAlertsForField(farmer.farmerId, {
+          farmRecordId,
+          farmName: rec.farm_name || `Farm #${farmRecordId}`,
+          cropName: rec.crop_name,
+          soilMoisture: n.moisture ?? null,
+          airTemperature:
+            n.air_temperature ??
+            (typeof fc.air_temperature === "number" ? fc.air_temperature : null) ??
+            latestWeather?.temperature ??
+            null,
+          forecastRainMm:
+            typeof fc.forecast_rainfall_24h === "number"
+              ? fc.forecast_rainfall_24h
+              : latestWeather?.rainfall_mm ?? null,
+          mlIrrigationRequired: latestPred?.irrigation_needed ?? null,
+          mlConfidence: latestPred?.irrigation_probability ?? null,
+          recommendedLitres: latestPred?.water_litres ?? null,
+          recommendedMm: latestPred?.irrigation_amount_mm ?? null,
+        });
+      })().catch(() => undefined);
+    }
 
     return NextResponse.json(
       {

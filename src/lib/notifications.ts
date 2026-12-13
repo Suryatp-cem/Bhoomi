@@ -415,8 +415,8 @@ const TELEGRAM_ALERT_TEMPLATES: Record<TriggeredFieldAlert["code"], TelegramAler
 function formatTelegramDateTime(ms?: number): { dateLabel: string; timeLabel: string } {
   const d = typeof ms === "number" && Number.isFinite(ms) ? new Date(ms) : new Date();
   return {
-    dateLabel: d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }),
-    timeLabel: d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }),
+    dateLabel: d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" }),
+    timeLabel: d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }),
   };
 }
 
@@ -1477,9 +1477,27 @@ export function getSmtpConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv
 export interface EmailWebhookConfigStatus {
   configured: boolean;
   webhookUrl: string;
+  maskedUrl: string | null;
   secret: string;
   fromEmailMasked: string | null;
   error: string | null;
+}
+
+export function maskWebhookUrl(url: string | null | undefined): string | null {
+  const s = (url || "").trim();
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (parts.length >= 3) {
+      const last = parts[parts.length - 1];
+      const prefix = parts[0];
+      return `${u.origin}/${prefix}/.../${last}`;
+    }
+    return `${u.origin}/...`;
+  } catch {
+    return "***";
+  }
 }
 
 export function getEmailWebhookConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): EmailWebhookConfigStatus {
@@ -1487,26 +1505,117 @@ export function getEmailWebhookConfig(env: NodeJS.ProcessEnv = getRuntimeNotific
   const secret = cleanEnvVal(env.GMAIL_WEBHOOK_SECRET || env.EMAIL_WEBHOOK_SECRET);
   const senderHint = cleanEnvVal(env.SMTP_USER || env.GMAIL_USER);
   let validUrl = false;
+  let isDevUrl = false;
   if (webhookUrl) {
     try {
       const parsed = new URL(webhookUrl);
       validUrl = parsed.protocol === "https:" || parsed.protocol === "http:";
+      isDevUrl = /script\.google\.com$/i.test(parsed.hostname) && /\/dev$/i.test(parsed.pathname);
     } catch {
       validUrl = false;
     }
   }
-  const configured = Boolean(webhookUrl && validUrl);
+  const configured = Boolean(webhookUrl && validUrl && !isDevUrl);
   return {
     configured,
     webhookUrl,
+    maskedUrl: configured ? maskWebhookUrl(webhookUrl) : null,
     secret,
     fromEmailMasked: maskEmail(senderHint) || (configured ? "Apps Script HTTPS" : null),
     error: !webhookUrl
       ? "Missing GMAIL_WEBHOOK_URL (Google Apps Script Web App URL)."
       : !validUrl
         ? "GMAIL_WEBHOOK_URL must be a valid https:// URL."
-        : null,
+        : isDevUrl
+          ? "GMAIL_WEBHOOK_URL ends with /dev (test URL). Deploy as Web App and use the /exec URL."
+          : null,
   };
+}
+
+function farmerWebhookConfigKey(farmerId: number): string {
+  return `gmail_webhook_farmer_${farmerId}`;
+}
+
+export async function getFarmerGmailWebhook(farmerId: number): Promise<{
+  webhookUrl: string;
+  secret: string;
+} | null> {
+  if (!Number.isFinite(farmerId) || farmerId <= 0) return null;
+  const row = await queryOne<{ config_value: { webhookUrl?: string; secret?: string } | null }>(
+    `SELECT config_value FROM system_runtime_config WHERE config_key = $1 LIMIT 1`,
+    [farmerWebhookConfigKey(farmerId)]
+  ).catch(() => null);
+  const webhookUrl = cleanEnvVal(row?.config_value?.webhookUrl);
+  if (!webhookUrl) return null;
+  return {
+    webhookUrl,
+    secret: cleanEnvVal(row?.config_value?.secret),
+  };
+}
+
+export async function saveFarmerGmailWebhook(
+  farmerId: number,
+  webhookUrl: string,
+  secret?: string | null
+): Promise<EmailWebhookConfigStatus> {
+  const check = getEmailWebhookConfig({
+    ...process.env,
+    GMAIL_WEBHOOK_URL: webhookUrl,
+    GMAIL_WEBHOOK_SECRET: secret || "",
+  });
+  if (!check.configured) {
+    return check;
+  }
+  await execute(
+    `CREATE TABLE IF NOT EXISTS system_runtime_config (
+       config_key TEXT PRIMARY KEY,
+       config_value JSONB NOT NULL,
+       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+     )`
+  );
+  await execute(
+    `INSERT INTO system_runtime_config (config_key, config_value, updated_at)
+     VALUES ($1, $2::jsonb, NOW())
+     ON CONFLICT (config_key)
+     DO UPDATE SET config_value = EXCLUDED.config_value, updated_at = NOW()`,
+    [
+      farmerWebhookConfigKey(farmerId),
+      JSON.stringify({ webhookUrl: check.webhookUrl, secret: check.secret || undefined }),
+    ]
+  );
+  return check;
+}
+
+export async function clearFarmerGmailWebhook(farmerId: number): Promise<void> {
+  await execute(
+    `DELETE FROM system_runtime_config WHERE config_key = $1`,
+    [farmerWebhookConfigKey(farmerId)]
+  ).catch(() => undefined);
+}
+
+export async function getEffectiveEmailEnvForFarmer(
+  farmerId: number,
+  env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()
+): Promise<{ env: NodeJS.ProcessEnv; webhookSource: "server_env" | "farmer_saved" | "none" }> {
+  const serverWebhook = getEmailWebhookConfig(env);
+  if (serverWebhook.configured) {
+    return { env, webhookSource: "server_env" };
+  }
+  if (env.NODE_ENV === "test" || !cleanEnvVal(env.DATABASE_URL)) {
+    return { env, webhookSource: "none" };
+  }
+  const saved = await getFarmerGmailWebhook(farmerId).catch(() => null);
+  if (saved?.webhookUrl) {
+    const merged: NodeJS.ProcessEnv = {
+      ...env,
+      GMAIL_WEBHOOK_URL: saved.webhookUrl,
+      ...(saved.secret ? { GMAIL_WEBHOOK_SECRET: saved.secret } : {}),
+    };
+    if (getEmailWebhookConfig(merged).configured) {
+      return { env: merged, webhookSource: "farmer_saved" };
+    }
+  }
+  return { env, webhookSource: "none" };
 }
 
 export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): EmailProviderConfig {
@@ -1650,7 +1759,7 @@ function buildAlertHtml(
     recParts.push(`${input.recommendedMm.toFixed(1)} mm`);
   }
   const recLine = recParts.length > 0 ? `<p><strong>Recommended Irrigation:</strong> ${recParts.join(" / ")}.</p>` : "";
-  const timestamp = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+  const timestamp = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 
   return `<!DOCTYPE html>
 <html>
@@ -1979,7 +2088,11 @@ export async function sendWebhookEmail(
       detail: `HTTP ${res.status || 200} — Accepted by Gmail HTTPS Relay`,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Gmail HTTPS Relay request failed";
+    const rawMsg = err instanceof Error ? err.message : "Gmail HTTPS Relay request failed";
+    const isTimeout = (err instanceof Error && err.name === "TimeoutError") || /timeout|timed out|aborted/i.test(rawMsg);
+    const msg = isTimeout
+      ? "Google Apps Script request timed out after 15s. Verify the /exec URL is reachable."
+      : rawMsg;
     return {
       channel: "email",
       alertCode: "email",
@@ -2382,12 +2495,14 @@ export async function evaluateAndDispatchAlertsForField(
     }
 
     if (settings.email_enabled) {
+      const { env: effectiveEmailEnv } = await getEffectiveEmailEnvForFarmer(farmerId);
       const emailHtml = buildAlertHtml(input, alert, owner.farmerName);
       const emailRes = await sendTransactionalEmail(
         settings.supervisor_email,
         `[BHOOMI] ${alert.title}`,
         `${alert.message}\n\nFarm Record ID: ${input.farmRecordId}\nOpen BHOOMI: /alerts`,
-        emailHtml
+        emailHtml,
+        effectiveEmailEnv
       );
       emailRes.alertCode = alert.code;
       if (emailRes.status === "sent") anySent = true;

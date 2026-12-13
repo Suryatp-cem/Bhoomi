@@ -11,6 +11,8 @@ import {
   type DeliveryStatus,
   evaluateAndDispatchAlertsForField,
   formatTestTelegramNotification,
+  getEffectiveEmailEnvForFarmer,
+  getEmailWebhookConfig,
   getOrCreateVapidConfig,
   isValidEmail,
   loadFarmOwnerTelegramProfile,
@@ -158,6 +160,8 @@ export async function POST(req: Request) {
       telegramEnabled?: boolean;
       supervisorEmail?: string | null;
       emailEnabled?: boolean;
+      gmailWebhookUrl?: string | null;
+      gmailWebhookSecret?: string | null;
       clientPushError?: string | null;
       inAppFallback?: boolean;
     };
@@ -197,7 +201,7 @@ export async function POST(req: Request) {
 
       const farmTitle = rec.farm_name || "Field";
       const cropTitle = rec.crop_name || "crop";
-      const nowLabel = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+      const nowLabel = new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
       const title = `BHOOMI Test Alert — ${farmTitle}`;
       const plainMsg = [
         "BHOOMI FARM ALERT (TEST)",
@@ -392,7 +396,32 @@ export async function POST(req: Request) {
           <p style="margin:0 0 12px;color:#475569;font-size:13px">Time: ${escapeTelegramHtml(nowLabel)}</p>
           <p style="margin:0;font-size:13px;color:#166534">Please check your irrigation schedule in BHOOMI.</p>
         </div>`;
-        const emailRes = await sendTransactionalEmail(targetEmail, `[BHOOMI] ${title}`, plainMsg, testEmailHtml);
+        const rawInlineWebhook = typeof body.gmailWebhookUrl === "string" ? body.gmailWebhookUrl.trim() : "";
+        let { env: effectiveEmailEnv } = await getEffectiveEmailEnvForFarmer(farmer.farmerId);
+        if (rawInlineWebhook) {
+          const inlineCandidate: NodeJS.ProcessEnv = {
+            ...effectiveEmailEnv,
+            GMAIL_WEBHOOK_URL: rawInlineWebhook,
+            ...(typeof body.gmailWebhookSecret === "string" && body.gmailWebhookSecret.trim()
+              ? { GMAIL_WEBHOOK_SECRET: body.gmailWebhookSecret.trim() }
+              : {}),
+          };
+          const check = getEmailWebhookConfig(inlineCandidate);
+          if (!check.configured) {
+            return NextResponse.json(
+              { ok: false, error: check.error || "Invalid GMAIL_WEBHOOK_URL." },
+              { status: 400 }
+            );
+          }
+          effectiveEmailEnv = inlineCandidate;
+        }
+        const emailRes = await sendTransactionalEmail(
+          targetEmail,
+          `[BHOOMI] ${title}`,
+          plainMsg,
+          testEmailHtml,
+          effectiveEmailEnv
+        );
         emailRes.alertCode = emailAlertCode;
         outcomes.push(emailRes);
         if (rawEnteredEmail) {
