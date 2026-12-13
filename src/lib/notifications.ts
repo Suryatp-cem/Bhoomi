@@ -133,7 +133,7 @@ export interface TriggeredFieldAlert {
 export type DeliveryStatus = "sent" | "failed" | "skipped" | "not_configured";
 
 export interface ChannelDispatchOutcome {
-  channel: "push" | "telegram" | "sms" | "email";
+  channel: "push" | "in_app" | "telegram" | "sms" | "email";
   alertCode: string;
   status: DeliveryStatus;
   deliveryStatus?: string | null;
@@ -2160,7 +2160,7 @@ export async function loadFieldAlertSettings(
 export async function logDelivery(
   farmerId: number,
   farmRecordId: number,
-  channel: "push" | "telegram" | "sms" | "email",
+  channel: "push" | "in_app" | "telegram" | "sms" | "email",
   alertCode: string,
   severity: string,
   recipient: string | null,

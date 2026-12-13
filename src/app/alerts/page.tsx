@@ -610,10 +610,15 @@ function AlertsInner() {
     if (mode !== "evaluate") setTestFeedback(null);
     try {
       let clientPushError: string | undefined;
+      let useInAppFallback = false;
       if (mode === "test_push" && (!pushSubscribed || needsResubscribe || pushStatus.subscriptionCount === 0)) {
-        const subRes = await subscribePush(needsResubscribe);
-        if (!subRes.ok) {
-          clientPushError = subRes.error || "Browser push subscription failed.";
+        if (!pushSupported) {
+          useInAppFallback = true;
+        } else {
+          const subRes = await subscribePush(needsResubscribe);
+          if (!subRes.ok) {
+            clientPushError = subRes.error || "Browser push subscription failed.";
+          }
         }
       } else if (
         mode === "evaluate" &&
@@ -635,6 +640,7 @@ function AlertsInner() {
           supervisorEmail: settings.supervisor_email ?? "",
           emailEnabled: settings.email_enabled,
           ...(clientPushError ? { clientPushError } : {}),
+          ...(useInAppFallback ? { inAppFallback: true } : {}),
         }),
       });
       const j = await res.json().catch(() => ({}));
@@ -675,6 +681,22 @@ function AlertsInner() {
           } else {
             setStatusMsg(summary);
             if (mode !== "evaluate") setTestFeedback({ ok: !hasSkipped, text: summary });
+          }
+          const webOutcome = outcomes.find(
+            (o: { channel: string; status: string }) =>
+              (o.channel === "push" || o.channel === "in_app") && o.status === "sent"
+          );
+          if (webOutcome && typeof window !== "undefined") {
+            const farmTitle = selectedFarm?.farm_name || `Farm #${selectedFarmId}`;
+            window.dispatchEvent(
+              new CustomEvent("bhoomi-in-app-alert", {
+                detail: {
+                  title: `BHOOMI Test Alert — ${farmTitle}`,
+                  body: `Test alert delivered for ${farmTitle}${selectedFarm?.crop_name ? ` (${selectedFarm.crop_name})` : ""}.`,
+                  url: "/alerts",
+                },
+              })
+            );
           }
         } else if (suppressed.length > 0) {
           setStatusMsg(suppressed.map((s: { code: string; reason: string }) => `${formatAlertCodeLabel(s.code)}: ${s.reason}`).join(" | "));
@@ -718,7 +740,11 @@ function AlertsInner() {
   const filteredLogs = useMemo(() => {
     return logs.filter((l) => {
       const ch = l.channel.toLowerCase();
-      if (channelFilter !== "all" && ch !== channelFilter) return false;
+      if (channelFilter === "push") {
+        if (ch !== "push" && ch !== "in_app") return false;
+      } else if (channelFilter !== "all" && ch !== channelFilter) {
+        return false;
+      }
       const eff = (l.delivery_status || l.status || "").toLowerCase();
       if (statusFilter === "success" && !isNotificationSuccessStatus(eff)) return false;
       if (statusFilter === "failed" && eff !== "failed" && eff !== "undelivered") return false;
@@ -730,7 +756,10 @@ function AlertsInner() {
 
   const describeConfirmRecipient = (mode: PendingTestMode) => {
     if (mode === "test_push") {
-      return pushSubscribed ? `This browser (${pushStatus.subscriptionCount} active subscription)` : "No browser subscribed yet";
+      if (!pushSupported) {
+        return "This browser tab (In-App Web Alert; background Push requires Home Screen PWA on iOS or Desktop Chrome/Edge)";
+      }
+      return pushSubscribed ? `This browser (${pushStatus.subscriptionCount} active subscription)` : "This browser (will ask permission & subscribe)";
     }
     if (mode === "test_telegram") {
       return telegramStatus.linked
@@ -1264,9 +1293,21 @@ function AlertsInner() {
                 onChange={(e) => setSettings({ ...settings, supervisor_email: e.target.value })}
               />
               {emailStatus.configured ? (
-                <p className="text-[11px] text-[var(--ink)]/70">
-                  Sends via <b>{emailStatus.providerLabel}</b> ({emailStatus.fromEmailMasked || "ready"}) to whichever email address you enter above.
-                </p>
+                <div className="space-y-1 text-[11px]">
+                  <p className="text-[var(--ink)]/70">
+                    Sends via <b>{emailStatus.providerLabel}</b> ({emailStatus.fromEmailMasked || "ready"}) to whichever email address you enter above.
+                  </p>
+                  {emailStatus.providerLabel === "Resend" && emailStatus.fromEmailMasked?.startsWith("on***@resend.dev") && (
+                    <p className="text-amber-200">
+                      Resend sandbox only sends to your own Resend account email. To send to other recipients on Render Free tier, add <b>GMAIL_WEBHOOK_URL</b> (Google Apps Script) in Render Environment.
+                    </p>
+                  )}
+                  {emailStatus.providerLabel === "Gmail SMTP" && (
+                    <p className="text-amber-200">
+                      Note: Render Free tier blocks SMTP ports (465/587). Use <b>GMAIL_WEBHOOK_URL</b> (HTTPS port 443) for Render Free tier.
+                    </p>
+                  )}
+                </div>
               ) : (
                 <p className="text-[11px] text-[var(--ink)]/65">
                   {emailStatus.error || "Email provider is currently Not Configured on the server."}
@@ -1344,7 +1385,7 @@ function AlertsInner() {
                   <p className="text-amber-200">
                     {pushSupported
                       ? "Clicking Confirm & Send will automatically enable browser push notifications and send a live push alert to this browser."
-                      : "Web Push is not supported in this browser tab. On iPhone/iPad Safari, tap Share → Add to Home Screen first, or use Chrome/Edge/macOS Safari."}
+                      : "Background Push API is restricted in this browser tab (on iPhone/iPad, use Safari → Share → Add to Home Screen for lock-screen push). Confirm & Send will deliver an In-App Web Alert directly on this page and log it in Delivery History."}
                   </p>
                 )}
                 {pendingConfirm === "test_email" && (

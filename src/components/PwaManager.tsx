@@ -33,12 +33,31 @@ export function PwaManager() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     let dismissTimer: number | null = null;
-    const onSwMessage = (event: MessageEvent) => {
-      if (event.data?.type !== "BHOOMI_PUSH_RECEIVED" || !event.data?.payload) return;
-      const p = event.data.payload as LivePushBanner;
-      setLivePush({ title: p.title || "BHOOMI Alert", body: p.body || "", url: p.url });
+    let lastBannerKey = "";
+    let lastBannerAt = 0;
+
+    const showBanner = (p: LivePushBanner) => {
+      const title = p.title || "BHOOMI Alert";
+      const body = p.body || "";
+      const key = `${title}|${body}`;
+      const now = Date.now();
+      if (key === lastBannerKey && now - lastBannerAt < 5000) return;
+      lastBannerKey = key;
+      lastBannerAt = now;
+      setLivePush({ title, body, url: p.url });
       if (dismissTimer) window.clearTimeout(dismissTimer);
       dismissTimer = window.setTimeout(() => setLivePush(null), 10000);
+    };
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type !== "BHOOMI_PUSH_RECEIVED" || !event.data?.payload) return;
+      showBanner(event.data.payload as LivePushBanner);
+    };
+
+    const onInAppAlert = (event: Event) => {
+      const custom = event as CustomEvent<LivePushBanner>;
+      if (!custom.detail) return;
+      showBanner(custom.detail);
     };
 
     if ("serviceWorker" in navigator) {
@@ -56,12 +75,14 @@ export function PwaManager() {
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
 
+    window.addEventListener("bhoomi-in-app-alert", onInAppAlert);
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     return () => {
       if (dismissTimer) window.clearTimeout(dismissTimer);
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.removeEventListener("message", onSwMessage);
       }
+      window.removeEventListener("bhoomi-in-app-alert", onInAppAlert);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
     };
   }, []);

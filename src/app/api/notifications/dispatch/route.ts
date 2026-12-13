@@ -159,6 +159,7 @@ export async function POST(req: Request) {
       supervisorEmail?: string | null;
       emailEnabled?: boolean;
       clientPushError?: string | null;
+      inAppFallback?: boolean;
     };
     const farmRecordId = Number(body.farmRecordId);
     if (!Number.isFinite(farmRecordId) || farmRecordId <= 0) {
@@ -248,6 +249,32 @@ export async function POST(req: Request) {
             "failed",
             null,
             rawClientPushErr
+          );
+        } else if (body.mode === "test_push" && body.inAppFallback && subs.length === 0) {
+          const inAppDetail =
+            "Delivered as In-App Web Alert (browser tab lacks PushManager — on iOS, use Safari Share → Add to Home Screen for lock-screen Web Push).";
+          const inAppOutcome: ChannelDispatchOutcome = {
+            channel: "in_app",
+            alertCode: pushAlertCode,
+            status: "sent",
+            deliveryStatus: "delivered",
+            httpStatus: 200,
+            recipient: "This browser tab (In-App)",
+            detail: inAppDetail,
+          };
+          outcomes.push(inAppOutcome);
+          await logDelivery(
+            farmer.farmerId,
+            farmRecordId,
+            "in_app",
+            pushAlertCode,
+            "info",
+            inAppOutcome.recipient,
+            plainMsg,
+            "sent",
+            200,
+            inAppDetail,
+            { deliveryStatus: "delivered" }
           );
         } else {
           const vapid = await getOrCreateVapidConfig();
