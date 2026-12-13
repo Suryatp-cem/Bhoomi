@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
@@ -12,7 +11,6 @@ import type { Lang } from "@/types";
 
 export default function RegisterPage() {
   const { t, lang } = useI18n();
-  const router = useRouter();
   const [f, setF] = useState({ name: "", countryCode: "+91", mobile: "", password: "", village: "", district: "", state: "", preferredLanguage: lang as Lang, smsConsent: true });
   const [show, setShow] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -70,7 +68,7 @@ export default function RegisterPage() {
         JSON.stringify({ farmerId: data.farmerId, name: data.name, mobile: f.mobile })
       );
       setAuthUser({ farmerId: data.farmerId, name: data.name, mobile: f.mobile });
-      router.push("/farm-registration");
+      window.location.assign("/farm-registration?onboarding=1");
     } catch {
       setFormError("Network/server error. Make sure the BHOOMI app server is running (npm run dev) and try again.");
     } finally {

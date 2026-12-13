@@ -1,9 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { Brand } from "@/components/Brand";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { SessionGuard } from "@/components/SessionGuard";
+import { clearAuth } from "@/lib/demoAuth";
 import { useActiveFarm } from "@/lib/farmContext";
 import { useI18n } from "@/lib/i18n";
 import { required } from "@/lib/validation";
@@ -41,12 +44,20 @@ function fromExisting(s: ExistingSensor, farmName: string): S {
 }
 
 export default function SensorRegistrationPage() {
-  return <SessionGuard><Page /></SessionGuard>;
+  return (
+    <SessionGuard>
+      <Suspense fallback={<div className="min-h-screen bg-[var(--cream)] p-6">Loading...</div>}>
+        <Page />
+      </Suspense>
+    </SessionGuard>
+  );
 }
 
 function Page() {
   const { t } = useI18n();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isOnboarding = searchParams.get("onboarding") === "1";
   const { farms: farmRecords, selectedFarmId: rawFarmId, selectedFarm: selectedRecord, loading: farmsLoading } = useActiveFarm();
   const selectedRecordId: number | "" = rawFarmId ?? "";
   const [loading, setLoading] = useState(true);
@@ -157,6 +168,12 @@ function Page() {
         setFormError(j.error || "Could not save sensors. Make sure the server is running.");
         return;
       }
+      if (isOnboarding) {
+        await fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {});
+        clearAuth();
+        window.location.assign("/login?registered=1");
+        return;
+      }
       setDone(true);
     } catch {
       setFormError("Network/server error. Make sure the BHOOMI app server is running.");
@@ -165,7 +182,21 @@ function Page() {
     }
   };
 
+  const skipOnboardingToLogin = async () => {
+    setBusy(true);
+    try {
+      await fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {});
+      clearAuth();
+      window.location.assign("/login?registered=1");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (loading) {
+    if (isOnboarding) {
+      return <div className="min-h-screen bg-[var(--cream)] p-6"><div className="mx-auto max-w-4xl card p-6">Loading...</div></div>;
+    }
     return <AppShell><div className="card p-6">Loading...</div></AppShell>;
   }
 
@@ -194,67 +225,99 @@ function Page() {
     );
   }
 
-  return (
-    <AppShell title="Sensor Registration">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <form onSubmit={submit} className="card p-6 sm:p-8">
-          <h2 className="text-xl font-black text-[var(--forest)]">{t.sensor.title}</h2>
-          <p className="mt-1 text-sm text-[var(--ink)]/70">{t.sensor.intro}</p>
+  const formContent = (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <form onSubmit={submit} className="card p-6 sm:p-8">
+        {isOnboarding && (
+          <div className="mb-3 inline-flex items-center rounded-full bg-[var(--leaf-light)] px-3 py-1 text-xs font-extrabold tracking-wide text-[var(--leaf)]">3 / 3</div>
+        )}
+        <h2 className="text-xl font-black text-[var(--forest)]">{t.sensor.title}</h2>
+        <p className="mt-1 text-sm text-[var(--ink)]/70">{t.sensor.intro}</p>
+        {!isOnboarding && (
           <p className="mt-2 text-xs text-amber-900 bg-amber-50 rounded-lg p-2">Select a farm above to register sensors for it. Each farm record keeps its own sensors and readings.</p>
-          {formError && <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>}
+        )}
+        {formError && <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{formError}</p>}
 
-          {(farmRecords.length <= 1 || selectedRecordId !== "") && (
-            <>
-              <div className="mt-6 space-y-5">
-                {visibleSensors.map((s, i) => {
-                  const se = errors[s.id] || {};
-                  const re = readingErrors[s.sensorId];
-                  return (
-                    <div key={s.id} className="rounded-2xl border border-[var(--leaf)]/15 bg-[var(--obsidian-card-hi)] p-4 sm:p-5">
-                      <div className="mb-3 flex items-center justify-between">
-                        <h3 className="text-lg font-bold text-[var(--forest)]">{t.sensor.card} {i + 1}</h3>
-                        {sensors.length > 1 && (
-                          <button type="button" onClick={() => remove(s.id)} className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-red-700 hover:bg-red-50 min-h-11">
-                            <Trash2 size={16} />{t.common.remove}
-                          </button>
-                        )}
+        {(farmRecords.length <= 1 || selectedRecordId !== "") && (
+          <>
+            <div className="mt-6 space-y-5">
+              {visibleSensors.map((s, i) => {
+                const se = errors[s.id] || {};
+                const re = readingErrors[s.sensorId];
+                return (
+                  <div key={s.id} className="rounded-2xl border border-[var(--leaf)]/15 bg-[var(--obsidian-card-hi)] p-4 sm:p-5">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h3 className="text-lg font-bold text-[var(--forest)]">{t.sensor.card} {i + 1}</h3>
+                      {sensors.length > 1 && (
+                        <button type="button" onClick={() => remove(s.id)} className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-bold text-red-700 hover:bg-red-50 min-h-11">
+                          <Trash2 size={16} />{t.common.remove}
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <I label={t.sensor.sensorName} value={s.sensorName} onChange={(v) => update(s.id, "sensorName", v)} err={se.sensorName} />
+                      <I label={t.sensor.sensorId} value={s.sensorId} onChange={(v) => update(s.id, "sensorId", v)} err={se.sensorId} />
+                      <div>
+                        <label className="label">{t.sensor.sensorType}</label>
+                        <select className="field" value={s.sensorType} onChange={(e) => update(s.id, "sensorType", e.target.value)}>
+                          {Object.entries(t.sensor.types).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                        </select>
                       </div>
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        <I label={t.sensor.sensorName} value={s.sensorName} onChange={(v) => update(s.id, "sensorName", v)} err={se.sensorName} />
-                        <I label={t.sensor.sensorId} value={s.sensorId} onChange={(v) => update(s.id, "sensorId", v)} err={se.sensorId} />
-                        <div>
-                          <label className="label">{t.sensor.sensorType}</label>
-                          <select className="field" value={s.sensorType} onChange={(e) => update(s.id, "sensorType", e.target.value)}>
-                            {Object.entries(t.sensor.types).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                          </select>
-                        </div>
-                        <I label={t.sensor.associatedFarm} value={s.associatedFarm} onChange={(v) => update(s.id, "associatedFarm", v)} err={se.associatedFarm} />
-                        <I label={t.sensor.location} value={s.sensorLocation} onChange={(v) => update(s.id, "sensorLocation", v)} err={se.sensorLocation} />
-                        <I label={t.sensor.installDate} type="date" value={s.installationDate} onChange={(v) => update(s.id, "installationDate", v)} err={se.installationDate} />
-                        <div className="sm:col-span-2">
-                          <label className="label">{t.sensor.status}</label>
-                          <select className="field" value={s.status} onChange={(e) => update(s.id, "status", e.target.value as "active" | "inactive")}>
-                            <option value="active">{t.sensor.active}</option>
-                            <option value="inactive">{t.sensor.inactive}</option>
-                          </select>
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label className="label">Current Reading Value (optional, validated if provided)</label>
-                          <input className="field" type="text" value={s.readingValue} onChange={(e) => update(s.id, "readingValue", e.target.value)} placeholder="e.g. 45 for soil moisture %" />
-                          {re && re.status !== "valid" && <p className="err mt-1">{re.error || `Invalid ${s.sensorType} reading`}</p>}
-                          {re && re.status === "valid" && <p className="mt-1 text-sm font-semibold text-amber-700">{`Valid: ${re.value}${re.unit}`}</p>}
-                        </div>
+                      <I label={t.sensor.associatedFarm} value={s.associatedFarm} onChange={(v) => update(s.id, "associatedFarm", v)} err={se.associatedFarm} />
+                      <I label={t.sensor.location} value={s.sensorLocation} onChange={(v) => update(s.id, "sensorLocation", v)} err={se.sensorLocation} />
+                      <I label={t.sensor.installDate} type="date" value={s.installationDate} onChange={(v) => update(s.id, "installationDate", v)} err={se.installationDate} />
+                      <div className="sm:col-span-2">
+                        <label className="label">{t.sensor.status}</label>
+                        <select className="field" value={s.status} onChange={(e) => update(s.id, "status", e.target.value as "active" | "inactive")}>
+                          <option value="active">{t.sensor.active}</option>
+                          <option value="inactive">{t.sensor.inactive}</option>
+                        </select>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="label">Current Reading Value (optional, validated if provided)</label>
+                        <input className="field" type="text" value={s.readingValue} onChange={(e) => update(s.id, "readingValue", e.target.value)} placeholder="e.g. 45 for soil moisture %" />
+                        {re && re.status !== "valid" && <p className="err mt-1">{re.error || `Invalid ${s.sensorType} reading`}</p>}
+                        {re && re.status === "valid" && <p className="mt-1 text-sm font-semibold text-amber-700">{`Valid: ${re.value}${re.unit}`}</p>}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-              <div className="mt-5"><button type="button" onClick={add} className="btn-outline"><Plus size={18} />{t.common.addAnother}</button></div>
-              <div className="mt-8 flex flex-wrap gap-3"><button type="submit" disabled={busy} className="btn-primary flex-1 disabled:opacity-60">{busy ? "..." : t.common.submit}</button></div>
-            </>
-          )}
-        </form>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-5"><button type="button" onClick={add} className="btn-outline"><Plus size={18} />{t.common.addAnother}</button></div>
+            <div className="mt-8 flex flex-wrap gap-3">
+              {isOnboarding && (
+                <button type="button" disabled={busy} onClick={() => void skipOnboardingToLogin()} className="btn-outline disabled:opacity-60">
+                  Skip &amp; Go to Login
+                </button>
+              )}
+              <button type="submit" disabled={busy} className="btn-primary flex-1 disabled:opacity-60">
+                {busy ? "..." : isOnboarding ? "Finish & Go to Login" : t.common.submit}
+              </button>
+            </div>
+          </>
+        )}
+      </form>
+    </div>
+  );
+
+  if (isOnboarding) {
+    return (
+      <div className="min-h-screen bg-[var(--cream)] px-4 py-8 sm:py-10">
+        <div className="mx-auto max-w-4xl">
+          <div className="mb-6 flex items-center justify-between">
+            <Brand href="/" />
+            <LanguageSwitcher onDark={false} />
+          </div>
+          {formContent}
+        </div>
       </div>
+    );
+  }
+
+  return (
+    <AppShell title="Sensor Registration">
+      {formContent}
     </AppShell>
   );
 }

@@ -1,13 +1,23 @@
 "use client";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Leaf, Sun, Cloud, Droplet, Sparkles } from "lucide-react";
 import { Brand } from "@/components/Brand";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useI18n } from "@/lib/i18n";
 import { isMobile, required } from "@/lib/validation";
 import { setAuthUser } from "@/lib/demoAuth";
+
+function RegisteredNotice() {
+  const searchParams = useSearchParams();
+  if (searchParams.get("registered") !== "1") return null;
+  return (
+    <p className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-950/40 p-3 text-sm font-semibold text-emerald-200">
+      Registration complete! Please log in with your mobile number and password to open your dashboard.
+    </p>
+  );
+}
 
 export default function LoginPage() {
   const { t } = useI18n();
@@ -136,6 +146,7 @@ export default function LoginPage() {
                   <p className="text-sm text-[var(--ink)]/60 font-medium">Sign in to your BHOOMI farm account</p>
                 </div>
               </div>
+              <Suspense fallback={null}><RegisteredNotice /></Suspense>
               <form onSubmit={onSubmit} className="mt-6 space-y-5">
                 {/* Mobile */}
                 <div>
