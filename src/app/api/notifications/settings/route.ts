@@ -6,8 +6,8 @@ import { getSessionFarmer } from "@/lib/auth";
 import { execute, queryOne } from "@/lib/db";
 import {
   getEmailProviderConfig,
+  getOrCreateVapidConfig,
   getRuntimeNotificationEnv,
-  getVapidConfig,
   isValidEmail,
   loadFieldAlertSettings,
 } from "@/lib/notifications";
@@ -76,7 +76,7 @@ export async function GET(req: Request) {
 
   const settings = await loadFieldAlertSettings(farmer.farmerId, farmRecordId);
   const env = getRuntimeNotificationEnv();
-  const vapid = getVapidConfig(env);
+  const vapid = await getOrCreateVapidConfig(env);
   const emailCfg = getEmailProviderConfig(env);
 
   const [subCountRow, lastTelegramLog, lastPushLog, lastEmailLog] = await Promise.all([

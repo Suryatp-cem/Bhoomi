@@ -4,14 +4,14 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { getSessionFarmer } from "@/lib/auth";
 import { execute, query } from "@/lib/db";
-import { getVapidConfig } from "@/lib/notifications";
+import { getOrCreateVapidConfig } from "@/lib/notifications";
 
 export async function GET() {
   const farmer = await getSessionFarmer();
   if (!farmer) {
     return NextResponse.json({ ok: false, error: "not authenticated" }, { status: 401 });
   }
-  const vapid = getVapidConfig();
+  const vapid = await getOrCreateVapidConfig();
   const rows = await query<{ id: number; endpoint: string; created_at: string }>(
     `SELECT id, endpoint, created_at::text FROM push_subscriptions WHERE farmer_id = $1 ORDER BY created_at DESC`,
     [farmer.farmerId]

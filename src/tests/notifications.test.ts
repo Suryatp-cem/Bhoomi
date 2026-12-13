@@ -452,5 +452,19 @@ describe("Multi-channel Alert Thresholds & Delivery", () => {
 
     const skipped = await sendSmtpEmail("", "Subj", "Body", undefined, env);
     expect(skipped.status).toBe("skipped");
+
+    // When EMAIL_PROVIDER=resend uses sandbox onboarding@resend.dev, configured Gmail SMTP takes precedence
+    const mixedEnv: NodeJS.ProcessEnv = {
+      NODE_ENV: "test",
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_test_123",
+      RESEND_FROM_EMAIL: "onboarding@resend.dev",
+      SMTP_USER: '"bhoomi.alerts@gmail.com"',
+      SMTP_PASS: '"abcd efgh ijkl mnop"',
+    };
+    const mixedProvider = getEmailProviderConfig(mixedEnv);
+    expect(mixedProvider.configured).toBe(true);
+    expect(mixedProvider.provider).toBe("smtp");
+    expect(mixedProvider.providerLabel).toBe("Gmail SMTP");
   });
 });

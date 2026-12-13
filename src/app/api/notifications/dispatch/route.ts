@@ -11,7 +11,7 @@ import {
   type DeliveryStatus,
   evaluateAndDispatchAlertsForField,
   formatTestTelegramNotification,
-  getVapidConfig,
+  getOrCreateVapidConfig,
   isValidEmail,
   loadFarmOwnerTelegramProfile,
   loadFieldAlertSettings,
@@ -218,17 +218,21 @@ export async function POST(req: Request) {
         body.mode === "test_push" ||
         (body.mode === "test" && (settings.push_enabled || subs.length > 0));
       if (shouldRunPush) {
-        const pushRes = await sendWebPushToSubscriptions(subs, {
-          title,
-          body: `Test alert for ${farmTitle} (${cropTitle}) at ${nowLabel}.`,
-          url: "/alerts",
-          tag: `bhoomi-test-${farmRecordId}`,
-          severity: "info",
-        });
+        const vapid = await getOrCreateVapidConfig();
+        const pushRes = await sendWebPushToSubscriptions(
+          subs,
+          {
+            title,
+            body: `Test alert for ${farmTitle} (${cropTitle}) at ${nowLabel}.`,
+            url: "/alerts",
+            tag: `bhoomi-test-${farmRecordId}`,
+            severity: "info",
+          },
+          vapid
+        );
         for (const ep of pushRes.expiredEndpoints) {
           await execute(`DELETE FROM push_subscriptions WHERE endpoint = $1`, [ep]).catch(() => undefined);
         }
-        const vapid = getVapidConfig();
         const pushStatus: DeliveryStatus =
           pushRes.sent > 0
             ? "sent"

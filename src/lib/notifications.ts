@@ -629,10 +629,14 @@ export interface VapidValidationResult {
   error: string | null;
 }
 
+function cleanEnvVal(raw: string | undefined): string {
+  return (raw || "").trim().replace(/^['"]|['"]$/g, "").trim();
+}
+
 export function getVapidConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): VapidValidationResult {
-  const publicKey = (env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "").trim();
-  const privateKey = (env.VAPID_PRIVATE_KEY || "").trim();
-  const subject = (env.VAPID_SUBJECT || "mailto:alerts@bhoomi.app").trim();
+  const publicKey = cleanEnvVal(env.NEXT_PUBLIC_VAPID_PUBLIC_KEY);
+  const privateKey = cleanEnvVal(env.VAPID_PRIVATE_KEY);
+  const subject = cleanEnvVal(env.VAPID_SUBJECT) || "mailto:alerts@bhoomi.app";
 
   if (!publicKey || !privateKey) {
     return {
@@ -686,6 +690,81 @@ export function getVapidConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEn
       ? null
       : `VAPID_SUBJECT (${subject}) uses an invalid or .local domain rejected by push services (e.g. Apple APNs). Use mailto:alerts@bhoomi.app or an https:// origin.`,
   };
+}
+
+let cachedDbVapid: VapidValidationResult | null = null;
+
+export async function getOrCreateVapidConfig(
+  env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()
+): Promise<VapidValidationResult> {
+  const envCfg = getVapidConfig(env);
+  if (envCfg.configured && envCfg.keyPairValid && envCfg.subjectValid) {
+    return envCfg;
+  }
+  if (env.NODE_ENV === "test" || !cleanEnvVal(env.DATABASE_URL)) {
+    return envCfg;
+  }
+  if (cachedDbVapid && cachedDbVapid.configured && cachedDbVapid.keyPairValid && cachedDbVapid.subjectValid) {
+    return cachedDbVapid;
+  }
+
+  const effectiveSubject = envCfg.subjectValid ? envCfg.subject : "mailto:alerts@bhoomi.app";
+  try {
+    await execute(
+      `CREATE TABLE IF NOT EXISTS system_runtime_config (
+         config_key TEXT PRIMARY KEY,
+         config_value JSONB NOT NULL,
+         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+       )`
+    );
+
+    const readStored = async (): Promise<VapidValidationResult | null> => {
+      const row = await queryOne<{ config_value: { publicKey?: string; privateKey?: string } | null }>(
+        `SELECT config_value FROM system_runtime_config WHERE config_key = 'vapid_keys' LIMIT 1`
+      ).catch(() => null);
+      const pub = cleanEnvVal(row?.config_value?.publicKey);
+      const priv = cleanEnvVal(row?.config_value?.privateKey);
+      if (!pub || !priv) return null;
+      const check = getVapidConfig({
+        ...env,
+        NEXT_PUBLIC_VAPID_PUBLIC_KEY: pub,
+        VAPID_PRIVATE_KEY: priv,
+        VAPID_SUBJECT: effectiveSubject,
+      });
+      return check.configured && check.keyPairValid && check.subjectValid ? check : null;
+    };
+
+    const existing = await readStored();
+    if (existing) {
+      cachedDbVapid = existing;
+      return existing;
+    }
+
+    const generated = webpush.generateVAPIDKeys();
+    await execute(
+      `INSERT INTO system_runtime_config (config_key, config_value, updated_at)
+       VALUES ('vapid_keys', $1::jsonb, NOW())
+       ON CONFLICT (config_key) DO NOTHING`,
+      [JSON.stringify({ publicKey: generated.publicKey, privateKey: generated.privateKey })]
+    );
+
+    const persisted = await readStored();
+    if (persisted) {
+      cachedDbVapid = persisted;
+      return persisted;
+    }
+
+    const fallback = getVapidConfig({
+      ...env,
+      NEXT_PUBLIC_VAPID_PUBLIC_KEY: generated.publicKey,
+      VAPID_PRIVATE_KEY: generated.privateKey,
+      VAPID_SUBJECT: effectiveSubject,
+    });
+    cachedDbVapid = fallback;
+    return fallback;
+  } catch {
+    return envCfg;
+  }
 }
 
 export interface TextbeltConfigStatus {
@@ -985,7 +1064,8 @@ function formatEndpointLabel(endpoint: string): string {
 
 export async function sendWebPushToSubscriptions(
   subscriptions: Array<{ endpoint: string; p256dh: string; auth: string }>,
-  payload: { title: string; body: string; url?: string; tag?: string; severity?: string }
+  payload: { title: string; body: string; url?: string; tag?: string; severity?: string },
+  vapidOverride?: VapidValidationResult
 ): Promise<{
   sent: number;
   failed: number;
@@ -995,7 +1075,7 @@ export async function sendWebPushToSubscriptions(
   recipientSummary: string;
   detail: string;
 }> {
-  const vapid = getVapidConfig();
+  const vapid = vapidOverride ?? (await getOrCreateVapidConfig());
   if (!vapid.configured) {
     return {
       sent: 0,
@@ -1295,8 +1375,8 @@ function maskEmail(email: string | null | undefined): string | null {
 }
 
 export function getResendConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): ResendConfigStatus {
-  const apiKey = (env.RESEND_API_KEY || "").trim();
-  const fromEmail = (env.RESEND_FROM_EMAIL || env.VERIFIED_FROM_EMAIL || "").trim();
+  const apiKey = cleanEnvVal(env.RESEND_API_KEY);
+  const fromEmail = cleanEnvVal(env.RESEND_FROM_EMAIL || env.VERIFIED_FROM_EMAIL);
 
   const missing: string[] = [];
   if (!apiKey) missing.push("RESEND_API_KEY");
@@ -1342,9 +1422,9 @@ export interface SmtpConfigStatus {
 }
 
 export function getSmtpConfig(env: NodeJS.ProcessEnv = getRuntimeNotificationEnv()): SmtpConfigStatus {
-  const providerRaw = (env.EMAIL_PROVIDER || "").trim().toLowerCase();
-  const user = (env.SMTP_USER || env.GMAIL_USER || "").trim();
-  const rawPass = (env.SMTP_PASS || env.GMAIL_APP_PASSWORD || "").trim();
+  const providerRaw = cleanEnvVal(env.EMAIL_PROVIDER).toLowerCase();
+  const user = cleanEnvVal(env.SMTP_USER || env.GMAIL_USER);
+  const rawPass = cleanEnvVal(env.SMTP_PASS || env.GMAIL_APP_PASSWORD);
   const defaultGmailHost =
     providerRaw === "gmail" || Boolean(env.GMAIL_USER) || user.toLowerCase().endsWith("@gmail.com")
       ? "smtp.gmail.com"
@@ -1422,7 +1502,7 @@ export function getEmailProviderConfig(env: NodeJS.ProcessEnv = getRuntimeNotifi
     };
   }
 
-  if (!providerRaw && smtpCfg.configured) {
+  if ((!providerRaw || providerRaw === "resend") && smtpCfg.configured && (!resendCfg.configured || resendCfg.fromEmail.toLowerCase() === "onboarding@resend.dev")) {
     return {
       configured: true,
       provider: "smtp",
@@ -1469,7 +1549,6 @@ function buildAlertHtml(
   alert: TriggeredFieldAlert,
   farmerName?: string | null
 ): string {
-  const cropPart = input.cropName ? `${input.cropName} field` : "field";
   const locationPart = input.farmName ? ` — ${input.farmName}` : "";
   const moistureLine =
     input.soilMoisture != null && Number.isFinite(input.soilMoisture)
@@ -2014,17 +2093,21 @@ export async function evaluateAndDispatchAlertsForField(
     let anySent = false;
 
     if (settings.push_enabled) {
-      const pushRes = await sendWebPushToSubscriptions(subs, {
-        title: alert.title,
-        body: alert.message,
-        url: "/alerts",
-        tag: `bhoomi-${input.farmRecordId}-${alert.code}`,
-        severity: alert.severity,
-      });
+      const vapid = await getOrCreateVapidConfig();
+      const pushRes = await sendWebPushToSubscriptions(
+        subs,
+        {
+          title: alert.title,
+          body: alert.message,
+          url: "/alerts",
+          tag: `bhoomi-${input.farmRecordId}-${alert.code}`,
+          severity: alert.severity,
+        },
+        vapid
+      );
       for (const ep of pushRes.expiredEndpoints) {
         await execute(`DELETE FROM push_subscriptions WHERE endpoint = $1`, [ep]).catch(() => undefined);
       }
-      const vapid = getVapidConfig();
       const status: DeliveryStatus =
         pushRes.sent > 0
           ? "sent"
