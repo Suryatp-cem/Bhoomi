@@ -5,11 +5,15 @@ import { NextResponse } from "next/server";
 import { getSessionFarmer } from "@/lib/auth";
 import { execute, queryOne } from "@/lib/db";
 import {
+  clearFarmerGmailWebhook,
+  getEffectiveEmailEnvForFarmer,
   getEmailProviderConfig,
+  getEmailWebhookConfig,
   getOrCreateVapidConfig,
   getRuntimeNotificationEnv,
   isValidEmail,
   loadFieldAlertSettings,
+  saveFarmerGmailWebhook,
 } from "@/lib/notifications";
 import { explainTelegramErrorReason, sanitizeErrorText } from "@/lib/smsUi";
 import {
@@ -77,7 +81,9 @@ export async function GET(req: Request) {
   const settings = await loadFieldAlertSettings(farmer.farmerId, farmRecordId);
   const env = getRuntimeNotificationEnv();
   const vapid = await getOrCreateVapidConfig(env);
-  const emailCfg = getEmailProviderConfig(env);
+  const { env: effectiveEmailEnv, webhookSource } = await getEffectiveEmailEnvForFarmer(farmer.farmerId, env);
+  const emailCfg = getEmailProviderConfig(effectiveEmailEnv);
+  const webhookCfg = getEmailWebhookConfig(effectiveEmailEnv);
 
   const [subCountRow, lastTelegramLog, lastPushLog, lastEmailLog] = await Promise.all([
     queryOne<{ c: string }>(
@@ -134,11 +140,17 @@ export async function GET(req: Request) {
       ? explainTelegramErrorReason(lastTelegramLog.provider_response) || sanitizeErrorText(lastTelegramLog.provider_response)
       : null;
 
+  const emailLastFailed = lastEmailLog?.status === "failed";
+  const lastEmailWasSmtpTimeout = /SMTP.*(timed out|timeout|blocks outbound SMTP)/i.test(
+    lastEmailLog?.provider_response || ""
+  );
   const emailState: "connected" | "not_configured" | "failed" = !emailCfg.configured
     ? "not_configured"
-    : lastEmailLog?.status === "failed"
-      ? "failed"
-      : "connected";
+    : emailCfg.provider === "webhook" && lastEmailWasSmtpTimeout
+      ? "connected"
+      : emailLastFailed
+        ? "failed"
+        : "connected";
 
   return NextResponse.json({
     ok: true,
@@ -174,8 +186,13 @@ export async function GET(req: Request) {
     emailStatus: {
       configured: emailCfg.configured,
       state: emailState,
+      provider: emailCfg.provider,
       providerLabel: emailCfg.providerLabel,
       fromEmailMasked: emailCfg.fromEmailMasked,
+      webhookConfigured: webhookCfg.configured,
+      webhookSource,
+      webhookMaskedUrl: webhookCfg.maskedUrl,
+      smtpTimedOut: lastEmailWasSmtpTimeout,
       error: emailCfg.error,
     },
     channelsAvailable: {
@@ -236,6 +253,22 @@ export async function PUT(req: Request) {
           WHERE id = $2`,
         [body.telegram_notifications_enabled, farmer.farmerId]
       );
+    }
+
+    if (body.clear_gmail_webhook === true) {
+      await clearFarmerGmailWebhook(farmer.farmerId);
+    } else if (typeof body.gmail_webhook_url === "string" && body.gmail_webhook_url.trim()) {
+      const savedWebhook = await saveFarmerGmailWebhook(
+        farmer.farmerId,
+        body.gmail_webhook_url.trim(),
+        typeof body.gmail_webhook_secret === "string" ? body.gmail_webhook_secret.trim() : null
+      );
+      if (!savedWebhook.configured) {
+        return NextResponse.json(
+          { ok: false, error: savedWebhook.error || "Invalid GMAIL_WEBHOOK_URL." },
+          { status: 400 }
+        );
+      }
     }
 
     await execute(

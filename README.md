@@ -1,282 +1,160 @@
-# BHOOMI — Smart Irrigation & AI Farmer Support System (Next.js + PostgreSQL + FastAPI)
+# BHOOMI — Smart Irrigation & AI Farmer Support System (UI Presentation Guide)
 
-BHOOMI is a full-stack smart agriculture and irrigation management platform built with **Next.js 16 (App Router)**, **PostgreSQL** (with optional TimescaleDB hypertables), **Python FastAPI** ML inference, **Gemini / Sarvam AI**, and multi-channel notifications (**Web Push**, **Textbelt / Twilio SMS**, and **Resend Email**).
+BHOOMI is a responsive, mobile-first Progressive Web App (PWA) for smart irrigation management, live field & sensor monitoring, weather-aware ML irrigation prediction, time-slotted scheduling, multilingual farmer assistance (**English**, **हिन्दी**, **ಕನ್ನಡ**), multi-channel alerts, and downloadable field reports.
 
-> **Data Integrity & Clinical/Agronomic Disclaimer**
-> - Sensor readings, weather records, schedules, and alert logs displayed in the UI come strictly from PostgreSQL and upstream API responses — missing metrics are shown as `–` / `"Not recorded"` rather than fabricated.
-> - **ML outputs are decision support, not standalone agronomic ground truth.** Inputs outside observed training ranges produce warnings without silent clipping, and unavailable external services (ML service, OpenWeatherMap, Sarvam, Textbelt) report real error/unavailable states honestly.
+> This README documents **all features, screens, cards, charts, forms, and controls actually present in the BHOOMI UI**, organized for project presentation and live walkthroughs.
 
 ---
 
-## 1) Modules Implemented (Weeks 1–6)
+## 1) Global UI Features (Present Across Authenticated Screens)
 
-### Module 1 (Weeks 1–2): Sensor Data Ingestion & Weather API Integration
-- **REST Sensor Ingestion & Validation:** Farm-scoped endpoints (`/api/sensor-data`, `/api/sensors/readings`, `/api/sensors`) validate ranges, assign `status`/`quality_flag`, and normalize payloads via `src/lib/sensorValidation.ts` and `src/lib/normalize.ts`. Includes simulator script `scripts/simulate-sensors.ts`. *(No MQTT broker is configured; ingestion uses REST APIs.)*
-- **Weather Forecast & Caching:** Server-side integration for **OpenWeatherMap** and **Tomorrow.io** (`src/lib/weather.ts`, `/api/weather`, `/api/weather/model-inputs`) plus **Open-Meteo** reference ET₀ (`et0_fao_evapotranspiration`) for FAO-56 water requirement calculations (`src/lib/waterRequirement.ts`). Responses are cached in `weather_records` and `weather_forecast_cache` to handle API downtime gracefully.
-- **Farm, Crop & Sensor Configuration:** Multi-farm/crop record support in `farms` and `crop_history` (`farm_area`, `area_unit`, crop, growth stage, soil type, coordinates) alongside per-record sensor registration (`sensors`).
-- **Relational & Time-Series Schema:** 23 SQL migrations (`db/migrations/001`–`023`) including conditional TimescaleDB hypertable support (`018_timeseries_hypertable.sql`) for `sensor_readings` and `weather_records`.
+Every authenticated page is wrapped in `AppShell` and protected by `SessionGuard`:
 
-### Module 2 (Weeks 3–4): ML-Based Irrigation Scheduling Engine
-- **Feature Engineering:** Combines soil moisture, soil/air temperature, humidity, rainfall, 24h forecast rainfall, wind speed, ET₀, crop type, growth stage, soil type, and derived time/moisture features (`hour`, `month`, `temp_gap`, `rain_net`, `dryness`).
-- **Multi-Model Training & Evaluation (`ml-service/`):**
-  - Active serving bundle (`ml-service/models/bhoomi_irrigation_model.joblib`): **LightGBM classifier + Extra Trees regressor** (18-feature contract, decision threshold `0.30`).
-  - V2 provisional classifier & experimental 24h moisture regressor (`ml-model/bhoomi_irrigation_classifier_provisional.pkl`, `ml-model/bhoomi_future_moisture_regressor.pkl`) and legacy v1 Random Forest backup (`ml-model/bhoomi_irrigation_model.pkl`).
-  - Multi-model volume experiment pipeline (`ml-service/train_all_models.py` & `ml-service/train_lstm.py`) evaluating **Random Forest**, **HistGradientBoosting**, **LightGBM**, and **PyTorch LSTM** on `data/sample_irrigation_dataset.csv`.
-- **MLflow Tracking & Model Versioning:** Tracked via `ml-service/model_registry.py` storing runs in `ml-model/mlflow.db` and `ml-model/mlflow_runs.json`.
-- **Schedule Optimizer & Water Balance:** Converts ML + FAO-56 water demand into morning/evening time-slotted sessions (`src/lib/scheduleAllocator.ts`, `src/lib/rainAdjustment.ts`, `src/lib/waterBalance.ts`) respecting usable water availability, tank level, daily supply, pump flow rate, efficiency, and pumping hours, with `Pending`, `Completed`, `Missed`, `Overdue`, `Skipped`, and `Rescheduled` tracking.
-- **FastAPI Serving Service:** `ml-service/main.py` serves `/health`, `/model-info`, `/predict`, `/predict-v2`, `/predict-v2-regressor`, and `/predict-irrigation` on port `8000`.
-
-### Module 3 (Weeks 5–6): Mobile-First Farmer PWA, Alerts, AI Assistant & Reports
-- **Progressive Web App (PWA):** Custom service worker (`public/sw.js` with push notification click routing), Next.js Web App Manifest (`src/app/manifest.ts`, `#1b5e20` theme), and `192x192` / `512x512` icons in `public/`. *(Implemented natively with Next.js App Router instead of `next-pwa`.)*
-- **Mobile-First Farmer UI & Static i18n:** `/today-schedule` features tap-friendly cards, red/yellow/green soil moisture status indicators, Recharts 7-day water usage visualization (`WaterUsageRecharts`), and static UI translations in **English, Hindi (हिन्दी), and Kannada (ಕನ್ನಡ)** via custom React Context (`src/lib/i18n.tsx`, `src/translations/{en,hi,kn}.ts` instead of `next-i18next`).
-- **AI Assistant, Translation & Voice Read-Aloud (`src/lib/aiChat.ts`, `src/components/BhoomiAiChatbot.tsx`, `src/components/SarvamVoiceControls.tsx`):**
-  - Grounded floating chatbot using actual selected-farm sensors, weather, ML predictions, and schedules via **Google Gemini** (`gemini-3.5-flash-lite`) with **Sarvam AI** (`sarvam-m`) integration.
-  - Translation (`/api/ai/translate`) across English, Hindi, and Kannada.
-  - Voice input via browser `SpeechRecognition` and read-aloud TTS (`/api/ai/tts`) routing Sarvam (`bulbul:v3`) → **Gemini TTS** (`gemini-2.5-flash-preview-tts`, raw PCM16 wrapped to WAV) → browser `window.speechSynthesis` fallback, displaying the active audio source badge.
-- **Multi-Channel Alert Engine (`src/lib/notifications.ts`, `/alerts`):**
-  - Evaluates `low_moisture`, `high_moisture`, `heat_stress`, `rain_skip`, `ml_irrigation_needed`, `low_water_availability`, and **`sensor_failure`** (never-reported sensors, configurable `sensor_stale_hours`, `offline`/`faulty` sensors, and `>= 50%` invalid 24h readings).
-  - Deduplicates active unresolved alerts in `active_field_alerts` with cooldown and auto-resolution.
-  - Channels: **Web Push** (`web-push` VAPID), **Textbelt SMS** (`TEXTBELT_API_KEY`, distinguishing `accepted` from `delivered` via `/status/:textId`, with legacy **Twilio** code preserved as fallback), and **Supervisor Email via Resend** (`resend`, used instead of SendGrid).
-- **Unified PDF & CSV Field Reports (`/api/reports/field`, `src/lib/fieldReport.ts`, `src/components/FieldReportActions.tsx`):**
-  - Generates downloadable 7/14/30-day multi-section CSV and `jsPDF` reports (farm profile, soil moisture, sensor trends, weather & rain forecast, ML prediction, irrigation schedule, water usage summary, and active/resolved alerts) from Field Monitoring, Today's Schedule, and Alerts.
-
-### Module 4: System Integration, Testing & Deployment Status
-- **Automated Verification:** 15 Vitest unit/route/UI test suites (`105/105` passing), TypeScript type checking (`tsc --noEmit`), and 31 Python `pytest` checks in `ml-service/tests/`.
-- **Deployment Configs:** Containerized with [Dockerfile](file:///Users/suryatp/Desktop/BHOOMI/Dockerfile) (Next.js standalone + auto-migration runner [scripts/docker-migrate.mjs](file:///Users/suryatp/Desktop/BHOOMI/scripts/docker-migrate.mjs)), [ml-service/Dockerfile](file:///Users/suryatp/Desktop/BHOOMI/ml-service/Dockerfile) (FastAPI + LightGBM/scikit-learn), multi-service [docker-compose.yml](file:///Users/suryatp/Desktop/BHOOMI/docker-compose.yml) (`postgres`, `ml-service`, `app`), Render Blueprint [render.yaml](file:///Users/suryatp/Desktop/BHOOMI/render.yaml), and GitHub Actions pipeline [.github/workflows/ci-cd.yml](file:///Users/suryatp/Desktop/BHOOMI/.github/workflows/ci-cd.yml).
+- **Navigation Sidebar (Desktop Collapsible / Mobile Drawer):**
+  - **Main:** `Dashboard` (`/dashboard`), `Today's Schedule` (`/today-schedule`)
+  - **Farm:** `Farms` (`/farms`), `Crop Information` (`/crop-information`)
+  - **Monitoring:** `Field Monitoring` (`/field-monitoring`), `Sensor Management` (`/sensor-management`), `Sensor History` (`/sensor-history`), `Weather` (`/weather`), `Alerts & Push` (`/alerts`)
+  - **Irrigation:** `Irrigation Prediction` (`/irrigation-prediction`)
+  - **Account:** `Profile` (`/profile`), `Language Settings` (`/language-settings`)
+  - **Footer Action:** `Logout` button
+- **Mobile Bottom Navigation Bar (4 Quick Tabs):** `Home` (`/dashboard`), `Today` (`/today-schedule`), `Predict` (`/irrigation-prediction`), `Alerts` (`/alerts`)
+- **Persistent Top Header Controls:**
+  - **`GlobalFarmSelector`:** Dropdown selector to switch between all registered farms (syncs the active farm across pages) or quick-link to `Add Farm` when none exist.
+  - **`LanguageSwitcher`:** Instant UI switching across **English**, **हिन्दी (Hindi)**, and **ಕನ್ನಡ (Kannada)**.
+- **PWA Experience (`PwaManager`):**
+  - Registers service worker (`/sw.js`) and Web App Manifest (`BHOOMI`, theme `#1b5e20`).
+  - Displays an **"Install BHOOMI App"** prompt when installable, an offline indicator banner when disconnected, and a top-right live toast alert when push/in-app notifications arrive.
+- **Bhoomi AI Assistant (`BhoomiAiChatbot`):**
+  - Floating chat button on all authenticated pages (embedded with live prediction, weather, water availability, overdue alerts, and schedule context on `/irrigation-prediction`).
+  - **Controls inside the chat drawer:** English / हिन्दी / ಕನ್ನಡ chat language selector, 5 one-tap suggested irrigation/schedule/weather questions, **Voice Input** microphone button (`SpeechRecognition`), **Listen / Stop** read-aloud TTS button on assistant replies (with active audio source badge), **Retry** on error, and **Clear Chat**.
 
 ---
 
-## 2) Complete UI Pages Guide (What Each Page Contains — Presentation Reference)
+## 2) Public & 3-Step Onboarding UI (`/`, `/login`, `/register`, `/farm-registration`, `/sensor-registration`)
 
-All authenticated routes are protected by `SessionGuard` and `src/middleware.ts` (`bhoomi_session` httpOnly JWT cookie). Every logged-in page wrapped in `AppShell` also includes the language switcher, mobile bottom navigation bar, and the floating **BHOOMI AI** assistant button.
-
-### 2.1) Public Pages (No Login Required)
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/` | **Public Landing** — Navigation bar (`SiteNav`), image carousel (`Carousel`), platform feature highlights (`HomeSections`), and footer (`SiteFooter`). | — |
-| `/login` | **Authentication — Login** — Farmer login form using registered mobile number and password with validation and redirect to `/dashboard`. | `POST /api/login` |
-| `/register` | **Authentication — Register** — Farmer registration form (name, mobile, password, village, district, state, preferred language, SMS consent checkbox). | `POST /api/register` |
-
-### 2.2) Dashboard & Overview
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/dashboard` | **Core Overview** — Welcome greeting, multi-farm overview stats (total farms, total sensors, active sensors, avg moisture, current temp, humidity), farm profile summary (crop, soil, location, area, growth stage), registered sensor list with status, and overdue irrigation session quick-complete banner. | `/api/me`, `/api/crop-history`, `/api/sensors/summary`, `/api/sensors`, `/api/irrigation-schedule/overdue`, `/api/irrigation-schedule/[id]` |
-
-### 2.3) Farm & Crop Setup
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/farms` | **Farms** — Displays farmer account farm summary and full saved crop/farm history records with **Update** links (`/farm-registration?recordId=...`) and **Add New Farm/Crop** button (`/farm-registration?new=1`). | `/api/me`, `/api/crop-history` |
-| `/farm-registration` | **Farm Registration** — Create or edit a farm/crop record (`?recordId=<id>` or `?new=1`): farm name, location, village, district, state, farm area + unit, soil type, crop name, growth stage, planting date, and latitude/longitude. | `GET/POST /api/farm` |
-| `/crop-information` | **Crop Information** — Displays current active crop details, full saved crop history table, and an **Add / Update Crop** form scoped to the selected farm. | `/api/me`, `/api/crop-history`, `POST /api/farm` |
-| `/farm-images` | **Farm Images** — Upload farm/crop photos with notes/preview, view uploaded gallery grid per farm, and delete saved images. | `GET/POST/DELETE /api/farm-images` |
-
-### 2.4) Sensors & Monitoring
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/field-monitoring` | **Field Monitoring** — Farm selector, unified field report download bar, 6 live condition cards (soil moisture, soil temp, air temp, humidity, rainfall, water level), 24h reading counters, and recent metric trend chart (`TrendChart`). | `/api/crop-history`, `/api/sensors/summary`, `/api/sensors/readings`, `/api/reports/field` |
-| `/sensor-management` | **Sensor Management** — Lists all registered sensors per selected farm (`sensor_id`, `sensor_name`, `sensor_type`, location, installation date, `active`/`offline`/`faulty` status), reading history summary, and link to register/edit sensors. | `/api/crop-history`, `/api/sensors` |
-| `/sensor-registration` | **Sensor Registration** — Form to add, edit, or remove IoT sensors linked to a selected farm record (ID, name, type, location, installation date, status). | `/api/crop-history`, `GET/POST /api/sensors` |
-| `/sensor-data-input` | **Sensor Data Input** — Manual/test sensor reading submission form (soil moisture, soil/air temperature, humidity, rainfall, water level) with range validation and unit normalization. | `/api/crop-history`, `/api/sensors`, `POST /api/sensor-data` |
-| `/sensor-history` | **Sensor History** — Farm selector, date/status filters, readings summary card, toggleable multi-metric trend charts (soil moisture, air temp, humidity, rainfall), detailed paginated readings table, and Sensor CSV export. | `/api/crop-history`, `/api/sensors/readings` |
-
-### 2.5) Weather & Water
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/weather` | **Weather** — Current weather & 24h/5-day forecast per farm location (temperature, humidity, rainfall, rain probability, wind speed, resolved location note, and refresh trigger). | `/api/me`, `/api/crop-history`, `/api/weather` |
-| `/water-requirement` | **Water Requirement** — **FAO-56 Crop Water Requirement** breakdown (`ETc = ET₀ × Kc`), weather/rain inputs from Open-Meteo, net irrigation depth & litres, crop/stage coefficient assumptions, and explicit missing-data reporting (`ok`/`partial`/`unavailable`). | `/api/crop-history`, `/api/water-requirement` |
-
-### 2.6) ML & Irrigation Scheduling
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/irrigation-prediction` | **Irrigation Prediction (ML)** — Main smart irrigation workspace: locked/auto-populated Farm/Soil/Weather inputs, **Water Availability & Infrastructure** form (tank/borewell/daily supply/pump capacity/flow rate/efficiency/pumping hours), **Last Irrigation Details**, **Run Assessment** button (`LightGBM + Extra Trees` + FAO-56 + **Explainability Cards**), **What-If Scenario** tester, **Generate Irrigation Schedule** button, **24-Hour Watering Plan chart**, **Daily Irrigation Summary**, **Smart Irrigation Timetable** (morning/evening sessions, `Complete`/`Missed`/`Reschedule` actions, rain adjustment explanations), **30-day Performance Summary**, and **Irrigation History** table. | `/api/crop-history`, `/api/sensors/latest`, `/api/weather/model-inputs`, `/api/water-availability`, `/api/irrigation-history`, `/api/irrigation-assess`, `/api/ml/predict-irrigation`, `/api/irrigation-schedule/optimize`, `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]/complete`, `/api/irrigation-schedule/[id]/reschedule` |
-| `/irrigation-recommendations` | **Irrigation Recommendations** — Side-by-side comparison showing **Rule-Based Agronomic Advice** (from latest moisture/weather) separately from **ML Model Prediction** context so farmers see both signals distinctly. | `/api/crop-history`, `/api/sensors/summary`, `/api/irrigation-recommend` |
-| `/irrigation-schedule` | **Irrigation Schedule** — Full schedule manager with List, **Calendar View**, and **Weekly Schedule** tabs, status filters (`pending`, `completed`, `missed`, `overdue`, `rescheduled`), create/edit modal, mark-completed/cannot-irrigate actions, reschedule flow, and delete button. | `/api/crop-history`, `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]`, `/api/irrigation-schedule/[id]/complete`, `/api/irrigation-schedule/[id]/reschedule` |
-| `/today-schedule` | **Today's Schedule** — Mobile farmer PWA home: colour-coded field status cards (red/yellow/green moisture), **Today's Icon-Driven Schedule** cards (`Morning`/`Evening`, flow rate, litres, duration, **Done** / **Missed** buttons), **7-day Water Usage Recharts** (`WaterUsageRecharts`), **Download PDF/CSV Field Report** bar, and **Read Aloud** speech buttons. | `/api/crop-history`, `/api/sensors/summary`, `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]`, `/api/reports/field`, `/api/ai/tts` |
-| `/prediction-history` | **Prediction History** — Filterable table of past ML predictions (model source, probability, recommended mm/litres, soil moisture, provisional marker), expandable **Prediction Detail** drawer, and CSV export. | `/api/crop-history`, `/api/prediction-history` |
-
-### 2.7) Alerts & Notifications
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/alerts` | **Alerts & Notifications** — Multi-channel notification center: farm selector, unified field report buttons, **Notification Channel Status** cards (Web Push, SMS, Resend Email), **Active & Resolved Field Alerts** (`Evaluate Latest Field Data` button + manual Resolve), **Farmer Contact & SMS Opt-in**, **Per-Field Thresholds** (low/high moisture, heat stress, rain skip, min ML confidence, Sensor Stale / Offline Limit hrs), **Delivery Channel toggles**, **Test Notifications** (`Send Test Push` / `Send Test SMS` / `Send Test Email`), and **Recent Delivery History** with inline failure reasons & expandable provider responses. | `/api/crop-history`, `/api/notifications/push-subscribe`, `/api/notifications/settings`, `/api/notifications/dispatch`, `/api/notifications/resolve`, `/api/reports/field` |
-
-### 2.8) Data & ML Ops
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/dataset-management` | **Dataset Management** — Shows `ml_datasets` status (migration status, imported datasets, train/val/test split counts, BHOOMI own reading counts), **Prepared dataset preview** table, and CSV export when dataset rows are imported. | `/api/ml/dataset-summary`, `/api/ml/training-data` |
-| `/ml-model` | **ML Model** — Client redirect to `/dataset-management`. | — |
-
-### 2.9) Account
-
-| Page Route | What Is Inside the UI Page | Key APIs Used |
-|---|---|---|
-| `/profile` | **Profile** — Farmer profile viewer (`name`, `village`, `district`, `state`, language) plus **SMS Mobile Verification & Consent** management (OTP verification + mobile number update). | `/api/me`, `/api/profile/phone` |
-| `/language-settings` | **Language Settings** — Language preference selector (`English`, `हिन्दी (Hindi)`, `ಕನ್ನಡ (Kannada)`), persisted locally across the app. | — |
-
----
-
-### 2.10) UI Shell Components (Present on Every Logged-In Page)
-
-| Component | What It Does |
+| Route | Screen & UI Elements |
 |---|---|
-| `AppShell` | Page shell with collapsible left navigation sidebar, mobile bottom navigation bar (Dashboard, Today's Schedule, Predict, Alerts), header with page title + language switcher, and Logout button. |
-| `SessionGuard` | Wraps every logged-in page; verifies `bhoomi_session` cookie via `/api/me`, redirects to `/login` if unauthenticated. |
-| `PwaManager` | Service worker registration (`/sw.js`), online/offline banner, and "Install BHOOMI App" prompt. |
-| `BhoomiAiChatbot` | Floating AI assistant button (on all pages except `/irrigation-prediction`) using selected-farm sensors, weather, ML predictions, and schedules. |
-| `LanguageSwitcher` | English / Hindi / Kannada selector in the header. |
-| `FarmSelector` | Farm record selector used on data pages to scope queries to one farm. |
+| `/` | **Public Landing Page:** Sticky top navbar (`SiteNav` with `LanguageSwitcher`, Login & Register buttons), Hero Image `Carousel`, `HomeSections` (**About BHOOMI**, **How It Works** 4-step cards, **Benefits** 6 feature cards, Bottom **Register / Login** CTA banner), and `SiteFooter`. |
+| `/login` | **Farmer Sign In:** `LanguageSwitcher`, registration completion or inactivity-logout notice banners, mobile number & password inputs with password show/hide eye toggle, and validation feedback. |
+| `/register` | **Farmer Registration (`1 / 3` Onboarding Step):** Name, Country Code selector (`+91`, `+1`, `+44`, `+971`) + Mobile Number, Password (8+ chars with show/hide toggle), Village, District, State, Preferred Language, and SMS irrigation alert consent checkbox. |
+| `/farm-registration` | **Farm Setup (`2 / 3` Onboarding Step or Standalone Add/Update via `?new=1` / `?recordId=...`):** Farm Name, Location, Village, District, State, Farm Area + Area Unit (`Acres`, `Hectares`, `Cents`), Soil Type, Crop Name, Planting Date, and Growth Stage. |
+| `/sensor-registration` | **Sensor Setup (`3 / 3` Onboarding Step or Standalone Add Sensors):** Dynamic repeatable sensor cards (Sensor Name, Sensor ID, Sensor Type, Associated Farm, Location, Installation Date, Status `active`/`inactive`, optional live Reading Value check), **Add Another** button, and onboarding **Skip & Go to Login** / **Finish & Go to Login** actions. |
 
 ---
 
-## 3) Dataset Contents & ML Data Layout (`data/` & `ml-model/`)
+## 3) Main Dashboard & Mobile Farmer Home
 
-All dataset files and column mapping templates live under `data/`, with corresponding PostgreSQL ingestion schemas in `db/migrations/003_ml_dataset_structure.sql`:
+### `/dashboard` — Core Overview
+- **Welcome Banner & 6 Overview Stat Cards:** Total Farms, Total Sensors, Active Sensors, Average Soil Moisture (%), Current Temperature (°C), and Humidity (%).
+- **Overdue / Missed Irrigation Banner (shown when overdue sessions exist):** Session cards with crop/farm/date/time/litres, **Listen Alert** voice read-aloud button, quick **Mark Complete** button per session, and **Open Irrigation Management →** link.
+- **Farm Overview Card:** Displays active farm's Farm Name, Crop, Soil Type, Location, Area, and Growth Stage.
+- **Sensor Monitoring Card:** Latest Moisture, Temperature, Humidity, Last Reading timestamp, and up to 6 **Registered Sensors** with status pills (`active` / `inactive`).
+- **Irrigation Overview Card:** Soil Moisture status, Water Requirement level, Recommendation panel with **Listen** voice button, and shortcut link to `/irrigation-prediction`.
 
-### A. `data/sample_irrigation_dataset.csv`
-- **Type:** Rule-based synthetic CSV dataset generated by `scripts/generate-sample-dataset.ts` (`npm run generate:sample`) for pipeline demonstration, multi-model training (`train_all_models.py`, `train_lstm.py`), and database import (`npm run import:dataset`).
-- **Size & Scope:** **1,440 data rows** (+ 1 header row, `123,726` bytes), spanning **`2025-01-01T06:00:00Z` to `2025-08-28T06:00:00Z`** (240 daily rows × 6 field combinations).
-- **Field Breakdown:**
-  - **Crops (480 rows each):** `rice`, `coconut`, `banana`
-  - **Growth stages (720 rows each):** `growing`, `newly`
-  - **Soil types:** `loamy` (720 rows), `clay` (240 rows), `sandy` (240 rows), `silty` (240 rows)
-  - **Target label balance (`irrigation_needed`):** `0` (not needed) = **1,112 rows**; `1` (needed) = **328 rows**
-- **Exact Columns (15):**
-  1. `date` — ISO timestamp
-  2. `crop` — crop name (`rice`, `coconut`, `banana`)
-  3. `growth_stage` — stage (`growing`, `newly`)
-  4. `soil_type` — texture (`clay`, `loamy`, `sandy`, `silty`)
-  5. `soil_moisture_pct` — simulated soil moisture (%)
-  6. `soil_temp_c` — soil temperature (°C)
-  7. `air_temp_c` — air temperature (°C)
-  8. `humidity_pct` — relative humidity (%)
-  9. `rain_mm` — observed rainfall (mm)
-  10. `rain_forecast_mm` — 24h forecast rainfall (mm)
-  11. `wind_ms` — wind speed (m/s)
-  12. `pressure_hpa` — atmospheric pressure (hPa)
-  13. `days_since_irrigation` — integer day counter since last watering
-  14. `irrigation_needed` — binary classification label (`0` / `1`, derived when moisture < crop minimum & low rain forecast)
-  15. `water_mm` — regression target irrigation depth (mm)
-
-### B. `data/raw/second_dataset_collected.xlsx`
-- **Type:** Raw collected external Excel dataset (`114,698` bytes) stored for exploratory analysis / ingestion reference.
-- **Sheet & Size:** Single sheet `'smart irrigation'` with **3,589 data rows** (+ 1 header row).
-- **Exact Columns (8):** `Time`, `crop type`, `Temperature`, `Humidity`, `Soil Moisture`, `Soil Tempertuer`, `irrigation `, `best time` (e.g., `2023-01-06 15:20`, encoded numeric `crop type`, `16.0`, `73.0`, `46.0`, `13.0`, `1.0`, `0.0`).
-
-### C. `data/mappings/` (Import Schemas for `scripts/import-dataset.ts`)
-- **`data/mappings/synthetic-sample.json`:** Maps `data/sample_irrigation_dataset.csv` columns (`soil_moisture_pct` → `soil_moisture`, `air_temp_c` → `air_temperature`, `rain_mm` → `rainfall_mm`, `irrigation_needed` → boolean label, `water_mm` → `water_volume_mm`) with `isSynthetic: true`.
-- **`data/mappings/kaggle-template.json`:** Reusable template for importing external Kaggle irrigation CSVs (specifying `name`, `sourceUrl`, `license`, unit hints `C`/`mm`/`%`, and `trueValues` mapping).
-
-### D. Database ML Tables & Multi-Model Evaluation Artifacts
-- **PostgreSQL Tables (`003_ml_dataset_structure.sql`):**
-  - `ml_datasets` — dataset registry (source, synthetic flag, column mappings, imported/rejected counts). *(Empty by default until `npm run import:dataset` is executed.)*
-  - `ml_training_data` — normalized observations with `train` / `validation` / `test` split tags and raw JSON provenance.
-  - `ml_features_bhoomi` (SQL View) — joins BHOOMI's own live validated `sensor_readings` with `weather_records` into the same feature layout.
-  - `ml_prediction_history` (`007`, `013`) & `irrigation_decision_feedback` (`008`, `009`) — logs live model predictions and verified farmer feedback.
-- **Multi-Model Evaluation Ledger (`ml-model/v2/multi_model_evaluation.json`):**
-  Evaluated on **1,428 rows** of `data/sample_irrigation_dataset.csv` targeting `water_mm` (all logged to MLflow `ml-model/mlflow.db`):
-  - **LightGBM (`bhoomi_volume_lightgbm.pkl`):** Holdout `MAE = 0.55`, `RMSE = 1.00`, `R² = 0.965`
-  - **Random Forest (`bhoomi_volume_random_forest.pkl`):** Holdout `MAE = 0.54`, `RMSE = 1.21`, `R² = 0.949`
-  - **HistGradientBoosting (`bhoomi_volume_hist_gradient_boosting.pkl`):** Holdout `MAE = 0.63`, `RMSE = 1.26`, `R² = 0.945`
-  - **PyTorch LSTM (`bhoomi_irrigation_volume_lstm.pt`):** Holdout `MAE = 1.31`, `RMSE = 3.10`, `R² = 0.664`
-- **Production Serving Bundle (`ml-service/models/bhoomi_irrigation_model.joblib`):**
-  Trained on **16,000 rows** with 18 features (15 numeric + 3 categorical: `crop_type`, `growth_stage`, `soil_type`), decision threshold `0.30`, combining **LightGBM classifier + Extra Trees regressor**.
+### `/today-schedule` — Mobile-First Today's Schedule & Field Status
+- **Quick Action Bar:** **Refresh**, **Alert Settings** (`/alerts`), and **Run Prediction & Schedule** (`/irrigation-prediction`).
+- **Colour-Coded Field Status Cards:** Large tap-friendly cards per farm showing Soil Moisture (%), Ideal range, **Listen** audio read-aloud button, and status badge:
+  - **Red:** `DRY — Water Now`
+  - **Amber:** `EXCESS — Hold Water`
+  - **Green:** `GOOD — Healthy`
+  - **Neutral:** `NO SENSOR DATA`
+- **Today's Watering Schedule Cards:** Icon-driven **Morning / Evening** session cards showing scheduled window, crop, irrigation method, flow rate, water volume (L), duration (min), status pill, and large **Done** / **Missed** action buttons (completed sessions automatically move to history with a completed-today counter badge).
+- **Weekly Water Usage Trend (Recharts Bar Chart — `WaterUsageRecharts`):** Last 7 days comparing Completed (L), Planned (L), and Missed (L) along with 7-day totals.
+- **Weekly Irrigation History Grid:** Recent 7-day session summary tiles with status icons.
 
 ---
 
-## 4) Tech Stack
+## 4) Farm, Crop & Media Pages
 
-| Layer | Technology |
+| Route | Screen & UI Elements |
 |---|---|
-| Frontend | Next.js `16.4.5` (App Router), React `19.3`, TypeScript, Tailwind CSS `4`, `lucide-react`, `recharts` |
-| Backend APIs | Next.js Route Handlers (`src/app/api/**/route.ts`) |
-| ML Service | Python FastAPI (`ml-service/main.py`), `joblib`, `scikit-learn`, `lightgbm`, `torch`, `mlflow` |
-| Database | PostgreSQL via `pg` (`src/lib/db.ts`), 23 SQL migrations (`db/migrations/001`–`023`) |
-| Auth | `jose` HS256 JWT in `bhoomi_session` httpOnly cookie (`src/lib/auth.ts`) |
-| Weather & ET₀ | OpenWeatherMap & Tomorrow.io (`src/lib/weather.ts`), Open-Meteo (`src/lib/waterRequirement.ts`) |
-| AI / Voice | Google Gemini (`@google/genai`, `gemini-3.5-flash-lite` + `gemini-2.5-flash-preview-tts`), Sarvam AI (`sarvamai`), browser `SpeechRecognition` & `speechSynthesis` |
-| Alerts | `web-push` (VAPID), Textbelt REST (`https://textbelt.com/text`), Twilio fallback (`twilio`), Resend Email (`resend`) |
-| Reports | `jspdf` + `jspdf-autotable` (PDF), structured RFC-4180 CSV (`src/lib/fieldReport.ts`) |
-| Tests | Vitest (`npm test`, `15` files / `105` tests) + Python `pytest` (`ml-service/tests/`, `31` tests) |
+| `/farms` | **My Farms:** Registered records count, **Register / Add Farm Details** button (`/farm-registration?new=1`), and table of all saved farm/crop records (Farm, Location, Crop, Soil, Area, Planting Date, Growth Stage, and per-row **Update** button). |
+| `/crop-information` | **Crop Information:** **Current Crop Details** summary card, **Crop History** table of all saved crops/plantings, and **Add / Update Crop** form (Farm Name, Crop Name, Planting Date, Growth Stage, Soil Type, Location). |
+| `/farm-images` | **Farm Images** *(direct route)*: **Add Farm Image** upload form with preview/notes, **Your Farm Photos** gallery grid per farm, and image delete controls. |
 
 ---
 
-## 5) Setup & Running Locally
+## 5) Field Monitoring, Sensors, Weather & Water Requirement
 
-### Prerequisites
-- Node.js 18+ and npm
-- PostgreSQL 16 (`createdb bhoomi`)
-- Python 3.10+ with `ml-service/.venv` (`pip install -r ml-service/requirements.txt`)
-
-### Environment Variables (`.env.local`)
-```env
-DATABASE_URL=postgresql://<user>:<password>@localhost:5432/bhoomi
-AUTH_SECRET=<32+-char-random-secret>
-OPENWEATHER_API_KEY=<key>
-TOMORROW_API_KEY=<optional_key>
-ML_SERVICE_URL=http://127.0.0.1:8000
-
-# AI Assistant, Translation & TTS
-LLM_PROVIDER=gemini
-GEMINI_API_KEY=<key>
-GEMINI_MODEL=gemini-3.5-flash-lite
-SARVAM_API_KEY=<optional_key>
-
-# Web Push Notifications
-NEXT_PUBLIC_VAPID_PUBLIC_KEY=<vapid_public>
-VAPID_PRIVATE_KEY=<vapid_private>
-VAPID_SUBJECT=mailto:alerts@bhoomi.app
-
-# SMS Notifications (Textbelt primary, Twilio legacy fallback)
-SMS_PROVIDER=textbelt
-TEXTBELT_API_KEY=<key_or_textbelt_for_free_test>
-# TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_PHONE_NUMBER / TWILIO_TO_PHONE_NUMBER
-
-# Supervisor Email (Resend)
-EMAIL_PROVIDER=resend
-RESEND_API_KEY=<key>
-RESEND_FROM_EMAIL=alerts@bhoomi.example.com
-```
-
-### Start Services & Run Checks
-```bash
-# 1. Apply all 23 database migrations
-npm run migrate
-
-# 2. Run both Next.js (:3000) and FastAPI ML service (:8000) together
-npm run dev:all
-
-# Or run separately:
-npm run ml          # FastAPI on http://127.0.0.1:8000
-npm run dev         # Next.js on http://localhost:3000
-
-# Verification commands:
-npx tsc --noEmit                               # TypeScript typecheck
-npm test                                       # Vitest unit/route/UI suite
-./ml-service/.venv/bin/pytest ml-service/tests # FastAPI ML test suite
-```
+| Route | Screen & UI Elements |
+|---|---|
+| `/field-monitoring` | **Field Monitoring:** 6 **Current Field Conditions** metric cards (Soil Moisture %, Soil Temperature °C, Air Temperature °C, Humidity %, Rainfall mm, Water Level %), Last Reading Time & 24h Readings counters, and **Recent Sensor Trend** chart (`TrendChart`). |
+| `/sensor-management` | **Sensor Management:** Shortcuts to **Add / Register Sensors** (`/sensor-registration`) and **Sensor Data Input** (`/sensor-data-input`), plus table of registered and previously recorded sensors (`Sensor ID`, `Sensor Name`, `Type`, `Associated Farm`, `Location`, `Registration/First Seen`, `Status` badge, `Last Received Reading`, and `Readings` count). |
+| `/sensor-data-input` | **Submit Sensor Reading:** Farm-scoped manual reading form (`Sensor ID`, Soil Moisture %, Soil Temp °C, Air Temp °C, Humidity %, Water Level %, Rainfall mm) with per-field validation messages. |
+| `/sensor-history` | **Historical Sensor Readings:** **Export CSV** button, **Readings Summary** paginated table (`Previous` / `Next`), **Soil Moisture Trend** chart (`TrendChart`), **Sensor Metric Trends** chart with dropdown switcher (`Air temperature`, `Humidity`, `Rainfall`, `Soil moisture`), and 10-column **Detailed Readings** table. |
+| `/weather` | **Weather Information:** Saved location & weather provider area header, **Refresh** button, Current Weather card (Temperature °C, feels-like, condition, Humidity %, Rainfall 1h, Wind Speed m/s, Pressure hPa), **Forecast Temperature Trend** & **Forecast Rainfall / Precipitation Chance** charts (`TrendChart`), and **Forecast Details** table. |
+| `/water-requirement` | **Water Your Crop Needs** *(direct route)*: Crop water need breakdown (`ETc`), **Weather and Rain** summary cards, and **Information Needed** indicator when location/crop/stage data is incomplete. |
 
 ---
 
-## 6) Next.js & FastAPI Endpoint Reference
+## 6) ML Irrigation Assessment & Scheduling
 
-- **Auth & Profile:** `/api/register`, `/api/login`, `/api/logout`, `/api/me`, `/api/profile/phone`
-- **Farms & Assets:** `/api/farm`, `/api/crop-history`, `/api/farm-images`
-- **Sensors & Weather:** `/api/sensors`, `/api/sensors/readings`, `/api/sensors/summary`, `/api/sensors/latest`, `/api/sensor/latest`, `/api/sensor-data`, `/api/weather`, `/api/weather/model-inputs`, `/api/water-requirement`
-- **ML & Agronomic:** `/api/ml/predict`, `/api/ml/predict-v2-regressor`, `/api/ml/predict-irrigation`, `/api/ml/dataset-summary`, `/api/ml/training-data`, `/api/irrigation-assess`, `/api/irrigation-recommend`, `/api/prediction-history`, `/api/agronomic/*`, `/api/feedback/*`
-- **Scheduling & Water Balance:** `/api/irrigation-schedule`, `/api/irrigation-schedule/[id]`, `/api/irrigation-schedule/[id]/complete`, `/api/irrigation-schedule/[id]/reschedule`, `/api/irrigation-schedule/optimize`, `/api/irrigation-schedule/overdue`, `/api/irrigation-schedule/stats`, `/api/irrigation-schedule/missed-recommendations`, `/api/water-availability`, `/api/irrigation-history`
-- **AI, Notifications & Reports:** `/api/llm/health`, `/api/ai/chat`, `/api/ai/translate`, `/api/ai/tts`, `/api/notifications/push-subscribe`, `/api/notifications/settings`, `/api/notifications/dispatch`, `/api/notifications/resolve`, `/api/reports/field`
-- **FastAPI (`:8000`):** `GET /health`, `GET /model-info`, `POST /predict`, `POST /predict-v2`, `POST /predict-v2-regressor`, `POST /predict-irrigation`, `POST /agronomic/decision`
+### `/irrigation-prediction` — Multi-Factor Irrigation Assessment Workspace
+- **Header & Status Bar:** Displays **`ML Model Ready` / `ML Service Offline`** badge (with **Retry** button) and page language selector (`English`, `ಕನ್ನಡ`, `हिन्दी`).
+- **Auto-Populated & Editable Input Sections:**
+  1. **Farm & Crop Information:** Farm Name, Crop, Growth Stage, Soil Type, Field Area, Location.
+  2. **Soil Conditions (11 Fields):** Soil Moisture (%), Soil Temperature (°C), Soil pH, Soil EC (dS/m), Nitrogen, Phosphorus, Potassium, Organic Matter (%), Soil Depth (cm), Field Capacity (%), Wilting Point (%).
+  3. **Weather Conditions (7 Metrics + Refresh):** Air Temperature (°C), Humidity (%), Wind Speed (m/s), Rain Today (mm), Forecast Rain 24h (mm), Forecast Temp (°C), ET₀ (mm/day).
+  4. **Last Irrigation Details:** `"I have not irrigated this farm yet"` toggle, Date, Start Time, Duration (min), Water Quantity Applied (L), Depth (mm), Method, Type, Status (`Completed` / `Skipped`), Notes, and **Save Last Irrigation / Update Existing Record** buttons (with `Saved` / `Demo Data` indicator badges).
+  5. **Water Availability & Infrastructure:** Water Source selector (`Borewell`, `Open well`, `Pond`, `River`, `Canal`, `Rainwater harvesting`, `Storage tank`, `Other`), Available Water (L), Storage Capacity (L), Current Tank Level (L), Daily Water Supply (L), Irrigation System (`Drip`, `Sprinkler`, `Surface`, `Flood`, `Manual`, `Furrow`, `Basin`, `Other`), Efficiency (%), Application Rate (mm/h), Pump Capacity (HP), Flow Rate (L/min), Available Pumping Hours/Day, auto-calculated **Tank Availability (%)**, and **Save / Update Water Availability** buttons.
+- **ML Assessment & Decision Support Outputs (`Analyze Irrigation Requirements`):**
+  - **Assessment Result Card:** Decision headline, Priority pill, ML Confidence (%), timestamp & next check date, plus **ML Prediction (`LightGBM + Extra Trees`)** breakdown (Probability % & threshold, Regressor Amount mm, Estimated Volume L, and range warnings).
+  - **Water Balance Summary:** Total Crop Water Need, Effective Rainfall, Available Soil Water, Net Irrigation Need, **Recommended vs Available vs Scheduled** cards, and **Water Deficit / Fully Covered** status banner.
+  - **Assessment Factors Grid:** Colour-coded factor cards (`red` / `amber` / `green`) with metric values and agronomic explanations.
+  - **Detailed Irrigation Explanation + `SarvamTranslateBar`:** Structured cards (Why Decision, Soil Condition, Crop Requirement, Weather & Rain Note, Available Water, Recommended Quantity & Deficit, Next Steps checklist) with one-click **Translate to हिन्दी / ಕನ್ನಡ** and **Read Summary Aloud / Listen in Selected Language** voice playback.
+- **Smart Scheduling, Rain Adjustment & Tracking (`Generate Irrigation Schedule`):**
+  - **Rain-Aware Irrigation Adjustment Banner:** Displays forecast rain (mm) and **Postpone / Reduce / Maintain** guidance.
+  - **Overdue / Missed Irrigation Alert Banner:** Lists missed sessions with **Reschedule Now** and **Mark Completed** buttons.
+  - **24-Hour Watering Plan Chart (`WateringPlanChart`):** Interactive hoverable SVG bar chart across 00:00–24:00 showing session timing and litres, plus Sessions/day, Total Water, Total Duration, and Usable Water tiles.
+  - **Daily Irrigation Summary & Completion Breakdown:** 6 daily metrics + Pending / Completed / Missed / Rescheduled / Completion Rate counters.
+  - **Smart Irrigation Timetable:** Session-by-session table (Date, Morning/Evening badge, Time Window, Duration, Litres/mm, Method, Status pill, Reason, and **Complete / Missed / Reschedule** action buttons).
+  - **Irrigation Performance Summary (30 Days)** & **Irrigation History** table (categorizing Actual, System Planned, Completed, Demo, and Skipped/Missed records).
+  - **Missed / Reschedule Modal:** Missed reason selector (`Water unavailable`, `Equipment / pump problem`, `Rain / Weather`, `No time / Labor unavailable`, `Other`), contextual recovery guidance steps, and new Date/Time rescheduler.
+- **Embedded `BhoomiAiChatbot`:** Connected to all live inputs, ML result, water balance, weather, overdue sessions, and generated timetable on the page.
+
+### Additional Prediction & Schedule Routes *(Direct Routes)*
+| Route | Screen & UI Elements |
+|---|---|
+| `/irrigation-recommendations` | **Recommendations:** Side-by-side comparison of **Rule-Based Agronomic Advice** (moisture/weather rules) and **ML Model Prediction** decision-support context. |
+| `/irrigation-schedule` | **Irrigation Schedule Manager:** **Calendar View**, **Weekly Schedule**, and **List** view tabs; status filters (`All`, `Suggested`, `Scheduled`, `Confirmed`, `Completed`, `Cancelled`, `Skipped`); Upcoming/Completed/Missed KPI cards; **+ Add Irrigation Event** / Edit modal; and Edit, Mark Completed, Cannot Irrigate, and Delete row actions. |
+| `/prediction-history` | **Irrigation Prediction History:** Search, Status (`All`, `Irrigation needed`, `No irrigation`), and Date Range filters; **Export CSV** button; paginated predictions table; and expandable **Prediction Detail** viewer. |
 
 ---
 
-## 7) Known Limitations & External Dependencies
-- **Textbelt SMS:** The shared `"textbelt"` test key blocks Indian (`+91`) destinations, and funded keys require available quota (`quotaRemaining > 0`); accepted gateway responses stay marked `"Accepted (Unconfirmed)"` unless carrier delivery confirms `DELIVERED`.
-- **Sarvam AI / Gemini TTS Quotas:** Sarvam returns `HTTP 402` when account credits are zero; Gemini TTS (`gemini-2.5-flash-preview-tts`) is subject to free-tier rate limits (`HTTP 429`), with browser `speechSynthesis` acting as the final fallback.
-- **Cloud Deployment & CI/CD:** Container images (`Dockerfile`, `ml-service/Dockerfile`), `docker-compose.yml`, Render Blueprint (`render.yaml`), and GitHub Actions CI/CD (`.github/workflows/ci-cd.yml`) are configured in the repository; live cloud hosting requires pushing to GitHub and connecting a Render account with environment secrets (`DATABASE_URL`, `AUTH_SECRET`, `OPENWEATHER_API_KEY`, `GEMINI_API_KEY`, etc.).
+## 7) Alerts, Notifications & Field Reports (`/alerts`)
+
+- **Header & Active Farm Pill:** Shows currently selected farm, crop, and location.
+- **Unified Field Report (`FieldReportActions`):** Time window selector (`Last 7 days`, `Last 14 days`, `Last 30 days`) with **Download PDF** and **Download CSV** buttons bundling soil moisture, sensor trends, weather forecast, ML prediction, irrigation schedule, water summary, and alerts.
+- **Notification Channel Status Cards (3 Cards):**
+  1. **Web Push** (`Working` / `Not Configured` / `Failed` + active device count)
+  2. **Telegram Bot** (`@BhoomiFarmAlertsBot`, connection & delivery badge)
+  3. **Email** (`Connected` / `Not Configured` / `Failed` + active server provider label)
+- **Active Field Alerts Section:** **Evaluate Latest Field Data** button, **View Resolved Alerts** toggle, duplicate-suppression timestamps, severity-coded alert cards (`Low Soil Moisture`, `Excess Soil Moisture`, `Heat Stress`, `Rain Forecast Delay`, `ML Irrigation Prediction`, `Low Water Availability`, `Sensor Failure`), sensor/ML metric badges, and per-alert **Mark Resolved** button.
+- **Farmer Contact Settings (Telegram Account Connection):** Shows `@BhoomiFarmAlertsBot` & linked chat details, **Connect Telegram**, **Open Telegram Bot**, **Check Connection** buttons, and Telegram irrigation alert opt-in checkbox.
+- **Alert Thresholds & Rules (Collapsible):** Configure Low Soil Moisture (%), High Soil Moisture (%), Heat Threshold (°C), Rain Delay Threshold (mm), Min ML Confidence (%), and Sensor Stale / Offline Limit (hrs) + **Save Settings**.
+- **Delivery Channel Settings:**
+  - **Web Push:** Enable toggle, browser subscription status, **Enable Push Notifications** / **Resubscribe** / **Disable Browser Push** buttons.
+  - **Telegram Bot:** Enable toggle, connect/check/disconnect buttons, and step-by-step linking helper banner.
+  - **Email (Supervisor):** Enable toggle, recipient email input (`supervisor_email`), and server provider status message (`Not Configured` or active provider info).
+- **Test Notifications:** Displays linked Telegram recipient info, **Send Test Push**, **Send Test Telegram**, and **Send Test Email** buttons with an inline **Confirm & Send** step (including inline recipient email entry for test emails and In-App Web Alert note if Push API is unavailable).
+- **Recent Delivery History:** Channel filter pills (`ALL`, `PUSH`, `TELEGRAM`, `EMAIL`), status filter (`All Statuses`, `Success`, `Failed`), **Refresh** button, initial latest-5 view with **View All History** toggle, inline failure explanations, and expandable rows revealing full message, HTTP status, Telegram Message ID, and sanitized provider response.
+
+---
+
+## 8) Account, Language & Dataset Pages
+
+| Route | Screen & UI Elements |
+|---|---|
+| `/profile` | **Profile:** **Farmer Details** card (Name, Mobile Number, Village, District, State, Address, Preferred Language). |
+| `/language-settings` | **Language Settings:** Preferred language chooser (**English**, **ಕನ್ನಡ (Kannada)**, **हिन्दी (Hindi)**) using `LanguageSwitcher`, saved locally across the app. |
+| `/dataset-management` *(+ `/ml-model` redirect)* | **Dataset Status & Preview** *(direct route)*: Displays imported dataset cards (`ml_datasets` status, synthetic/real tag, record & feature counts, train/validation/test split, usable BHOOMI sensor reading count), **Prepared Dataset Preview** table (first 20 rows), and **Download CSV** button. |
+
+---
+
+## 9) Suggested Presentation Walkthrough Order
+
+1. **Public Intro & Onboarding:** `/` Landing Carousel & Benefits → `/register` (`1/3`) → `/farm-registration` (`2/3`) → `/sensor-registration` (`3/3`) → `/login`
+2. **Farmer Overview & Mobile View:** `/dashboard` (multi-farm KPIs + Voice Alert) → Switch active farm in header `GlobalFarmSelector` → Switch language in `LanguageSwitcher` → `/today-schedule` (Red/Amber/Green field cards, `Done`/`Missed`, Recharts 7-day bar chart, Listen TTS)
+3. **Monitoring & Weather:** `/field-monitoring` → `/sensor-data-input` → `/sensor-history` (Trend charts + CSV Export) → `/weather` (Live conditions + Forecast charts)
+4. **Core AI & ML Decision Engine:** `/irrigation-prediction` (11 Soil + 7 Weather + Last Irrigation + Tank/Pump Availability → **Analyze Irrigation Requirements** → Water Balance & Assessment Factors → **Translate & Read Aloud** → **Generate Irrigation Schedule** → 24h SVG Chart & Smart Timetable → Open **Bhoomi AI Chatbot** for voice/text Q&A)
+5. **Alerts & Reporting:** `/alerts` (Evaluate Latest Field Data → Active Alert Cards → Telegram/Web Push/Email channel status & Test Notification → Delivery History → **Download PDF / CSV Field Report**) → `/profile` (Farmer Details)
